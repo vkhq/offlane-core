@@ -13,6 +13,7 @@
 // folder half joined would save some things and silently not others.
 //
 // No Electron import: the writer and everything else are passed in.
+import type { ClashChoice } from '../../shared/folder/opening';
 import type { KeySealer } from '../launcher/db';
 import type { Clock } from '../launcher/scheduler';
 import { FolderCatalogue } from './catalogue';
@@ -64,6 +65,12 @@ export interface FolderSession {
   saveNow(): Promise<void>;
   /** The folder names another Mac, and the person said to use it here. */
   useHere(): Promise<void>;
+  /** The folder was in use already, and the person chose how to take it
+   *  in here: noted before it is compared. */
+  beginOpening(choice: {
+    clash: ClashChoice;
+    setUpLike: boolean;
+  }): Promise<void>;
   /** The folder's key came to this Mac, or went. */
   keyChanged(): Promise<void>;
   folderFile(): ReturnType<FolderSaver['folderFile']>;
@@ -135,6 +142,7 @@ export function openSession(deps: FolderSessionDeps): FolderSession {
     check: () => inStep.check(),
     saveNow: () => saver.saveNow(),
     useHere: () => saver.useHere(),
+    beginOpening: (choice) => saver.beginOpening(choice),
     keyChanged: () => saver.keyChanged(),
     folderFile: () => saver.folderFile(),
     setKeyLock: (lock) => saver.setKeyLock(deps.folderId, lock),

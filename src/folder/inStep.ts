@@ -389,8 +389,8 @@ export class FolderInStep {
       file: part.file,
       read: () => part.read(),
       check: (value) => part.check(value),
-      takeIn: async (value, changed) => {
-        await part.takeIn(value, changed);
+      takeIn: async (value, changed, how) => {
+        await part.takeIn(value, changed, how);
         this.#takenIn += 1;
         this.#pendingFiles.add(part.file);
         this.#swapLater();

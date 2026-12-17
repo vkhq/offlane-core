@@ -157,11 +157,54 @@ describe('the Offlane folder as methods', () => {
       ['folder.setPassword', { password: 12345678 }],
       ['folder.unlock', { password: 'x'.repeat(2000) }],
       ['folder.unlock', { password: 'right', also: 'wrong' }],
+      ['folder.choose', { path: '/Users/x', use: 'make', clash: 'both' }],
+      ['folder.choose', { path: '/Users/x', clash: 'both' }],
+      ['folder.choose', { path: '/Users/x', use: 'open', clash: 'all' }],
+      ['folder.choose', { path: '/Users/x', use: 'open', setUpLike: true }],
+      [
+        'folder.choose',
+        { path: '/Users/x', use: 'open', password: 'secret words' },
+      ],
+      [
+        'folder.choose',
+        { path: '/Users/x', use: 'open', clash: 'both', setUpLike: 'yes' },
+      ],
+      [
+        'folder.choose',
+        { path: '/Users/x', use: 'open', clash: 'both', password: '' },
+      ],
+      ['folder.move', { path: '/Users/x', clash: 'both' }],
+      ['folder.useHere', { clash: 'every' }],
+      ['folder.useHere', { setUpLike: true }],
+      ['folder.useHere', { clash: 'both', password: 'secret words' }],
     ];
     for (const [name, params] of bad) {
       const outcome = await registry.call(name, app, params);
       assert.equal(errorOf(outcome).message, 'Invalid request', name);
     }
     assert.deepEqual(calls, []);
+  });
+
+  test('a folder in use already is opened with the choice given', async () => {
+    const { registry, calls } = made();
+    const opened = await registry.call('folder.choose', app, {
+      path: '/Users/someone/Offlane',
+      use: 'open',
+      clash: 'mac',
+      setUpLike: true,
+      password: 'correct horse battery',
+    });
+    assert.ok('result' in opened, JSON.stringify(opened));
+    const used = await registry.call('folder.useHere', app, { clash: 'both' });
+    assert.ok('result' in used, JSON.stringify(used));
+    assert.deepEqual(calls, [
+      [
+        'choose',
+        '/Users/someone/Offlane',
+        'open',
+        { clash: 'mac', setUpLike: true, password: 'correct horse battery' },
+      ],
+      ['useHere', { clash: 'both' }],
+    ]);
   });
 });

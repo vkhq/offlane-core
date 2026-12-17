@@ -5,7 +5,12 @@
 // Shortcuts extension ever may: they name the folder's path and take its
 // password. Every argument is untrusted and checked here for its shape, and
 // again by the folder's service. No Electron import.
-import { FOLDER_USES, type FolderUse } from '../../shared/folder/api';
+import {
+  FOLDER_USES,
+  type FolderOpen,
+  type FolderUse,
+} from '../../shared/folder/api';
+import { isClashChoice } from '../../shared/folder/opening';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { OfflaneFolderService } from '../folder/service';
@@ -43,9 +48,65 @@ function fields(raw: unknown, names: readonly string[]) {
   return given as Record<string, unknown>;
 }
 
+/** What the person chose as a folder in use already is opened here:
+ *  `clash` must be given for the rest to be. */
+function checkOpen(
+  given: Record<string, unknown>,
+  password: boolean,
+): FolderOpen | undefined {
+  const { clash, setUpLike } = given;
+  const typed = password ? given.password : undefined;
+  if (clash === undefined) {
+    if (setUpLike !== undefined || typed !== undefined) {
+      throw new Error('Invalid request');
+    }
+    return undefined;
+  }
+  if (!isClashChoice(clash)) throw new Error('Invalid request');
+  if (setUpLike !== undefined && typeof setUpLike !== 'boolean') {
+    throw new Error('Invalid request');
+  }
+  if (typed !== undefined) checkPassword({ password: typed });
+  return {
+    clash,
+    ...(setUpLike === undefined ? {} : { setUpLike }),
+    ...(typed === undefined ? {} : { password: typed as string }),
+  };
+}
+
 /** A picked folder, and what to do with it if anything yet. */
 export function checkPicked(raw: unknown): { path: string; use?: FolderUse } {
-  const { path, use } = fields(raw, ['path', 'use']);
+  const { path, use } = checkPath(fields(raw, ['path', 'use']));
+  return use === undefined ? { path } : { path, use };
+}
+
+/** A folder picked to be chosen, what to do with it if anything yet, and,
+ *  for one in use already, what the person chose for it. */
+export function checkChosen(raw: unknown): {
+  path: string;
+  use?: FolderUse;
+  clash?: FolderOpen['clash'];
+  setUpLike?: boolean;
+  password?: string;
+} {
+  const given = fields(raw, ['path', 'use', 'clash', 'setUpLike', 'password']);
+  const { path, use } = checkPath(given);
+  const open = checkOpen(given, true);
+  if (use === undefined) {
+    if (open !== undefined) throw new Error('Invalid request');
+    return { path };
+  }
+  // Chosen only for a folder in use already, which is opened as it is.
+  if (open !== undefined && use !== 'open') throw new Error('Invalid request');
+  return { path, use, ...open };
+}
+
+/** A picked path, and what to do with it, checked for their shape. */
+function checkPath(given: Record<string, unknown>): {
+  path: string;
+  use?: FolderUse;
+} {
+  const { path, use } = given;
   if (
     typeof path !== 'string' ||
     path.length === 0 ||
@@ -60,6 +121,29 @@ export function checkPicked(raw: unknown): { path: string; use?: FolderUse } {
     throw new Error('Invalid request');
   }
   return { path, use: use as FolderUse };
+}
+
+/** What `folder.useHere` may be given: what the person chose where this
+ *  Mac and the folder differ, if they were asked. */
+export function checkUseHere(raw: unknown): {
+  clash?: FolderOpen['clash'];
+  setUpLike?: boolean;
+} {
+  return { ...checkOpen(fields(raw, ['clash', 'setUpLike']), false) };
+}
+
+/** What the person chose, from checked params; none without `clash`. */
+function openOf(given: {
+  clash?: FolderOpen['clash'];
+  setUpLike?: boolean;
+  password?: string;
+}): FolderOpen | undefined {
+  if (given.clash === undefined) return undefined;
+  return {
+    clash: given.clash,
+    ...(given.setUpLike === undefined ? {} : { setUpLike: given.setUpLike }),
+    ...(given.password === undefined ? {} : { password: given.password }),
+  };
 }
 
 /** A password, as typed. What it may be is the folder's to say. */
@@ -87,20 +171,29 @@ export function folderMethods(
       params: (raw) => fields(raw, []),
       run: () => folder.view(),
     }),
-    // Without `use`, what can be done with a picked folder; with it, that
-    // is done, once the person said so.
+    // Without `use`, what can be done with a picked folder, and what one
+    // in use already holds; with it, that is done, once the person said
+    // so. A folder in use already is opened with what they chose where
+    // this Mac and the folder differ, and its password if it was typed.
     defineMethod({
       name: 'folder.choose',
       scope: 'settings',
-      params: checkPicked,
-      run: (_ctx, { path, use }) => folder.choose(path, use),
+      params: checkChosen,
+      run: (_ctx, { path, use, ...chosen }) => {
+        const open = openOf(chosen);
+        return open ? folder.choose(path, use, open) : folder.choose(path, use);
+      },
     }),
-    // The folder names another Mac, and the person said to use it here.
+    // The folder names another Mac, and the person said to use it here,
+    // with what they chose where this Mac and the folder differ.
     defineMethod({
       name: 'folder.useHere',
       scope: 'settings',
-      params: (raw) => fields(raw, []),
-      run: () => folder.useHere(),
+      params: checkUseHere,
+      run: (_ctx, chosen) => {
+        const open = openOf(chosen);
+        return open ? folder.useHere(open) : folder.useHere();
+      },
     }),
     defineMethod({
       name: 'folder.setPassword',

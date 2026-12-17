@@ -47,7 +47,8 @@ import type { ListedKind } from '../../../src/folder/inStep';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { MAC_KEY_FILE, macFolderKey } from '../../../src/folder/macKey';
 import { macPlaces } from '../../../src/folder/place';
-import type { WorkingItem } from '../../../src/folder/saver';
+import { OPENING_FILE, type WorkingItem } from '../../../src/folder/saver';
+import { openingNote } from '../../../shared/folder/opening';
 import { ScriptsNotMoved } from '../../../src/folder/scripts';
 import {
   CHOSEN_FILE,
@@ -1372,5 +1373,184 @@ describe('copying the folder for a move', () => {
       CopyFailed,
     );
     assert.equal(await exists(path.join(base, 'to')), false);
+  });
+});
+
+describe('opening a folder that is in use already', () => {
+  /** Mac A makes the folder, with a password and a quicklink, and quits;
+   *  Mac B, another notes folder with a working copy of its own, then
+   *  picks it. */
+  async function usedElsewhere() {
+    const a = made();
+    quicklinks.items.set('q1', { value: { title: 'From A' }, changed: 3 });
+    const root = await chooseNew(a.service);
+    await a.service.setPassword(PASSWORD);
+    await a.service.saveNow();
+    await a.service.quit(0);
+    const notesB = path.join(base, 'notes-b');
+    const linksB = new MemoryKind('quicklink');
+    linksB.items.set('q1', { value: { title: 'From B' }, changed: 5 });
+    linksB.items.set('q9', { value: { title: 'Only B' }, changed: 5 });
+    const b = made({
+      notesDir: notesB,
+      inUseOf: new OfflaneFolderInUse(),
+      parts: [
+        ({ inStep }) => {
+          inStep.join(linksB);
+          return () => {};
+        },
+      ],
+    });
+    return { root, notesB, linksB, b };
+  }
+
+  test('says what it holds before it is opened, and changes nothing', async () => {
+    const { root, notesB, b } = await usedElsewhere();
+    const before = await readFile(
+      path.join(root, 'support', 'folder.json'),
+      'utf8',
+    );
+    const asked = await b.service.choose(root);
+    assert.equal(asked.done, false);
+    assert.ok(!asked.done && asked.pick.use === 'open');
+    const inside =
+      !asked.done && asked.pick.use === 'open' && asked.pick.inside;
+    assert.ok(inside);
+    assert.equal(inside.locked, true);
+    assert.equal(inside.usedBy, 'unknown');
+    assert.deepEqual(inside.short, []);
+    assert.ok(inside.holds.some((each) => each.name === 'quicklinks'));
+    assert.equal(
+      await readFile(path.join(root, 'support', 'folder.json'), 'utf8'),
+      before,
+    );
+    assert.equal(await exists(path.join(notesB, CHOSEN_FILE)), false);
+  });
+
+  test('a wrong password changes nothing', async () => {
+    const { root, notesB, b } = await usedElsewhere();
+    const before = await readFile(
+      path.join(root, 'support', 'folder.json'),
+      'utf8',
+    );
+    await assert.rejects(
+      b.service.choose(root, 'open', {
+        clash: 'both',
+        password: 'not the password at all',
+      }),
+      rejectsWith(FOLDER_KEY_PROBLEMS.password),
+    );
+    assert.equal(b.service.view().state, 'none');
+    assert.equal(
+      await readFile(path.join(root, 'support', 'folder.json'), 'utf8'),
+      before,
+    );
+    for (const name of [CHOSEN_FILE, MAC_KEY_FILE, OPENING_FILE]) {
+      assert.equal(await exists(path.join(notesB, name)), false, name);
+    }
+  });
+
+  test('with its password and a choice, it is named as this Mac’s and taken in', async () => {
+    const { root, notesB, linksB, b } = await usedElsewhere();
+    const chosen = await b.service.choose(root, 'open', {
+      clash: 'folder',
+      password: PASSWORD,
+    });
+    assert.equal(chosen.done, true);
+    await settled();
+    const view = b.service.view();
+    assert.equal(view.state, 'ready');
+    assert.equal(view.private, 'saved');
+    assert.equal(view.opening, undefined);
+    assert.equal(linksB.items.get('q1')?.value.title, 'From A');
+    assert.ok(
+      await exists(path.join(root, 'support', 'quicklinks', 'q9.json')),
+    );
+    const own = await readJson(path.join(root, 'support', 'folder.json'));
+    assert.equal(
+      own[USED_BY],
+      await thisMacId(notesB, async () => `machine-${notesB}`),
+    );
+    assert.ok(await b.macKey.read(String(own.id)));
+    assert.equal(await exists(path.join(notesB, OPENING_FILE)), false);
+  });
+
+  test('without its password, what is private waits, and is opened once it is typed', async () => {
+    const { root, b } = await usedElsewhere();
+    await b.service.choose(root, 'open', { clash: 'both' });
+    await settled();
+    const view = b.service.view();
+    assert.equal(view.state, 'locked');
+    assert.equal(view.opening, undefined);
+    await b.service.unlock(PASSWORD);
+    assert.equal(b.service.view().private, 'saved');
+  });
+
+  /** A choice noted for an opening of the folder at `root` that never
+   *  finished: everything of `quicklink` to be the folder's. */
+  async function plantOpening(notes: string, root: string) {
+    const own = await readJson(path.join(root, 'support', 'folder.json'));
+    await mkdir(notes, { recursive: true });
+    await writeFile(
+      path.join(notes, OPENING_FILE),
+      JSON.stringify(
+        openingNote({
+          folder: String(own.id),
+          clash: 'folder',
+          setUpLike: false,
+          claim: true,
+          left: ['quicklink'],
+          short: null,
+        }),
+      ),
+    );
+  }
+
+  test('let go of before it is done, nothing of the choice is left', async () => {
+    const { root, notesB, b } = await usedElsewhere();
+    await b.service.choose(root, 'open', { clash: 'mac' });
+    await settled();
+    await plantOpening(notesB, root);
+    await b.service.stop();
+    assert.equal(await exists(path.join(notesB, OPENING_FILE)), false);
+  });
+
+  test('chosen again with no choice, an earlier one is never carried out', async () => {
+    const { root, notesB, linksB, b } = await usedElsewhere();
+    await plantOpening(notesB, root);
+    await b.service.choose(root, 'open');
+    await settled();
+    assert.equal(b.service.view().state, 'elsewhere');
+    assert.equal(linksB.items.get('q1')?.value.title, 'From B');
+    assert.equal(await exists(path.join(notesB, OPENING_FILE)), false);
+  });
+
+  test('a choice is only for a folder in use already', async () => {
+    const { service } = made();
+    const root = path.join(home, 'Offlane');
+    await assert.rejects(
+      service.choose(root, 'make', { clash: 'both' }),
+      rejectsWith(FOLDER_REFUSALS.notOpen),
+    );
+    await assert.rejects(
+      service.choose(root, 'make', { clash: 'every' as never }),
+      rejectsWith(FOLDER_REFUSALS.notOpen),
+    );
+    assert.equal(await exists(root), false);
+  });
+
+  test('used here with a choice, another Mac’s folder is taken in by it', async () => {
+    const { root, linksB, b } = await usedElsewhere();
+    // Chosen the way an older app did: noted, then left to another Mac.
+    await b.service.choose(root, 'open');
+    await settled();
+    assert.equal(b.service.view().state, 'elsewhere');
+    const view = await b.service.useHere({ clash: 'mac' });
+    assert.equal(view.state, 'locked');
+    assert.equal(linksB.items.get('q1')?.value.title, 'From B');
+    const file = await readJson(
+      path.join(root, 'support', 'quicklinks', 'q1.json'),
+    );
+    assert.equal((file.value as Record<string, unknown>).title, 'From B');
   });
 });

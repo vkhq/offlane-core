@@ -2206,6 +2206,7 @@ export function composeCore(options: ComposeOptions): Core {
       },
     },
     tell: (view) => hub.emit(FOLDER_TOPIC, view),
+    macId: () => thisMacId(folderNotes),
     open: (root, folderId) =>
       openSession({
         root,

@@ -5,6 +5,7 @@
 // folder's path and its password, so they need the settings scope, which no
 // AI app may hold. No Electron, Node or React imports, so the app's pages
 // load it.
+import type { ClashChoice, ShortPart } from './opening';
 import type { PickNote } from './pick';
 import type { FolderState, Part, PrivateState } from './saving';
 import type { FolderNeeds } from './version';
@@ -47,6 +48,60 @@ export interface FolderView {
   /** Set when a newer Offlane wrote the folder: which Offlane it needs, if
    *  the folder names one, and how many things in it need that Offlane. */
   needs?: FolderNeeds;
+  /** Set while a folder that was in use already is being taken in on this
+   *  Mac. Left out by an older core. */
+  opening?: FolderOpeningView;
+}
+
+/** How taking in a folder that was in use already stands. */
+export interface FolderOpeningView {
+  clash: ClashChoice;
+  setUpLike: boolean;
+  /** The parts not taken in yet: those that are locked wait for the
+   *  folder's password on this Mac. */
+  left: Part[];
+  /** What the folder lacked as it was opened: it was copied over cut
+   *  short. */
+  short: ShortPart[];
+  /** What to say of `short`, if anything is missing. */
+  shortWords?: string;
+}
+
+/**
+ * What an Offlane folder that is in use already holds, as `folder.choose`
+ * answers when asked without `use`, for the person to see before it is
+ * opened here. Nothing in it is opened that is locked.
+ */
+export interface FolderInside {
+  /** Which Mac the folder names as its user: this one, another, none yet,
+   *  or one that can't be told apart from this one now. */
+  usedBy: 'this' | 'other' | 'none' | 'unknown';
+  /** Whether it has a password, which opens what is private in it. */
+  locked: boolean;
+  /** How many files each part holds, by its name in `support`, leaving
+   *  out those that hold none. */
+  holds: { name: string; count: number }[];
+  /** Parts holding fewer files than the folder says they should. */
+  short: ShortPart[];
+  /** What to say of `short`, if anything is missing. */
+  shortWords?: string;
+  /** Whether another Mac's own settings are there, so this Mac can be set
+   *  up like that one. */
+  setUpLike: boolean;
+  /** When that Mac's own settings were last saved (ms). */
+  savedAt?: number;
+  version?: number;
+  needs?: FolderNeeds;
+}
+
+/** What is chosen as a folder in use already is opened here: what is
+ *  done where both have the same thing, whether this Mac is set up like
+ *  the one that used it, and the folder's password, if it has one and it
+ *  was typed. */
+export interface FolderOpen {
+  clash: ClashChoice;
+  setUpLike?: boolean;
+  password?: string;
 }
 
 /** What can be done with a folder someone picked, as `folder.choose` and
@@ -54,8 +109,9 @@ export interface FolderView {
 export type FolderPick =
   /** Make the Offlane folder at `path`, which is empty or still to be made. */
   | { use: 'make'; path: string; notes: PickNote[] }
-  /** It is an Offlane folder already: use it as it is. */
-  | { use: 'open'; path: string; notes: PickNote[] }
+  /** It is an Offlane folder already: use it as it is. `inside` says what
+   *  it holds, where it could be read. */
+  | { use: 'open'; path: string; notes: PickNote[]; inside?: FolderInside }
   /** It holds other things: make the Offlane folder inside it, at `path`.
    *  `found` is an Offlane folder already inside it, if there is one. */
   | { use: 'inside'; path: string; found?: string; notes: PickNote[] };
@@ -126,4 +182,6 @@ export const FOLDER_REFUSALS = {
   notSet: 'The password couldn’t be set. Try again.',
   notElsewhere: 'No other Mac is using your Offlane folder.',
   moving: 'Your Offlane folder is being moved. Try again when it’s done.',
+  notOpen:
+    'Choose what to do where this Mac and the folder differ only for a folder that’s in use already.',
 } as const;

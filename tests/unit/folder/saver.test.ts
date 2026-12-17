@@ -1079,7 +1079,13 @@ describe('quitting', () => {
     const writer: FolderWriter = {
       ...ops,
       async load(relative, sealing) {
-        if (hold && relative.includes('quicklinks')) {
+        // Held at its first read: the folder's own file, read again to see
+        // that it is still this Mac's, or the item's.
+        if (
+          hold &&
+          !release &&
+          (relative.includes('quicklinks') || relative.endsWith('folder.json'))
+        ) {
           await new Promise<void>((resolve) => {
             release = resolve;
           });

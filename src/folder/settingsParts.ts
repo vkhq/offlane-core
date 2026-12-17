@@ -15,10 +15,17 @@
 // can never turn the launcher on or off, choose a folder, or have macOS ask
 // for a permission (shared/folder/settingsParts.ts).
 //
-// A part is taken back from the folder only where its store was there at
-// start but couldn't be used, set aside as damaged or left as a newer
-// Offlane's: the store then runs on what it starts with, and its empty part
-// must never be written over the folder's. That is noted on this Mac until
+// A folder that was in use already, opened here as the person chose, may
+// also have a part taken in in place of this Mac's, or joined with it
+// (aliases, pins and ranking, the folder's first where both name the
+// same), and this Mac may be set up like the one that used the folder:
+// that Mac's own settings are then taken in too, but its displays, which
+// aren't this Mac's (./saver.ts, shared/folder/opening.ts).
+//
+// Otherwise, a part is taken back from the folder only where its store was
+// there at start but couldn't be used, set aside as damaged or left as a
+// newer Offlane's: the store then runs on what it starts with, and its
+// empty part must never be written over the folder's. That is noted on this Mac until
 // the part is taken in, the person changes it here, or the folder is
 // found to hold no file of it, so a stop before then can't lose it. A
 // change made by use alone (ranking, the settings a tool was last run
@@ -54,6 +61,11 @@ import {
   waitsForFolder,
 } from '../../shared/folder/settingsParts';
 import { SAVED_BY_KINDS } from '../../shared/folder/settingParts';
+import {
+  type BackupPart,
+  type LauncherParts,
+  mergeLauncher,
+} from '../../shared/launcher/backup';
 import type { LauncherSettings } from '../../shared/launcher/types';
 import type { LauncherStore } from '../launcher/store';
 import { readLauncherData } from '../launcher/store';
@@ -63,7 +75,7 @@ import type { ToolSettings } from '../storage/tool-settings';
 import type { Tweaks } from '../tweaks';
 import type { FolderInStep, ListedFile } from './inStep';
 import { readNote, removeNote, writeNote } from './noteFile';
-import type { FolderSaver, WorkingItem } from './saver';
+import type { FolderSaver, TakeInHow, WorkingItem } from './saver';
 
 /** This Mac's note on the parts, in the notes folder: those waiting to be
  *  taken back, and when each last changed. */
@@ -290,7 +302,7 @@ export class SettingsFiles {
       file: part,
       read,
       check: (value) => this.#check(part, value),
-      takeIn: (value) => this.#takeIn(part, value),
+      takeIn: (value, _changed, how) => this.#takeIn(part, value, how),
       search: {
         prepare: async () => () => {
           if (!this.#toShow.delete(part)) return;
@@ -666,10 +678,18 @@ export class SettingsFiles {
 
   // ---- Taking a part in
 
-  async #takeIn(part: SettingsPart, value: Fields): Promise<void> {
+  async #takeIn(
+    part: SettingsPart,
+    value: Fields,
+    how?: TakeInHow,
+  ): Promise<void> {
     await this.#noteRead;
-    const sources = (PART_SOURCES[part] as readonly Source[]).filter((source) =>
-      this.#waiting.has(waitingName(part, source)),
+    // Chosen as a folder in use already was opened: taken in whether or
+    // not anything here waits for it.
+    const chosen =
+      how?.replace === true || how?.join === true || how?.otherMac === true;
+    const sources = (PART_SOURCES[part] as readonly Source[]).filter(
+      (source) => chosen || this.#waiting.has(waitingName(part, source)),
     );
     if (sources.length === 0) {
       // The person changed it here after it was read, while a snapshot was
@@ -685,13 +705,16 @@ export class SettingsFiles {
         refused = await this.#takeInSettings(value, sources);
         break;
       case 'shortcuts': {
-        const { bindings, pins, hidden } = value as Record<string, never>;
+        const { bindings, pins, hidden } = (
+          how?.join ? this.#joined(value, 'pins') : value
+        ) as Record<string, never>;
         this.#deps.launcher.takeIn({ bindings, pins, hidden });
         break;
       }
       case 'learnt': {
-        const { frecency, affinity, kindAffinity, calcHistory } =
-          value as Record<string, never>;
+        const { frecency, affinity, kindAffinity, calcHistory } = (
+          how?.join ? this.#joined(value, 'learning') : value
+        ) as Record<string, never>;
         this.#deps.launcher.takeIn({
           frecency,
           affinity,
@@ -701,7 +724,11 @@ export class SettingsFiles {
         break;
       }
       case 'thisMac':
-        refused = await this.#takeInThisMac(value, sources);
+        refused = await this.#takeInThisMac(
+          value,
+          sources,
+          how?.otherMac === true,
+        );
         break;
     }
     if (refused > 0) {
@@ -738,13 +765,46 @@ export class SettingsFiles {
     return refused;
   }
 
+  /**
+   * A part's file joined with what launcher.json holds here, as backups
+   * join them: aliases and hotkeys, pins and hidden items (`pins`), or
+   * ranking and calculator history (`learning`). The folder's come first
+   * where both name the same, as it is what the person chose to open.
+   */
+  #joined(value: Readonly<Fields>, of: 'pins' | 'learning'): Fields {
+    const here = this.#deps.launcher.snapshot() as unknown as LauncherParts;
+    const theirs = readLauncherData({
+      ...value,
+      quicklinks: this.#deps.launcher.quicklinks(),
+      v: 1,
+    }) as unknown as LauncherParts;
+    const parts = new Set<BackupPart>(
+      of === 'pins' ? ['bindings', 'pins'] : ['learning'],
+    );
+    const merged = mergeLauncher(here, theirs, 'replace', parts);
+    return of === 'pins'
+      ? {
+          bindings: merged.bindings as unknown as Fields,
+          pins: merged.pins as unknown as Fields,
+          hidden: merged.hidden as unknown as Fields,
+        }
+      : {
+          frecency: merged.frecency as unknown as Fields,
+          affinity: merged.affinity as unknown as Fields,
+          kindAffinity: merged.kindAffinity as unknown as Fields,
+          calcHistory: merged.calcHistory as unknown as Fields[],
+        };
+  }
+
   async #takeInThisMac(
     value: Readonly<Fields>,
     sources: readonly Source[],
+    otherMac = false,
   ): Promise<number> {
     // Another Mac's own settings are used only when the person sets this
     // Mac up like that one, never by themselves.
-    if (value.mac !== (await this.#deps.macId())) return 0;
+    const mine = value.mac === (await this.#deps.macId());
+    if (!mine && !otherMac) return 0;
     const split = splitSettings(value);
     let refused = 0;
     if (sources.includes('app')) {
@@ -754,7 +814,8 @@ export class SettingsFiles {
       refused += await this.#takeInLauncher(split.launcher, LAUNCHER_THIS_MAC);
       // The displays' arrangement is put back; Idle App Closer and sound
       // are not, as they would quit apps or mute microphones by themselves.
-      if (Array.isArray(value.displays)) {
+      // Another Mac's displays aren't this Mac's, so theirs is left out.
+      if (mine && Array.isArray(value.displays)) {
         this.#deps.launcher.saveDisplays(value.displays as never);
       }
       const home = readHomeLayout(value.home);

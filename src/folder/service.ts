@@ -12,6 +12,13 @@
 // disk is found again at the next start. A folder that is found in the
 // marked place with another id is never used in its stead.
 //
+// A folder that is in use already, perhaps by another Mac, is looked inside
+// before it is opened (./look.ts): what it holds, whether it has a
+// password, and whether it came over incomplete. Opened with the person's
+// choice of what is done where this Mac and the folder differ, its
+// password is tried first, so a wrong one changes nothing; then it is
+// opened, and its owner takes each part in by that choice (./saver.ts).
+//
 // What changes the folder is done one at a time, in the order asked. Every
 // argument is untrusted: a path is judged as a picked folder always is
 // (shared/folder/pick.ts), and a password as the folder's key allows.
@@ -25,6 +32,7 @@ import {
   FOLDER_REFUSALS,
   type FolderChecked,
   type FolderChosen,
+  type FolderOpen,
   type FolderPasswordSet,
   type FolderPick,
   type FolderResults,
@@ -44,9 +52,16 @@ import {
   PRIVATE_WORDS,
   QUIT_SAVE_MS,
 } from '../../shared/folder/saving';
+import {
+  type ClashChoice,
+  isClashChoice,
+  shortWords,
+} from '../../shared/folder/opening';
 import { folderNeeds } from '../../shared/folder/version';
 import { catchUp, clearMoving, type Copied, copyFolder } from './copy';
 import type { OfflaneFolderInUse } from './inUse';
+import { lookInside, readOwnFile } from './look';
+import { forgetOpening } from './saver';
 import {
   keyFitsLock,
   lockFolderKey,
@@ -106,6 +121,9 @@ export interface FolderServiceDeps {
   tell?: (view: FolderView) => void;
   /** How a folder moved on its disk is looked for at start. */
   find?: FindOptions;
+  /** This Mac's id, to tell a folder this Mac used from another Mac's
+   *  when it is looked inside. */
+  macId?: () => Promise<string>;
   /** scrypt's cost for the password; for tests, which have no time for
    *  the real one. */
   keyCost?: number;
@@ -252,6 +270,21 @@ export class OfflaneFolderService {
       moving: null,
       ...(status.version === undefined ? {} : { version: status.version }),
       ...(needs ? { needs } : {}),
+      ...(status.opening
+        ? {
+            opening: {
+              clash: status.opening.clash,
+              setUpLike: status.opening.setUpLike,
+              left: [...status.opening.left],
+              short: status.opening.short.map((each) => ({ ...each })),
+              ...(shortWords(status.opening.short) === null
+                ? {}
+                : {
+                    shortWords: shortWords(status.opening.short) as string,
+                  }),
+            },
+          }
+        : {}),
     };
   }
 
@@ -307,41 +340,98 @@ export class OfflaneFolderService {
   /**
    * Chooses the Offlane folder, when none is in use. Without `use`, only
    * says what can be done with the picked folder, and nothing is made or
-   * changed; with it, does that, which must be what would be done now.
+   * changed: for one that is an Offlane folder already, what it holds.
+   * With it, does that, which must be what would be done now. `opening`,
+   * for an Offlane folder already, says what the person chose for it: it
+   * is then named as this Mac's, its password, if given, is tried first,
+   * and each part is taken in by that choice.
    */
-  choose(picked: string, use?: FolderUse): Promise<FolderChosen> {
+  choose(
+    picked: string,
+    use?: FolderUse,
+    opening?: FolderOpen,
+  ): Promise<FolderChosen> {
     return this.#serial(async () => {
       // Asked for as Offlane quits: nothing is opened that would go on
       // writing after the quit.
       if (this.#quitting) throw refused(FOLDER_REFUSALS.notNow);
       if (this.#session) throw refused(FOLDER_REFUSALS.inUse);
+      if (opening !== undefined && !isClashChoice(opening.clash)) {
+        throw refused(FOLDER_REFUSALS.notOpen);
+      }
       const pick = await this.#judge(picked);
-      if (use === undefined) return { done: false, pick };
+      if (use === undefined) {
+        if (pick.use !== 'open') return { done: false, pick };
+        const inside = await lookInside(pick.path, {
+          appVersion: this.#deps.writtenBy,
+          ...(this.#deps.macId && { macId: this.#deps.macId }),
+        }).catch(() => null);
+        return { done: false, pick: inside ? { ...pick, inside } : pick };
+      }
       if (use !== pick.use) throw refused(FOLDER_REFUSALS.changed);
+      if (opening !== undefined && pick.use !== 'open') {
+        throw refused(FOLDER_REFUSALS.notOpen);
+      }
       if (pick.use !== 'open') await this.#make(pick.path);
+      // A choice noted for an earlier opening is never carried out on this
+      // one, which has a choice of its own or none.
+      await forgetOpening(this.#deps.notes).catch(() => {});
+      // A wrong password changes nothing: tried before the folder is used.
+      const kept =
+        opening?.password === undefined
+          ? false
+          : await this.#typePassword(pick.path, opening.password);
       try {
         const check = await checkFolder(pick.path);
         if (check.state !== 'ready') throw new Error('Not ready.');
         const mark = await markFolder(pick.path, check.id);
         await this.#keepMark(mark);
-        await this.#use(mark.path, check.id);
+        await this.#use(
+          mark.path,
+          check.id,
+          opening && {
+            clash: opening.clash,
+            setUpLike: opening.setUpLike === true,
+          },
+        );
       } catch {
         // Nothing is left noted for a folder that couldn't be used, so the
         // next start doesn't try it again; a folder made just now stays, as
         // choosing it again uses it.
         await removeNote(this.#deps.notes, CHOSEN_FILE).catch(() => {});
+        // Nor its key, if it was kept only now.
+        if (kept) await this.#deps.macKey.forget().catch(() => {});
         throw refused(FOLDER_REFUSALS.notNow);
       }
       return { done: true, view: this.view() };
     });
   }
 
-  /** The folder names another Mac, and the person said to use it here. */
-  useHere(): Promise<FolderView> {
+  /**
+   * The folder names another Mac, and the person said to use it here.
+   * With `opening`, what they chose where this Mac and the folder differ:
+   * each part is then taken in by that choice, after a snapshot. Without
+   * it, this Mac's working copy is compared with the folder as at any
+   * start.
+   */
+  useHere(opening?: Omit<FolderOpen, 'password'>): Promise<FolderView> {
     return this.#serial(async () => {
       const session = this.#need();
+      if (opening !== undefined && !isClashChoice(opening.clash)) {
+        throw refused(FOLDER_REFUSALS.notOpen);
+      }
       if (session.status().state !== 'elsewhere') {
         throw refused(FOLDER_REFUSALS.notElsewhere);
+      }
+      if (opening) {
+        try {
+          await session.beginOpening({
+            clash: opening.clash,
+            setUpLike: opening.setUpLike === true,
+          });
+        } catch {
+          throw refused(FOLDER_REFUSALS.notNow);
+        }
       }
       await session.useHere();
       return this.view();
@@ -782,6 +872,34 @@ export class OfflaneFolderService {
     }
   }
 
+  /**
+   * Opens the key of the folder at `root` with `password`, and keeps it on
+   * this Mac, before the folder is used: throws the refusal's words, and
+   * changes nothing, for a wrong password or a damaged lock. A folder with
+   * no password has nothing to open. True when the key is kept only now,
+   * so it can be forgotten if the folder isn't used after all.
+   */
+  async #typePassword(root: string, password: string): Promise<boolean> {
+    if (typeof password !== 'string' || password.length === 0) {
+      throw refused(FOLDER_KEY_PROBLEMS.password);
+    }
+    const check = await checkFolder(root);
+    if (check.state !== 'ready') throw refused(FOLDER_REFUSALS.notNow);
+    const own = await readOwnFile(root);
+    if (!own || own.id !== check.id) throw refused(FOLDER_REFUSALS.notNow);
+    if (own.keyLock === undefined || own.keyLock === null) return false;
+    const opened = await unlockFolderKey(own.keyLock, password, own.id);
+    if (!opened.ok) throw refused(FOLDER_KEY_PROBLEMS[opened.problem]);
+    const had = await this.#deps.macKey.read(check.id);
+    if (had?.equals(opened.key)) return false;
+    try {
+      await this.#deps.macKey.keep(check.id, opened.key);
+    } catch {
+      throw refused(FOLDER_REFUSALS.notSet);
+    }
+    return had === null;
+  }
+
   /** Clears away a copy a move left half made when the core stopped. */
   async #clearMoving(): Promise<void> {
     const text = await readNote(this.#deps.notes, MOVING_FILE, 8 * 1024);
@@ -805,13 +923,29 @@ export class OfflaneFolderService {
     );
   }
 
-  /** Starts a session for the folder at `root`, and says it is in use. */
-  async #use(root: string, folderId: string): Promise<void> {
+  /** Starts a session for the folder at `root`, and says it is in use.
+   *  With `opening`, the folder was in use already, and is taken in as the
+   *  person chose: noted before the session starts. */
+  async #use(
+    root: string,
+    folderId: string,
+    opening?: { clash: ClashChoice; setUpLike: boolean },
+  ): Promise<void> {
     // Offlane began to quit while a move was finishing: a session opened
     // now would never be stopped, and would go on writing after the quit.
     // The folder is noted where it is now, so the next start uses it.
     if (this.#quitting) return;
     const session = this.#deps.open(root, folderId);
+    if (opening) {
+      try {
+        await session.beginOpening(opening);
+      } catch (error) {
+        // Never used without its opening: this Mac's would be written over
+        // the folder's.
+        await session.stop(0).catch(() => {});
+        throw error;
+      }
+    }
     this.#session = session;
     this.#notes = [];
     this.#unlisten = session.onStatus(() => this.#tell());
@@ -862,6 +996,8 @@ export class OfflaneFolderService {
     await this.#deps.macKey.forget().catch(() => {
       this.#log('The folder’s key couldn’t be forgotten on this Mac.');
     });
+    // Nor is what the person chose for it carried out if it is used again.
+    await forgetOpening(this.#deps.notes).catch(() => {});
     this.#notes = [];
     // Told once the folder is forgotten, which happens just after this
     // returns, so whoever is told asks and finds none.

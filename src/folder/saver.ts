@@ -40,6 +40,19 @@
 // full, refused) changes the folder's state and stops writing; the folder
 // is looked at again a while later, and everything is compared again then.
 //
+// A folder that was in use already, perhaps by another Mac, is opened as
+// the person chose (shared/folder/opening.ts): what is done where this Mac
+// and the folder hold the same thing, and the two differ. The opening is
+// noted on this Mac until every part has been taken in, so one stopped
+// half-way carries on at the next start with the same choice, and a locked
+// part waits for the folder's password. A snapshot of every part is made
+// before an opening compares anything, and nothing is compared without one.
+// Until a part has been taken in, nothing of it is written to the folder.
+//
+// Before it writes what changed, the owner looks again at which Mac the
+// folder names: once another Mac has taken it over, this one writes
+// nothing more, and says so.
+//
 // The folder's path is always given: nothing here has a default place, so
 // no test can reach a real Offlane folder. No Electron import.
 import { randomUUID } from 'node:crypto';
@@ -59,7 +72,12 @@ import {
   MAX_ITEM_BYTES,
   withinDepth,
 } from '../../shared/folder/envelope';
-import { CHAINS, itemToWrite, readItem } from '../../shared/folder/forms';
+import {
+  CHAINS,
+  itemToWrite,
+  readItem,
+  sameValue,
+} from '../../shared/folder/forms';
 import {
   isItemId,
   isKind,
@@ -85,6 +103,16 @@ import {
   sealedName,
   WHOLE,
 } from '../../shared/folder/oneFiles';
+import {
+  ALL_PARTS,
+  type ClashChoice,
+  decideClash,
+  type Opening,
+  openingNote,
+  readOpeningNote,
+  shortParts,
+  type ShortPart,
+} from '../../shared/folder/opening';
 import {
   claimFolderFile,
   CONTENTS_PATH,
@@ -116,7 +144,9 @@ import type { KeySealer } from '../launcher/db';
 import type { Clock } from '../launcher/scheduler';
 import { FolderError, faultOf } from './disk';
 import { keyFitsLock } from './key';
+import { countHeld, countScripts, readContents } from './look';
 import type { MacFolderKey } from './macKey';
+import { readNote, removeNote, writeNote } from './noteFile';
 import { makeSnapshot, type SnapshotItem } from './snapshots';
 import type { FolderWriter, Loaded, Sealing } from './writer';
 
@@ -143,6 +173,20 @@ export interface FolderKind {
   takeIn(id: string, value: Fields, changed: number): Promise<void>;
 }
 
+/** How a part that is one file takes its file in, beyond what it does by
+ *  itself, as the person chose while opening a folder in use already. */
+export interface TakeInHow {
+  /** The folder's takes the place of what is here, even where nothing
+   *  here waits for it. */
+  replace?: boolean;
+  /** The folder's is joined with what is here, the folder's first where
+   *  both name the same. */
+  join?: boolean;
+  /** It is another Mac's own settings, which this Mac is set up like:
+   *  what can't work here is left as it is. */
+  otherMac?: boolean;
+}
+
 /** How a part that is one file at the top of `support` joins the folder:
  *  settings, aliases and the like, learnt ranking, and this Mac's own
  *  settings. Its file is written, sealed where it is locked, waited for
@@ -155,8 +199,9 @@ export interface FolderOneFile {
   /** What this part makes of its file's value, checked field by field, as
    *  for an item. Null for one it can't use. */
   check(value: Readonly<Fields>): Fields | null;
-  /** Takes the part into the working copy, as `check` gave it. */
-  takeIn(value: Fields, changed: number): Promise<void>;
+  /** Takes the part into the working copy, as `check` gave it; `how`, if
+   *  given, as an opening chose. */
+  takeIn(value: Fields, changed: number, how?: TakeInHow): Promise<void>;
 }
 
 /** What `support/scripts` holds, as the launcher read it just now. */
@@ -222,6 +267,13 @@ export interface FolderStatus {
   /** The lowest Offlane that can use the folder, where its version file
    *  names one. */
   needsOfflane?: string;
+  /** Set while a folder that was in use already is being taken in. */
+  opening?: {
+    clash: ClashChoice;
+    setUpLike: boolean;
+    left: Part[];
+    short: ShortPart[];
+  };
 }
 
 export interface FolderSaverDeps {
@@ -253,6 +305,19 @@ export interface FolderSaverDeps {
 
 /** The note of deletions still to make, in the notes folder. */
 export const DELETIONS_FILE = 'deleted.json';
+/** The note of an opening still under way, in the notes folder. */
+export const OPENING_FILE = 'opening.json';
+const MAX_OPENING_BYTES = 64 * 1024;
+
+/**
+ * Forgets the choice noted for an opening still under way, when no session
+ * runs: as the folder is let go of, or chosen again with no choice, so a
+ * choice the person made once is never carried out on a later open. Kept
+ * here, beside the note's only writer, so the note has one owner.
+ */
+export function forgetOpening(notes: string): Promise<void> {
+  return removeNote(notes, OPENING_FILE);
+}
 /** The most deletions noted: far more than are ever waiting. */
 const MAX_NOTED = 100_000;
 const MAX_NOTE_BYTES = 16 * 1024 * 1024;
@@ -331,7 +396,9 @@ interface Target {
   /** The file to write where there is none to keep anything of. */
   fresh(next: WorkingItem): Fields | null;
   check(value: Fields): Fields | null;
-  takeIn(value: Fields, changed: number): Promise<void>;
+  takeIn(value: Fields, changed: number, how?: TakeInHow): Promise<void>;
+  /** Takes the folder's item in as a copy under `id`: an item's only. */
+  copy?(id: string, value: Fields, changed: number): Promise<void>;
 }
 
 export class FolderSaver {
@@ -380,6 +447,10 @@ export class FolderSaver {
   #version: { version: number; needsOfflane: string | null } | null = null;
   #key: Buffer | null = null;
   #macId: string | null = null;
+  /** The opening under way of the folder in use, if one is. */
+  #opening: Opening | null = null;
+  /** The folder whose note of an opening was read last. */
+  #openingOf: string | null = null;
   #started = false;
   #stopped = false;
   /** Work is done one piece at a time, in the order asked. */
@@ -457,6 +528,7 @@ export class FolderSaver {
   status(): FolderStatus {
     let unnoted = 0;
     for (const ids of this.#unnoted.values()) unnoted += ids.size;
+    const opening = this.#openingHere();
     return {
       state: this.#state,
       private: this.#private,
@@ -470,6 +542,16 @@ export class FolderSaver {
         ...(this.#scriptsDamaged.size > 0 ? ([SCRIPTS] as const) : []),
       ],
       missingIn: partsOf(this.#missing),
+      ...(opening
+        ? {
+            opening: {
+              clash: opening.clash,
+              setUpLike: opening.setUpLike,
+              left: [...opening.left],
+              short: (opening.short ?? []).map((each) => ({ ...each })),
+            },
+          }
+        : {}),
       ...(this.#version
         ? {
             version: this.#version.version,
@@ -504,6 +586,55 @@ export class FolderSaver {
       await this.#claim(own.raw);
       await this.#open();
     });
+  }
+
+  /**
+   * The person chose to use this folder here, though it was in use
+   * already: it is noted on this Mac as an opening, with what they chose,
+   * before anything is compared. The folder is then named as this Mac's,
+   * and each part is taken in by that choice. Throws, and nothing is
+   * noted, when the note can't be written or the folder isn't the one
+   * this owner was made for.
+   */
+  async beginOpening(choice: {
+    clash: ClashChoice;
+    setUpLike: boolean;
+  }): Promise<void> {
+    let failure: unknown = new Error('Not noted.');
+    await this.#run(async () => {
+      const own = await this.#readOwnFile();
+      if (!own) return;
+      if (
+        this.#deps.folderId !== undefined &&
+        own.file.id !== this.#deps.folderId
+      ) {
+        return;
+      }
+      // The parts joined now are taken in by the choice: every part of
+      // Offlane that keeps things joins as the folder's session is made.
+      const joined = new Set<Part>([
+        ...this.#kinds.keys(),
+        ...this.#files.keys(),
+      ]);
+      const opening: Opening = {
+        folder: own.file.id,
+        clash: choice.clash,
+        setUpLike: choice.setUpLike,
+        left: ALL_PARTS.filter((part) => joined.has(part)),
+        claim: true,
+        short: null,
+      };
+      try {
+        await this.#writeOpening(opening);
+      } catch (error) {
+        failure = error;
+        return;
+      }
+      this.#opening = opening;
+      this.#openingOf = opening.folder;
+      failure = null;
+    });
+    if (failure) throw failure;
   }
 
   /** The folder's key may have come to this Mac, or gone: what is private
@@ -782,7 +913,7 @@ export class FolderSaver {
     let first = Infinity;
     for (const each of this.#waiting.values()) {
       // One that can't be written now would only wake this again at once.
-      if (each.due < first && this.#writable(each.part)) first = each.due;
+      if (each.due < first && this.#flushable(each.part)) first = each.due;
     }
     if (first === Infinity) return;
     const ms = Math.max(0, first - this.#clock.now());
@@ -796,13 +927,14 @@ export class FolderSaver {
   async #flush(): Promise<void> {
     try {
       if (WRITES_NOTHING.has(this.#state)) return;
+      if (this.#hasDue() && !(await this.#stillUsedHere())) return;
       let settled = 0;
       for (;;) {
         // Looked at again after each file, as a deletion made there can
         // make room in the note for one that waited, which is then due.
         const now = this.#clock.now();
         const each = [...this.#waiting.values()]
-          .filter((one) => one.due <= now && this.#writable(one.part))
+          .filter((one) => one.due <= now && this.#flushable(one.part))
           .sort((a, b) => a.due - b.due)[0];
         if (!each || this.#stopped) break;
         const key = keyOf(each.part, each.id);
@@ -833,6 +965,135 @@ export class FolderSaver {
     } finally {
       this.#schedule();
     }
+  }
+
+  /** Whether something waiting is due now, and can be written. */
+  #hasDue(): boolean {
+    const now = this.#clock.now();
+    for (const one of this.#waiting.values()) {
+      if (one.due <= now && this.#flushable(one.part)) return true;
+    }
+    return false;
+  }
+
+  /** Whether a change of `part` may be written as it waits: never one of
+   *  a part an opening hasn't taken in yet, as this Mac's would be written
+   *  over the folder's before the person's choice is made for it. */
+  #flushable(part: Part): boolean {
+    if (!this.#writable(part)) return false;
+    return !this.#openingHere()?.left.includes(part);
+  }
+
+  /**
+   * Whether the folder still names this Mac, or none, as its user, read
+   * again: another Mac may have taken it over since it was opened. If it
+   * has, nothing more is written, and the folder says so. A folder whose
+   * own file can't be read now is left to the next look.
+   */
+  async #stillUsedHere(): Promise<boolean> {
+    const loaded = await this.#writer.load(
+      `${SUPPORT}/${SUPPORT_FILES.folder}`,
+    );
+    if (loaded.status !== 'ok') return true;
+    let file: FolderFile | null = null;
+    try {
+      file = readFolderFile(JSON.parse(loaded.text));
+    } catch {
+      file = null;
+    }
+    if (!file || file.id !== this.#folder?.id || file.usedBy === null) {
+      return true;
+    }
+    if (file.usedBy === (await this.#thisMac())) return true;
+    this.#log('Another Mac is using the Offlane folder now.');
+    this.#setState('elsewhere');
+    return false;
+  }
+
+  // ---- An opening under way
+
+  /** The opening of the folder in use, if one is under way. */
+  #openingHere(): Opening | null {
+    const opening = this.#opening;
+    return opening && opening.folder === this.#folder?.id ? opening : null;
+  }
+
+  /** Reads the note of an opening for folder `id`, once for each folder:
+   *  one stopped half-way carries on. A note of another folder's opening is
+   *  let go of. */
+  async #loadOpening(id: string): Promise<void> {
+    if (this.#openingOf === id) return;
+    this.#openingOf = id;
+    this.#opening = null;
+    const text = await readNote(
+      this.#deps.notes,
+      OPENING_FILE,
+      MAX_OPENING_BYTES,
+    ).catch(() => null);
+    if (text === null) return;
+    let found: Opening | null = null;
+    try {
+      found = readOpeningNote(JSON.parse(text));
+    } catch {
+      found = null;
+    }
+    if (!found) {
+      this.#log('The note of a folder being opened isn’t whole.');
+      return;
+    }
+    // Another folder's: it was let go of before its opening was done.
+    if (found.folder !== id) {
+      await removeNote(this.#deps.notes, OPENING_FILE).catch(() => {});
+      return;
+    }
+    this.#opening = found;
+  }
+
+  #writeOpening(opening: Opening): Promise<void> {
+    return writeNote(
+      this.#deps.notes,
+      OPENING_FILE,
+      `${JSON.stringify(openingNote(opening))}\n`,
+    );
+  }
+
+  /** Notes the opening as it is now: let go of once every part is in. One
+   *  that can't be noted is said, and is noted again at its next change. */
+  async #keepOpening(
+    opening: Opening | null = this.#openingHere(),
+  ): Promise<void> {
+    if (!opening) return;
+    try {
+      if (opening.left.length === 0) {
+        this.#opening = null;
+        await removeNote(this.#deps.notes, OPENING_FILE);
+      } else {
+        await this.#writeOpening(opening);
+      }
+    } catch {
+      this.#log('The note of the folder being opened couldn’t be saved.');
+    }
+  }
+
+  /** Part `part` was taken in, as the opening chose. */
+  async #openedPart(part: Part): Promise<void> {
+    const opening = this.#openingHere();
+    if (!opening || !opening.left.includes(part)) return;
+    opening.left = opening.left.filter((each) => each !== part);
+    await this.#keepOpening();
+  }
+
+  /** What the folder lacked as it was opened, counted once, before
+   *  anything is written to it. */
+  async #countShort(opening: Opening): Promise<void> {
+    if (opening.short !== null) return;
+    const contents = await readContents(this.#writer);
+    const held = await countHeld(
+      this.#writer,
+      await countScripts(this.#deps.root).catch(() => null),
+    );
+    opening.short = shortParts(contents, held);
+    await this.#keepOpening(opening);
   }
 
   // ---- Opening and comparing
@@ -910,14 +1171,28 @@ export class FolderSaver {
       return this.#setState('away');
     }
     const thisMac = await this.#thisMac();
+    await this.#loadOpening(own.file.id);
+    // Asked of this folder by its id: it is recorded as the one in use only
+    // further on.
+    const opening =
+      this.#opening?.folder === own.file.id ? this.#opening : null;
     const use = folderUse({
       usedBy: own.file.usedBy,
       thisMac,
       workingCopy: this.#deps.workingCopy?.() ?? 'ok',
     });
-    if (use.action === 'elsewhere') return this.#setState('elsewhere');
+    // The person chose to use it here: it is named as this Mac's, once.
+    // Taken over by another Mac since then, it is that Mac's.
+    const claim = opening?.claim === true && use.action === 'elsewhere';
+    if (use.action === 'elsewhere' && !claim) {
+      return this.#setState('elsewhere');
+    }
     if (use.action === 'offer-restore') return this.#setState('restore');
-    if (own.file.usedBy === null) await this.#claim(own.raw);
+    if (own.file.usedBy === null || claim) await this.#claim(own.raw);
+    if (opening?.claim) {
+      opening.claim = false;
+      await this.#keepOpening(opening);
+    }
     if (this.#folder?.id !== own.file.id) {
       // Another folder than before: deletions noted for the one before
       // aren't this one's. Those noted before any folder was opened are.
@@ -944,6 +1219,7 @@ export class FolderSaver {
     this.#contents = undefined;
     await this.#readKey();
     this.#setState(this.#private === 'locked' ? 'locked' : 'ready');
+    if (opening) await this.#countShort(opening);
     await this.#compareAll();
   }
 
@@ -973,18 +1249,26 @@ export class FolderSaver {
     const files = [...this.#files.values()].filter((file) =>
       this.#writable(file.file),
     );
+    const opening = this.#openingHere();
+    const opened = (part: Part) => opening?.left.includes(part) === true;
     const sides = new Map<
       FolderKind,
       { working: Set<string>; support: string[]; noted: Set<string> }
     >();
     for (const kind of kinds) {
       const found = await this.#sides(kind);
-      if (found && !this.#passBy(kind.kind, found)) sides.set(kind, found);
+      // A part being opened is always compared: it was never in step.
+      if (found && (opened(kind.kind) || !this.#passBy(kind.kind, found))) {
+        sides.set(kind, found);
+      }
     }
-    const takingIn = [...sides].filter(([kind, side]) =>
-      side.support.some(
-        (id) => !side.working.has(id) && !this.#deleted.get(kind.kind)?.has(id),
-      ),
+    const takingIn = [...sides].filter(
+      ([kind, side]) =>
+        opened(kind.kind) ||
+        side.support.some(
+          (id) =>
+            !side.working.has(id) && !this.#deleted.get(kind.kind)?.has(id),
+        ),
     );
     // A part that is one file is small, and whether it is taken in is
     // known only once it is read, so each is in the snapshot, which is
@@ -993,6 +1277,13 @@ export class FolderSaver {
       ...takingIn.map(([kind]) => kind),
       ...files,
     ]);
+    // An opening makes its snapshot first, always, of every part it
+    // compares: this Mac's may give way to the folder's. Without one,
+    // nothing is compared, and the next look tries again.
+    const opens =
+      [...sides.keys()].some((kind) => opened(kind.kind)) ||
+      files.some((file) => opened(file.file));
+    if (opens && !(await mayTakeIn())) return;
     for (const [kind, side] of sides) {
       await this.#compare(kind, side, mayTakeIn);
     }
@@ -1047,8 +1338,11 @@ export class FolderSaver {
     if (!this.#writable(kind.kind)) return;
     const side = await this.#sides(kind);
     if (!side) return;
-    if (!this.#passBy(kind.kind, side)) {
-      await this.#compare(kind, side, this.#snapshotOnce([kind]));
+    const opening = this.#openingHere()?.left.includes(kind.kind) === true;
+    if (opening || !this.#passBy(kind.kind, side)) {
+      const mayTakeIn = this.#snapshotOnce([kind]);
+      if (opening && !(await mayTakeIn())) return;
+      await this.#compare(kind, side, mayTakeIn);
     }
     await this.#writeContents();
   }
@@ -1056,7 +1350,11 @@ export class FolderSaver {
   async #compareFile(file: FolderOneFile): Promise<void> {
     if (WRITES_NOTHING.has(this.#state)) return;
     if (!this.#writable(file.file)) return;
-    await this.#compareOne(file, this.#snapshotOnce([file]));
+    const mayTakeIn = this.#snapshotOnce([file]);
+    if (this.#openingHere()?.left.includes(file.file) && !(await mayTakeIn())) {
+      return;
+    }
+    await this.#compareOne(file, mayTakeIn);
     await this.#writeContents();
   }
 
@@ -1170,6 +1468,7 @@ export class FolderSaver {
         this.#waiting.delete(key);
       }
     }
+    if (!this.#stopped) await this.#openedPart(kind.kind);
   }
 
   /** Compares a part that is one file. */
@@ -1187,6 +1486,7 @@ export class FolderSaver {
       if (!this.#oneFile(error, file.file, WHOLE)) throw error;
     }
     if (this.#waiting.get(key) === waited) this.#waiting.delete(key);
+    if (!this.#stopped) await this.#openedPart(file.file);
   }
 
   /** A snapshot of the working copy of `parts`, before anything is taken
@@ -1319,6 +1619,11 @@ export class FolderSaver {
       fresh: (now) => itemToWrite(null, next(now), chain),
       check: (value) => kind.check(id, value),
       takeIn: (value, changed) => kind.takeIn(id, value, changed),
+      copy: async (copyId, value, changed) => {
+        const checked = kind.check(copyId, value);
+        if (!checked) throw new Error('Not an item.');
+        await kind.takeIn(copyId, checked, changed);
+      },
     };
   }
 
@@ -1349,7 +1654,7 @@ export class FolderSaver {
       },
       fresh: (now) => oneFileToWrite(null, next(now), chain),
       check: (value) => file.check(value),
-      takeIn: (value, changed) => file.takeIn(value, changed),
+      takeIn: (value, changed, how) => file.takeIn(value, changed, how),
     };
   }
 
@@ -1447,6 +1752,22 @@ export class FolderSaver {
     }
 
     const action = decideItem(working, support);
+    if (
+      action === 'write' &&
+      now &&
+      found.parsed &&
+      found.understood &&
+      this.#openingHere()?.left.includes(target.part) &&
+      (await this.#clash(target, found.understood, found.parsed.changed, now))
+    ) {
+      // Both hold it, the two differ, and the folder's was taken in as the
+      // person chose: its file is left as it is.
+      this.#newer.delete(name);
+      this.#damaged.delete(name);
+      this.#missing.delete(name);
+      this.#hold(target.part, target.id, true);
+      return;
+    }
     this.#newer.delete(name);
     this.#damaged.delete(name);
     // Said only of a part that is one file, as compared now: nothing of it
@@ -1505,6 +1826,61 @@ export class FolderSaver {
     // note is kept and the delete is tried again later.
     if (working === 'deleted') {
       await this.#unnote(target.part as Kind, target.id);
+    }
+  }
+
+  /**
+   * One thing both this Mac and the folder hold, while the folder is being
+   * opened, as the person chose. Gives true where the folder's file is to
+   * be left as it is, as the folder's was taken in. Gives false where this
+   * Mac's is to be written, as for any change made here; with Keep Both,
+   * the folder's is first taken in beside it as a copy. The opening's
+   * snapshot was made before anything was compared.
+   */
+  async #clash(
+    target: Target,
+    theirs: Fields,
+    changed: number,
+    now: WorkingItem,
+  ): Promise<boolean> {
+    // Nothing differs but when each side last changed it: written as
+    // usual.
+    if (sameValue(theirs, now.value)) return false;
+    const opening = this.#openingHere();
+    if (!opening || this.#stopped) return false;
+    const action = decideClash(target.part, opening.clash, opening.setUpLike);
+    switch (action) {
+      case 'write':
+        return false;
+      case 'take-in': {
+        if (target.part === 'thisMac') {
+          // This Mac's own file in the folder: there is nothing to set this
+          // Mac up from, and its own is saved.
+          if (theirs.mac === (await this.#thisMac())) return false;
+          await target.takeIn(theirs, changed, {
+            replace: true,
+            otherMac: true,
+          });
+          return true;
+        }
+        await target.takeIn(
+          theirs,
+          changed,
+          isOneFile(target.part) ? { replace: true } : undefined,
+        );
+        return true;
+      }
+      case 'join':
+        await target.takeIn(theirs, changed, { join: true });
+        return true;
+      case 'copy': {
+        if (!target.copy) return false;
+        const id = randomUUID();
+        await target.copy(id, theirs, changed);
+        // Saved to the folder in a moment, as anything made here is.
+        this.#wait(target.part, id, this.#clock.now());
+        return false;
+      }
     }
   }
 
