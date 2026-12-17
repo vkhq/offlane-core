@@ -466,4 +466,26 @@ describe('gathering what this Mac still needs', () => {
     );
     assert.ok(Date.now() - started < 2_000);
   });
+
+  test('a rule whose folder is gone isn’t offered to turn on, however many other folders are missing', async () => {
+    const lost = 'e'.repeat(32);
+    const items = await gatherStillNeeded({
+      launcher: () =>
+        launcherStillNeeded(
+          launcherParts({
+            quicklinks: () =>
+              Array.from({ length: 500 }, (_, i) =>
+                link(`q${i}`, { template: path.join(gone, String(i)) }),
+              ),
+            recipes: async () => [],
+            rules: async () => ({
+              paused: false,
+              rules: [ruleView(lost, { folder: gone })],
+            }),
+          }),
+        ),
+    });
+    assert.ok(!items.some((item) => item.key === `rule:${lost}`));
+    assert.equal(items.filter((item) => item.kind === 'folder').length, 500);
+  });
 });

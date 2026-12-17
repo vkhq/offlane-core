@@ -16,7 +16,6 @@ import path from 'node:path';
 
 import {
   type FolderFact,
-  MAX_OF_A_KIND,
   mayLookFor,
   type RuleFact,
   type StillNeededFacts,
@@ -217,8 +216,10 @@ export async function gatherStillNeeded(
     };
     const folders: FolderFact[] = [];
     const rulesHere = new Map<string, boolean>();
+    // Every one named is looked at, not only the first that are missing: a
+    // rule after them whose folder is gone must not be offered to turn on.
+    // The list cuts each kind to its most.
     for (const named of launcher.folders) {
-      if (folders.length >= MAX_OF_A_KIND) break;
       let all = true;
       for (const file of named.paths) {
         if (!(await here(file, named.target !== true))) all = false;
