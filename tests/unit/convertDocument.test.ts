@@ -400,6 +400,16 @@ describe('what is refused, in plain words', () => {
     });
   }
 
+  test('says to rename it first, as the tool it points to goes by names', () => {
+    // Convert PDF and Extract Text are offered files only by their names,
+    // so a PDF or picture named as a document must be renamed to reach them.
+    assert.match(reallyPdf('Report.docx', 'docx'), /Rename it to end in \.pdf/);
+    assert.match(
+      reallyPicture('Scan.docx', 'docx'),
+      /Rename it as the picture/,
+    );
+  });
+
   test('what a document holds isn’t taken for a disguise', () => {
     for (const start of [ZIP, '{\\rtf1', '<html>', '# PDF-like', 'BM text']) {
       assert.equal(disguisedAs(Buffer.from(start, 'latin1')), null, start);

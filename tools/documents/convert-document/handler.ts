@@ -36,13 +36,15 @@ export const CANT_READ = 'Convert Document can’t read this kind of file.';
 export const alreadyIn = (name: string, kind: DocumentConvertFrom) =>
   `${name} is already ${KIND_NAMES[kind]}. Choose another format under Format.`;
 
-/** Said of a file named as a document that is really a PDF. */
+/** Said of a file named as a document that is really a PDF. Convert PDF
+ *  takes a file by its name, so it must be renamed first. */
 export const reallyPdf = (name: string, kind: DocumentConvertFrom) =>
-  `${name} is really a PDF, not ${KIND_NAMES[kind]}. Convert it with Convert PDF.`;
+  `${name} is really a PDF, not ${KIND_NAMES[kind]}. Rename it to end in .pdf, then use Convert PDF.`;
 
-/** Said of a file named as a document that is really a picture. */
+/** Said of a file named as a document that is really a picture. Extract
+ *  Text takes a file by its name, so it must be renamed first. */
 export const reallyPicture = (name: string, kind: DocumentConvertFrom) =>
-  `${name} is really a picture, not ${KIND_NAMES[kind]}, so it has no text to convert. Extract Text can read the words in it.`;
+  `${name} is really a picture, not ${KIND_NAMES[kind]}, so it has no text to convert. Rename it as the picture it is, then Extract Text can read the words in it.`;
 
 /** Said of a file named as a document that is really an Office document
  *  of the kind made before 2007, which the converter doesn't read. */
