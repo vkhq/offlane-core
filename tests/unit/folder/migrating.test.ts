@@ -16,6 +16,9 @@ import {
   nextSwapStep,
   readBeforeAbout,
   readSwapList,
+  STAGED,
+  stagedFor,
+  isStepCopy,
   stepsBetween,
 } from '../../../shared/folder/migrating';
 
@@ -52,6 +55,26 @@ describe('which migrations run', () => {
     assert.equal(stepsBetween(0, 2, made), null);
     assert.equal(stepsBetween(1.5, 2, made), null);
   });
+});
+
+test('each step of an update has a copy of its own, cleared by name', () => {
+  assert.equal(stagedFor(4, true), STAGED);
+  assert.equal(stagedFor(2, false), `${STAGED}-2`);
+  assert.equal(isStepCopy(stagedFor(2, false)), true);
+  assert.equal(isStepCopy(stagedFor(123456789, false)), true);
+  // The last step's copy is the swap's to move in, never only cleared.
+  for (const name of [
+    STAGED,
+    `${STAGED}-`,
+    `${STAGED}-0`,
+    `${STAGED}-02`,
+    `${STAGED}-2x`,
+    `${STAGED}-1234567890`,
+    `x${STAGED}-2`,
+    '.offlane-support-before',
+  ]) {
+    assert.equal(isStepCopy(name), false, name);
+  }
 });
 
 describe('a swap list read as untrusted', () => {

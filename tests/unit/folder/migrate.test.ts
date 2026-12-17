@@ -68,15 +68,17 @@ const exists = (at: string) =>
   );
 
 /** Version 2: quicklinks split over folders by their id's first two
- *  characters. Only what has to move moves. */
+ *  characters. Only what has to move moves. Each made-up migration reads
+ *  what to do from `from`, the folder as the step before left it, and
+ *  changes only `into`. */
 const toTwo: Migration = {
   to: 2,
   needs: 1,
   title: 'Quicklinks split by id',
-  async run({ into }) {
+  async run({ from, into }) {
     const dir = path.join(into, 'quicklinks');
-    if (!(await exists(dir))) return;
-    for (const name of await readdir(dir)) {
+    if (!(await exists(path.join(from, 'quicklinks')))) return;
+    for (const name of await readdir(path.join(from, 'quicklinks'))) {
       if (!name.endsWith('.json')) continue;
       const split = path.join(dir, name.slice(0, 2));
       await mkdir(split, { recursive: true, mode: 0o700 });
@@ -109,10 +111,12 @@ const toThree: Migration = {
   to: 3,
   needs: 3,
   title: 'Colour schemes renamed',
-  async run({ into }) {
-    const dir = path.join(into, 'schemes');
-    if (await exists(dir)) {
-      await rename(dir, path.join(into, 'colour-schemes'));
+  async run({ from, into }) {
+    if (await exists(path.join(from, 'schemes'))) {
+      await rename(
+        path.join(into, 'schemes'),
+        path.join(into, 'colour-schemes'),
+      );
     }
   },
 };
@@ -124,9 +128,9 @@ const toFour: Migration = {
   needs: 3,
   title: 'Signatures sealed anew',
   opensLocked: true,
-  async run({ into, key }) {
+  async run({ from, into, key }) {
     if (!key) throw new Error('No key.');
-    const dir = path.join(into, 'signatures');
+    const dir = path.join(from, 'signatures');
     if (!(await exists(dir))) return;
     const out = path.join(into, 'signatures-4');
     await mkdir(out, { mode: 0o700 });
@@ -151,7 +155,7 @@ const toFour: Migration = {
         { mode: 0o600 },
       );
     }
-    await rm(dir, { recursive: true });
+    await rm(path.join(into, 'signatures'), { recursive: true });
   },
 };
 
@@ -510,8 +514,6 @@ describe('stopped or failing at the worst moment', () => {
       // Stopped as what was left is cleared away, the update is made, and
       // what was left is cleared at the next look.
       assert.equal(stopped.ok, ops[stopAt] === 'clear', `at ${ops[stopAt]}`);
-      // Before the swap begins, the folder is as it was; after, its list
-      // says how to finish.
       // Before the swap begins, the folder is as it was; once it is over,
       // it is the new one; in between, its list says how to finish.
       const listed = await exists(path.join(root, SWAP_LIST));
@@ -533,11 +535,46 @@ describe('stopped or failing at the worst moment', () => {
     }
   });
 
+  test('each step is checked right after it runs, and its copy goes once the next is checked', async () => {
+    await fill();
+    const said: string[] = [];
+    const copies = async () =>
+      (await readdir(root)).filter((name) => name.startsWith(STAGED)).sort();
+    const told = (migration: Migration, name: string): Migration => ({
+      ...migration,
+      async run(folders) {
+        said.push(`run ${name}: ${(await copies()).join(' ')}`);
+        await migration.run(folders);
+      },
+      async check(folders) {
+        said.push(`check ${name}`);
+        return migration.check ? migration.check(folders) : true;
+      },
+    });
+    const result = await migrateFolder(
+      await deps(4, {
+        migrations: [told(toTwo, '2'), told(toThree, '3'), told(toFour, '4')],
+      }),
+    );
+    assert.deepEqual(result, { ok: true, version: 4 });
+    assert.deepEqual(said, [
+      `run 2: ${STAGED}-2`,
+      'check 2',
+      `run 3: ${STAGED}-2 ${STAGED}-3`,
+      'check 3',
+      `run 4: ${STAGED} ${STAGED}-3`,
+      'check 4',
+    ]);
+    assert.deepEqual((await readdir(root)).sort(), ['data', 'support']);
+  });
+
   test('a half-made copy, and a list half written, are cleared away', async () => {
     await fill();
     const original = await exactly(root);
     await mkdir(path.join(root, STAGED));
     await writeFile(path.join(root, STAGED, 'part'), 'half');
+    await mkdir(path.join(root, `${STAGED}-2`));
+    await writeFile(path.join(root, `${STAGED}-2`, 'part'), 'whole');
     await mkdir(path.join(root, '.offlane-moving-0123456789ab'));
     await writeFile(path.join(root, `${SWAP_LIST}.a1b2c3.tmp`), '{"v":');
     assert.equal(await finishSwap(root, { folderId }), 'nothing');

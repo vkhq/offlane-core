@@ -11,8 +11,23 @@
 // so whichever Mac opens the folder next finishes the swap before anything
 // reads it. No Electron, Node or React imports: the app's pages load it.
 
-/** The new `support` while it is made, beside the old one. */
+/** The new `support` while it is made, beside the old one. In an update
+ *  of several steps, each step but the last makes its copy under this
+ *  name followed by `-` and the version it makes (see `stagedFor`). */
 export const STAGED = '.offlane-support-next';
+
+/** The hidden name of the copy one step of an update makes: the last
+ *  step's is `STAGED` itself, which the swap moves in. */
+export function stagedFor(to: number, last: boolean): string {
+  return last ? STAGED : `${STAGED}-${to}`;
+}
+
+/** Whether a name at the top of the folder is one step's copy that isn't
+ *  the last: such a copy is only ever cleared away. */
+export function isStepCopy(name: string): boolean {
+  return /^\.offlane-support-next-[1-9][0-9]{0,8}$/.test(name);
+}
+
 /** The old `support` once it is moved aside for the new one. */
 export const ASIDE = '.offlane-support-before';
 /** The list of what goes where, written before the swap begins and taken

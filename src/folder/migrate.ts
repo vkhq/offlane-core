@@ -43,12 +43,14 @@ import {
   type BeforeAbout,
   type BeforeFound,
   beforeToDrop,
+  isStepCopy,
   latestBefore,
   MAX_SWAP_LIST_BYTES,
   nextSwapStep,
   readBeforeAbout,
   readSwapList,
   STAGED,
+  stagedFor,
   stepsBetween,
   SWAP_LIST,
   type SwapList,
@@ -160,12 +162,17 @@ async function writeTop(root: string, name: string, text: string) {
 }
 
 /** Clears away what a stop left at the top of the Offlane folder: a list
- *  half written, and a copy half made. Only names this part uses. */
+ *  half written, a copy half made, and the copies the steps of an update
+ *  before its last made. Only names this part uses. */
 async function clearLeftovers(root: string): Promise<void> {
   const names = await readdir(root).catch(() => [] as string[]);
   for (const name of names) {
     if (name.startsWith(`${SWAP_LIST}.`) && name.endsWith('.tmp')) {
       await rm(path.join(root, name), { force: true }).catch(() => {});
+    } else if (isStepCopy(name)) {
+      await rm(path.join(root, name), { recursive: true, force: true }).catch(
+        () => {},
+      );
     }
   }
   await clearMoving(root);
@@ -501,33 +508,41 @@ export async function migrateFolder(deps: MigrateDeps): Promise<MigrateResult> {
       },
       deps.stopped,
     );
-    if (deps.stopped()) throw new NotMade('Stopped.');
-    await step('copy-staged');
-    const copied = await copyFolder(support, staged, {
-      stopped: deps.stopped,
-    });
-    if (copied.left > 0) throw new NotMade('Something can’t be copied.');
-    await keepRunnable(support, staged);
-    for (const each of steps) {
+    // Each step is made in a copy of its own, from the folder as the step
+    // before left it, and checked right after it runs, so an update of
+    // several steps goes through exactly what one at a time would. A
+    // step's copy is cleared away once the next step's is checked.
+    let from = support;
+    for (const [index, each] of steps.entries()) {
+      if (deps.stopped()) throw new NotMade('Stopped.');
+      const into = path.join(
+        deps.root,
+        stagedFor(each.to, index === steps.length - 1),
+      );
+      await step('copy-staged');
+      const copied = await copyFolder(from, into, { stopped: deps.stopped });
+      if (copied.left > 0) throw new NotMade('Something can’t be copied.');
+      await keepRunnable(from, into);
       if (deps.stopped()) throw new NotMade('Stopped.');
       await step('run');
-      await each.run(foldersFor(support, staged, each, key));
-    }
-    if (deps.stopped()) throw new NotMade('Stopped.');
-    await step('check');
-    await readBack(staged);
-    for (const each of steps) {
+      await each.run(foldersFor(from, into, each, key));
+      if (deps.stopped()) throw new NotMade('Stopped.');
+      await step('check');
+      await readBack(into);
       if (
         each.check &&
-        !(await each.check(foldersFor(support, staged, each, key)))
+        !(await each.check(foldersFor(from, into, each, key)))
       ) {
         throw new NotMade('It doesn’t hold everything.');
       }
+      if (from !== support) await rm(from, { recursive: true, force: true });
+      from = into;
     }
     if (deps.stopped()) throw new NotMade('Stopped.');
   } catch (error) {
     // `support` was never touched: what was made beside it, and this Mac's
     // copy of it, which is of nothing that changed, are cleared away.
+    // The steps' own copies go with what `clearLeftovers` clears.
     await rm(staged, { recursive: true, force: true }).catch(() => {});
     await clearLeftovers(deps.root).catch(() => {});
     if (before)

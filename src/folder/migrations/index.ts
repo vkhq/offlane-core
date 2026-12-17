@@ -14,13 +14,16 @@
 
 /** What a migration is given. */
 export interface MigrationFolders {
-  /** The support folder as it is: read it, never change it. */
+  /** The folder as the step before left it, at the version below this
+   *  migration's: the support folder itself for the first step of an
+   *  update, otherwise the copy the step before made and checked. Read
+   *  it, never change it. An update of several steps in one go so goes
+   *  through exactly what one step at a time would. */
   from: string;
-  /** A copy of it, made beside it and checked, to change into the new
-   *  folder. Whatever a migration leaves alone there is kept as it was, so
-   *  a migration only moves what has to move, and what a later Offlane put
-   *  there, which no migration knows, is never lost. Each migration of an
-   *  update is given the same copy, as the one before it left it. */
+  /** A copy of `from`, made beside it, to change into the new folder.
+   *  Whatever a migration leaves alone there is kept as it was, so a
+   *  migration only moves what has to move, and what a later Offlane put
+   *  there, which no migration knows, is never lost. */
   into: string;
   /** The folder's key, only for a migration that opens what is locked;
    *  such a migration waits until the folder's password has been typed on
@@ -42,8 +45,9 @@ export interface Migration {
   opensLocked?: boolean;
   run(folders: MigrationFolders): Promise<void>;
   /** Whether what it made holds everything it should, counted against
-   *  what it was made from; the folder is never swapped in otherwise.
-   *  Every file is also read back whole, whatever this says. */
+   *  what it was made from; it is asked right after its own run, and the
+   *  folder is never swapped in otherwise. Every file is also read back
+   *  whole, whatever this says. */
   check?(folders: MigrationFolders): Promise<boolean>;
 }
 
