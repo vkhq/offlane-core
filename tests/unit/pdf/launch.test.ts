@@ -18,8 +18,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
 
-import { type Described, Facts } from '../../../src/launcher/facts';
+import {
+  type Described,
+  describeHeld,
+  Facts,
+} from '../../../src/launcher/facts';
 import { Held } from '../../../src/launcher/held';
+import { Intake } from '../../../src/launcher/intake';
 import { pdfFound, SCAN_LOOK_MS } from '../../../src/pdf/facts';
 import { PdfJobs, type WorkerHandle, setPdfJobs } from '../../../src/pdf/pool';
 import { PdfReader, setPdfReader } from '../../../src/pdf/reader';
@@ -34,6 +39,7 @@ import {
   heldItem,
   type HeldRow,
   type HeldState,
+  repeatRow,
 } from '../../../shared/launcher/held';
 import {
   dimRows,
@@ -46,13 +52,13 @@ import {
   launchValues,
   NEEDS_PASSWORD,
   runs,
-  SCANNED,
 } from '../../../shared/launcher/launch';
 import { windowStep } from '../../../shared/launcher/window';
 import { parsePlan } from '../../../shared/pdf/plan';
 import type { PdfJob } from '../../../shared/pdf/jobs';
 import type { ToolJob } from '../../../shared/tools';
 import { loadTools, type ToolFiles } from '../toolLaunches';
+import { scannedWords } from '../../../tools/documents/convert-pdf/handler';
 import * as made from './documents';
 
 const tools = loadTools();
@@ -683,13 +689,23 @@ describe('the rows for a PDF held', () => {
         assert.equal(row.blocked, undefined);
         continue;
       }
-      assert.deepEqual(row.blocked, { reason: SCANNED }, row.title);
-      assert.deepEqual(heldStep(row, 'do'), { step: 'say', note: SCANNED });
-      assert.deepEqual(windowStep(row), { step: 'say', note: SCANNED });
+      assert.deepEqual(
+        row.blocked,
+        { reason: scannedWords('Lease.pdf') },
+        row.title,
+      );
+      assert.deepEqual(heldStep(row, 'do'), {
+        step: 'say',
+        note: scannedWords('Lease.pdf'),
+      });
+      assert.deepEqual(windowStep(row), {
+        step: 'say',
+        note: scannedWords('Lease.pdf'),
+      });
     }
     const word = convert.find((row) => row.choice === 'word');
     assert.equal(word?.title, 'Convert PDF to Word');
-    assert.equal(heldItem(word!).dimmed, SCANNED);
+    assert.equal(heldItem(word!).dimmed, scannedWords('Lease.pdf'));
     // Its own page is still there, for whatever it can do.
     const page = rows.find((row) => row.id === 'held:h1:convert-pdf');
     assert.equal(page?.blocked, undefined);
@@ -709,7 +725,7 @@ describe('the rows for a PDF held', () => {
       before.map(({ id }) => id),
     );
     assert.deepEqual(after.find((row) => row.choice === 'word')?.blocked, {
-      reason: SCANNED,
+      reason: scannedWords('Lease.pdf'),
     });
   });
 
@@ -775,7 +791,7 @@ describe('the rows for a PDF held', () => {
         .map(({ id }) => id),
     );
     assert.deepEqual(after.find((row) => row.choice === 'word')?.blocked, {
-      reason: SCANNED,
+      reason: scannedWords('Lease.pdf'),
     });
     // Learnt again, nothing changes.
     tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
@@ -800,5 +816,76 @@ describe('the rows for a PDF held', () => {
         'summarize',
       ],
     );
+  });
+});
+
+describe('a scan given to Offlane on its Dock icon', () => {
+  /** A one-page A4 scan held as the Dock gives it, with what the launcher
+   *  really learns of it, Convert PDF to Word done last to a PDF before;
+   *  and every state the page was told, until the scan is learnt. */
+  async function holdScan() {
+    useWorkers();
+    const { input } = setup(await made.scan(1, made.sizes.a4), 'Scan.pdf');
+    const facts = new Facts({ ffmpeg: () => null, pdf: pdfFound });
+    const pushed: (HeldState | null)[] = [];
+    let learnt: () => void = () => {};
+    const told = new Promise<void>((resolve) => (learnt = resolve));
+    const held = new Held({
+      toolsFor: (kinds) => toolsForKinds(kinds, ready, [], {}, 0),
+      launchOf,
+      lastFor: () => 'convert-pdf:word',
+      usedFor: () => ({ 'convert-pdf': 3, 'convert-pdf:word': 3 }),
+      push: (state) => pushed.push(state),
+      newId: () => 'h1',
+      look: (given, signal, tell) =>
+        void describeHeld(given, {
+          facts,
+          signal,
+          tell: (found) => {
+            tell(found);
+            if (found.facts) learnt();
+          },
+        }),
+    });
+    const intake = new Intake({ held, visible: () => true, taken: () => {} });
+    await intake.files([input], 'dock', false);
+    const before = held.state();
+    await told;
+    return { held, before, after: held.state(), pushed };
+  }
+
+  test('is learnt to be a scan, from the file alone', async () => {
+    const { before, after } = await holdScan();
+    assert.equal(before?.origin, 'dock');
+    assert.ok(after && after !== before);
+    const word = after.rows.find((row) => row.choice === 'word');
+    assert.ok(word?.blocked, 'Word is refused once the scan is learnt');
+  });
+
+  test('its text conversions say why they are refused, and never run', async () => {
+    const { after } = await holdScan();
+    assert.ok(after);
+    assert.equal(after.rows[0]?.toolId, 'extract-text');
+    for (const choice of ['word', 'powerpoint', 'excel', 'markdown']) {
+      const row: HeldRow | undefined = after.rows.find(
+        (one) => one.choice === choice,
+      );
+      assert.ok(row, choice);
+      const reason = scannedWords('Scan.pdf');
+      assert.deepEqual(row.blocked, { reason }, choice);
+      // Not to be selected first, whatever was done last.
+      assert.equal(row.last, undefined, choice);
+      const item = heldItem(row);
+      assert.equal(item.dimmed, reason, choice);
+      // Said in the row itself, and nothing offered to run or open.
+      assert.equal(item.subtitle, reason, choice);
+      assert.equal(item.does, undefined, choice);
+      assert.deepEqual(heldStep(row, 'do'), { step: 'say', note: reason });
+    }
+    // Nothing refused is what ⌘R repeats.
+    assert.equal(repeatRow(after), null);
+    // Its archival copy is still offered to run.
+    const pdfa = after.rows.find((one) => one.choice === 'pdf-a');
+    assert.equal(pdfa?.blocked, undefined);
   });
 });

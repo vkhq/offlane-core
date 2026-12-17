@@ -50,6 +50,7 @@ import {
   isPdfFormat,
   options,
 } from './options';
+import { scannedWords } from './words';
 
 /** Said of a document made from a PDF: its words flow again. */
 export const PAGE_BREAKS = 'Pages may break in other places than in the PDF.';
@@ -81,9 +82,7 @@ export const NOT_PDF = 'Convert PDF takes only PDFs.';
 /** Said when the PDF worker gives back something other than one copy. */
 const CONFUSED = 'Something went wrong while converting this PDF.';
 
-/** Said of a PDF whose pages are all pictures with no text. */
-export const scannedWords = (name: string) =>
-  `${name} is a scan: its pages are pictures with no text, so converting it would give pictures and no words. Make a searchable copy with Extract Text’s Searchable PDF first, then convert that.`;
+export { scannedWords } from './words';
 
 /** Said of a PDF with some pages that are pictures with no text. */
 export function someScanned(count: number, textOnly: boolean): string {

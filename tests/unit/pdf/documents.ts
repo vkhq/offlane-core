@@ -370,18 +370,21 @@ function addPicturePage(
   return page;
 }
 
-/** `n` letter-sized pages, each a JPEG picture as a scanner makes them, at
- *  100 dots an inch. */
-export async function scan(n: number): Promise<Uint8Array> {
+/** `n` pages, letter-sized unless `size` says, each a JPEG picture as a
+ *  scanner makes them, at 100 dots an inch. */
+export async function scan(
+  n: number,
+  size: Size = sizes.letter,
+): Promise<Uint8Array> {
   const { engine, pdf } = await start();
-  const [width, height] = [850, 1100];
+  const [width, height] = size.map((points) => Math.round((points * 100) / 72));
   for (let k = 1; k <= n; k++) {
     const jpeg = await sharp(grain(width, height, 3, k), {
       raw: { width, height, channels: 3 },
     })
       .jpeg({ quality: 80 })
       .toBuffer();
-    addPicturePage(pdf, pdf.addImage(new engine.Image(jpeg)), sizes.letter);
+    addPicturePage(pdf, pdf.addImage(new engine.Image(jpeg)), size);
   }
   return save(pdf);
 }

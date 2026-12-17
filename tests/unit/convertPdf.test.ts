@@ -24,7 +24,7 @@ import path from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 
 import { localOwner } from '../../shared/core/owner';
-import { checkLaunch, SCANNED } from '../../shared/launcher/launch';
+import { checkLaunch } from '../../shared/launcher/launch';
 import { recipeUses } from '../../shared/recipes/tools';
 import type { SearchPage } from '../../shared/pdf/searchable';
 import type { ToolJob } from '../../shared/tools';
@@ -544,7 +544,7 @@ describe('a scan', () => {
       assert.equal(refused, format !== 'PDF/A', format);
       assert.equal(
         choice.refuses?.(facts) ?? null,
-        refused ? SCANNED : null,
+        refused ? scannedWords('Scan.pdf') : null,
         format,
       );
       // Nothing is refused of a PDF with text, or before it is known.

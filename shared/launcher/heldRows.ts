@@ -539,7 +539,12 @@ export function dimRows(
     const kind = heldKindOf(row.id);
     const these = kind ? facts.filter((one) => one.kind === kind) : facts;
     const problem = rowProblem(row, these, launchOf);
-    if (problem) return { ...row, blocked: { reason: problem } };
+    // Refused, it isn't what is selected to begin with, even if it was done
+    // last: the page may have selected it before the files were looked at.
+    if (problem) {
+      const { last: _last, ...rest } = row;
+      return { ...rest, blocked: { reason: problem } };
+    }
     const launch = row.toolId ? launchOf(row.toolId) : undefined;
     // A row that would run, but can't until the tool's page is given
     // something (a locked PDF's password), is dimmed, and ↵ opens it.

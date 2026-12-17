@@ -3,10 +3,16 @@ import {
   choiceId,
   choicesFrom,
   defineLaunch,
+  displayName,
+  type HeldFacts,
   needsPassword,
-  needsText,
 } from '../../launch';
 import { type PdfFormat, options } from './options';
+import { scannedWords } from './words';
+
+/** Says a PDF is a scan, with no text to convert, as a run of it says. */
+const scanned = ({ scanned, name }: HeldFacts): string | null =>
+  scanned ? scannedWords(displayName(name)) : null;
 
 /** What each format's row is found by: the common conversion that ends in
  *  it ("PDF to Word"), then its own names. */
@@ -49,6 +55,6 @@ export default defineLaunch({
     title: `Convert PDF to ${format}`,
     values: { format },
     words: words[format as PdfFormat] ?? [],
-    ...(format !== 'PDF/A' && { refuses: needsText }),
+    ...(format !== 'PDF/A' && { refuses: scanned }),
   })),
 });

@@ -73,7 +73,8 @@ export interface HeldRow {
   /** What will happen: "quality 80". */
   detail?: string;
   section: 'now' | 'adjust' | 'file';
-  /** What ↵ does. */
+  /** What ↵ does; of a row `blocked` with no fix, what it would do, as ↵
+   *  only says why (see heldStep), and its item says nothing of it. */
   does: 'run' | 'open';
   /** Shown dimmed, and can't be run: "Needs the Media toolkit". With a
    *  fix, ↵ opens its tool, where it is put right: the toolkit installed
@@ -89,7 +90,8 @@ export interface HeldRow {
   };
   /** Shown only once something is typed: there are more rows than fit. */
   typed?: true;
-  /** What was done last to a file of this kind: selected to begin with. */
+  /** What was done last to a file of this kind: selected to begin with.
+   *  Never on a row refused for these files. */
   last?: true;
   /** For a folder held: holds instead the files inside of this kind, or
    *  (`all`) every file inside it and its subfolders. */
@@ -429,19 +431,28 @@ export const heldItem = (row: HeldRow, words?: ToolWords): LauncherItem => {
   return { ...found, ...rowItem(row) };
 };
 
-const rowItem = (row: HeldRow): LauncherItem => ({
-  id: row.id,
-  source: 'held',
-  title: row.title,
-  ...((row.blocked?.short ?? row.detail) && {
-    subtitle: row.blocked?.short ?? row.detail,
-  }),
-  // What ↵ does, for a row that can open instead; a recipe and two runs
-  // done again are only ever run.
-  ...((row.toolId || row.recipe || row.again) && { does: row.does }),
-  ...(row.blocked && { dimmed: row.blocked.reason }),
-  actions: heldActions(row),
-});
+/** Whether a row is refused for the files: dimmed with no fix, so ↵ only
+ *  says why. */
+const refused = (row: HeldRow) => !!row.blocked && !row.blocked.fix;
+
+const rowItem = (row: HeldRow): LauncherItem => {
+  // A refused row says why in place of what it would do, as one this Mac
+  // can't run says it in a few words.
+  const subtitle =
+    row.blocked?.short ?? (refused(row) ? row.blocked?.reason : row.detail);
+  return {
+    id: row.id,
+    source: 'held',
+    title: row.title,
+    ...(subtitle && { subtitle }),
+    // What ↵ does, for a row that can open instead; a recipe and two runs
+    // done again are only ever run. A refused row neither runs nor opens.
+    ...((row.toolId || row.recipe || row.again) &&
+      !refused(row) && { does: row.does }),
+    ...(row.blocked && { dimmed: row.blocked.reason }),
+    actions: heldActions(row),
+  };
+};
 
 const HEADINGS: Record<HeldRow['section'], string> = {
   now: 'Do Now',

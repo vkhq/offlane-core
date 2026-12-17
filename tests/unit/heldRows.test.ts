@@ -7,6 +7,7 @@ import { toolsForKinds } from '../../shared/launcher/fileTools';
 import { checkRunRequest } from '../../shared/launcher/commands';
 import {
   heldChoiceOf,
+  heldItem,
   heldFilesOf,
   heldKindOf,
   selectionLabel,
@@ -935,5 +936,86 @@ describe('what the files need first', () => {
       led.map(({ id }) => id),
       ['held:h1:first@pdf', 'held:h1:other'],
     );
+  });
+});
+
+describe('a row refused for the files held', () => {
+  const launches: Record<string, Launch> = {
+    convert: {
+      kind: 'choice',
+      action: 'Convert',
+      words: { doing: 'Converting', done: 'Converted' },
+      choices: [
+        {
+          id: 'text',
+          title: 'Convert to Text',
+          values: {},
+          refuses: ({ ext }) => (ext === 'scan' ? 'It has no text.' : null),
+        },
+      ],
+    },
+  };
+  const launchOf = (toolId: string) => launches[toolId];
+  const row: HeldRow = {
+    id: heldRowId('h1', 'convert:text'),
+    toolId: 'convert',
+    choice: 'text',
+    title: 'Convert to Text',
+    detail: 'quality 80',
+    section: 'now',
+    does: 'run',
+    last: true,
+  };
+  const scan: HeldFacts = {
+    name: 'a.scan',
+    ext: 'scan',
+    kind: 'pdf',
+    count: 1,
+  };
+
+  test('isn’t selected to begin with, though it was done last', () => {
+    const [refused] = dimRows([row], [scan], launchOf);
+    assert.deepEqual(refused.blocked, { reason: 'It has no text.' });
+    assert.equal(refused.last, undefined);
+    // One that can still be done keeps it.
+    const [kept] = dimRows([row], [{ ...scan, ext: 'pdf' }], launchOf);
+    assert.equal(kept.last, true);
+  });
+
+  test('says why in the row, and offers neither to run nor to open', () => {
+    const [refused] = dimRows([row], [scan], launchOf);
+    const item = heldItem(refused);
+    assert.equal(item.subtitle, 'It has no text.');
+    assert.equal(item.dimmed, 'It has no text.');
+    assert.equal(item.does, undefined);
+    assert.deepEqual(heldStep(refused, 'do'), {
+      step: 'say',
+      note: 'It has no text.',
+    });
+  });
+
+  test('one dimmed with a fix still says what ↵ does, and its detail', () => {
+    const toolkit = heldItem({
+      ...row,
+      does: 'open',
+      blocked: {
+        reason: 'Needs the Documents toolkit',
+        fix: 'install-toolkit',
+      },
+    });
+    assert.equal(toolkit.does, 'open');
+    assert.equal(toolkit.subtitle, 'quality 80');
+    const mac = heldItem({
+      ...row,
+      does: 'open',
+      blocked: {
+        reason: 'Needs macOS 26',
+        fix: 'open',
+        mac: true,
+        short: 'macOS 26',
+      },
+    });
+    assert.equal(mac.does, 'open');
+    assert.equal(mac.subtitle, 'macOS 26');
   });
 });
