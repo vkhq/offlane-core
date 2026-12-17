@@ -238,7 +238,8 @@ interface Batch {
   retried: boolean;
   /** What it made, as each was when its job ended: what Undo checks. */
   made: Map<string, Fingerprint | null>;
-  /** Told once, when it ends, if any of its jobs worked. */
+  /** Told once, when it ends, if any of its jobs worked; handed on to
+   *  the run that tries it again if none did. */
   worked?: () => void;
   /** Those still being looked at. */
   looking: Promise<void>[];
@@ -554,14 +555,20 @@ export class QuickRuns {
     const batch = this.batches.find((one) => one.id === id);
     if (!batch || !canRetry(batch)) throw new Error('That can’t be done now');
     const paths = this.failedFiles(batch);
-    const again = this.start({
-      ...batch.start,
-      paths,
-      label:
-        paths.length === 1
-          ? displayName(path.basename(paths[0]))
-          : filesOf(paths.length),
-    });
+    // Not yet told it worked, as nothing of it did: the new run tells it.
+    const { worked } = batch;
+    const again = this.start(
+      {
+        ...batch.start,
+        paths,
+        label:
+          paths.length === 1
+            ? displayName(path.basename(paths[0]))
+            : filesOf(paths.length),
+      },
+      worked ? { worked } : {},
+    );
+    delete batch.worked;
     batch.retried = true;
     if (endedOf(batch).every(({ status }) => status === 'failed')) {
       this.drop(batch);
@@ -1057,9 +1064,10 @@ export class QuickRuns {
     if (endedOf(batch).length === 0) return this.drop(batch);
     batch.ended = true;
     batch.endedAt = (this.deps.now ?? Date.now)();
+    // Kept until something of it has worked, for a run that tries again.
     const { worked } = batch;
-    delete batch.worked;
     if (worked && endedOf(batch).some(({ status }) => status === 'done')) {
+      delete batch.worked;
       try {
         worked();
       } catch (error) {

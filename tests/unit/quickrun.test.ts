@@ -332,6 +332,35 @@ describe('running', () => {
     assert.equal(worked, 0);
   });
 
+  test('tried again, is told it worked once the new run has', () => {
+    const { quick, end } = setup({ open: true });
+    let worked = 0;
+    const id = quick.start(
+      { toolId: 'mute-video', paths: ['/a.mov'] },
+      { worked: () => void (worked += 1) },
+    );
+    end('0', { status: 'failed', error: 'Busy.' });
+    assert.equal(worked, 0);
+    quick.retry(id);
+    end('1', { status: 'done' });
+    assert.equal(worked, 1);
+  });
+
+  test('tried again after some of it worked, is told only the once', () => {
+    const { quick, end } = setup({ open: true });
+    let worked = 0;
+    const id = quick.start(
+      { toolId: 'mute-video', paths: ['/a.mov', '/b.mov'] },
+      { worked: () => void (worked += 1) },
+    );
+    end('0', { status: 'done' });
+    end('1', { status: 'failed', error: 'Busy.' });
+    assert.equal(worked, 1);
+    quick.retry(id);
+    end('2', { status: 'done' });
+    assert.equal(worked, 1);
+  });
+
   test('its own mistake in being told changes nothing of the run', () => {
     const { quick, end } = setup({ open: true });
     const quiet = console.error;
