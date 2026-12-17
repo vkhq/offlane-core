@@ -728,6 +728,12 @@ export class ToolQueue extends EventEmitter<{
     return words;
   }
 
+  /** The files and links a job runs on, as given: for those in the core
+   *  that follow runs on a file, never for a page. */
+  inputsOf(id: string): string[] {
+    return [...(this.entries.get(id)?.inputs ?? [])];
+  }
+
   /** Folders a finished job made for its outputs, as `outputFolder` gave
    *  them: none for one that saved its files directly. */
   foldersOf(id: string): string[] {

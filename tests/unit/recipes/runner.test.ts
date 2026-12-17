@@ -249,6 +249,22 @@ describe('a run', () => {
     assert.equal(recorded.length, 1);
   });
 
+  test('says what a run was started on, and which queue jobs are its steps', async () => {
+    const { runner, given, fake } = setup();
+    fake.state.hold = true;
+    const paths = given('c.pdf');
+    const id = runner.start(recipe([step('compress-pdf')]), { paths });
+    assert.deepEqual(runner.inputsOf(id), paths);
+    assert.deepEqual(runner.inputsOf('none'), []);
+    await new Promise((resolve) => setImmediate(resolve));
+    const [jobId] = fake.jobs.keys();
+    assert.equal(runner.ownsJob(jobId), true);
+    assert.equal(runner.ownsJob('another'), false);
+    fake.release();
+    await runner.ended(id);
+    assert.equal(runner.ownsJob(jobId), false);
+  });
+
   test('says how large each result is as it was saved', async () => {
     const { run, given } = setup();
     const ended = await run(recipe([step('compress-pdf')]), given('a.pdf'));

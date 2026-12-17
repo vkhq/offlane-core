@@ -714,6 +714,18 @@ export class RecipeRunner extends EventEmitter<{
 
   // ---- Asked of it
 
+  /** The files a run was started on, as given: for those in the core
+   *  that follow runs on a file, never for a page. */
+  inputsOf(id: string): string[] {
+    const run = this.runs.find((one) => one.id === id);
+    return run ? run.chains.flatMap(({ originals }) => originals) : [];
+  }
+
+  /** Whether a job of the tool queue is a step of a run under way here. */
+  ownsJob(jobId: string): boolean {
+    return this.byJob.has(jobId);
+  }
+
   /** A run as a face shows it, or null once it is gone. */
   get(id: string): RecipeRunView | null {
     const run = this.runs.find((one) => one.id === id);
