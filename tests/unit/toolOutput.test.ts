@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -182,6 +184,47 @@ describe('saving an output', () => {
         code,
       );
     }
+  });
+});
+
+describe('an output’s permissions', () => {
+  /** Saves a file made with `mode`, under the umask `mask`; the saved
+   *  file's permissions. */
+  async function savedMode(mode: number, mask: number): Promise<number> {
+    const { dir, context } = saveFolder();
+    const before = process.umask(mask);
+    try {
+      const saved = await writeOutput(context, '', 'pdf', async (work) => {
+        const file = path.join(work, 'out.pdf');
+        writeFileSync(file, '%PDF-1.7\n');
+        // As a program may leave a file: whatever its own mode was.
+        chmodSync(file, mode);
+        return { file, ext: 'pdf' };
+      });
+      // Nothing is left beside it from learning the umask.
+      assert.deepEqual(listed(dir), ['photo.pdf']);
+      return statSync(saved!).mode & 0o7777;
+    } finally {
+      process.umask(before);
+    }
+  }
+
+  test('are a new file’s, not those of a temporary file readable by its owner alone', async () => {
+    assert.equal(await savedMode(0o600, 0o022), 0o644);
+    assert.equal(await savedMode(0o400, 0o022), 0o644);
+  });
+
+  test('follow the umask', async () => {
+    assert.equal(await savedMode(0o600, 0o027), 0o640);
+    assert.equal(await savedMode(0o666, 0o077), 0o600);
+    assert.equal(await savedMode(0o644, 0o002), 0o664);
+  });
+
+  test('keep a file that could be run runnable, as the umask allows', async () => {
+    assert.equal(await savedMode(0o700, 0o022), 0o755);
+    assert.equal(await savedMode(0o644, 0o022), 0o644);
+    // Nothing more than a file's own permissions is kept.
+    assert.equal(await savedMode(0o4755, 0o022), 0o755);
   });
 });
 

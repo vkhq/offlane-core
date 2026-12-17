@@ -16,6 +16,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -200,7 +201,9 @@ const converter: DocumentConverter = {
     });
     if (converting) await converting(signal);
     if (signal?.aborted) throw new DocumentConvertError('cancelled', 'No');
-    writeFileSync(out, '%PDF-1.7 archival\n', { flag: 'wx' });
+    // As the real one leaves it: readable by its owner alone, as a
+    // temporary file of its own is.
+    writeFileSync(out, '%PDF-1.7 archival\n', { flag: 'wx', mode: 0o600 });
     return { level };
   },
 };
@@ -492,6 +495,22 @@ describe('each format', () => {
       }
     });
   }
+});
+
+describe('permissions', () => {
+  test('every result has a new file’s, the archival copy’s as the rest', async () => {
+    const before = process.umask(0o022);
+    try {
+      for (const format of ['PDF/A', 'Markdown', 'Word'] as const) {
+        const { input, save } = setup(await made.text(1));
+        const { job, outputs } = await convert(input, save, { format });
+        assert.equal(job.status, 'done', job.error ?? '');
+        assert.equal(statSync(outputs[0]).mode & 0o777, 0o644, format);
+      }
+    } finally {
+      process.umask(before);
+    }
+  });
 });
 
 describe('a scan', () => {

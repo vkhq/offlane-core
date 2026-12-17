@@ -5,8 +5,19 @@
 // or cancelled.
 //
 // No Electron import, so it can be driven by plain Node in tests.
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, link, mkdtemp, rm, unlink } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  mkdir,
+  mkdtemp,
+  open,
+  rm,
+  rmdir,
+  stat,
+  unlink,
+} from 'node:fs/promises';
 import path from 'node:path';
 
 import { SAVE_FOLDER_NAME } from '../../shared/saveFolder';
@@ -40,11 +51,53 @@ export function plainFileError(error: unknown): Error {
 }
 
 /**
+ * Gives `file` the permissions a new file gets from this process: what
+ * the umask allows of reading and writing, and of running too if it could
+ * be run already. A program may have made it as a temporary file
+ * of its own, readable by its owner alone, and a link or a copy keeps
+ * that, so one result would be private where every other one isn't.
+ *
+ * The umask is learnt from a folder made beside the file, as reading it
+ * from the process would change it for a moment. A link or anything else
+ * that isn't a plain file is left as it is, as is a disk whose files have
+ * no permissions to set.
+ */
+async function giveNewFileMode(file: string): Promise<void> {
+  const probe = path.join(path.dirname(file), `.mode-${randomUUID()}`);
+  let allowed: number;
+  try {
+    await mkdir(probe, 0o777);
+    allowed = (await stat(probe)).mode & 0o777;
+  } catch {
+    return;
+  } finally {
+    await rmdir(probe).catch(() => {});
+  }
+  let handle;
+  try {
+    handle = await open(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const { mode } = await handle.stat();
+    if ((mode & constants.S_IFMT) !== constants.S_IFREG) return;
+    const wanted = (mode & 0o111 ? 0o777 : 0o666) & allowed;
+    if ((mode & 0o7777) !== wanted) await handle.chmod(wanted);
+  } catch {
+    // Left as it was made: a result is still a result.
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/**
  * Moves `from` to `to` only if nothing is at `to`: a hard link (instant, and
  * refused if `to` exists), or, where the disk has none, a copy that is also
- * refused if `to` exists. Throws EEXIST if something is there.
+ * refused if `to` exists. Throws EEXIST if something is there. It is given
+ * the permissions a new file gets first, so every result has the same.
  */
 export async function placeFile(from: string, to: string) {
+  await giveNewFileMode(from);
   try {
     await link(from, to);
   } catch (error) {
