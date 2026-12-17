@@ -11,7 +11,7 @@ import { describe, test } from 'node:test';
 import type { ExternalToolId } from '../../../shared/externalTools';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import { SEARCH_FILES_ID } from '../../../shared/launcher/fallbacks';
-import type { HeldState } from '../../../shared/launcher/held';
+import { heldItem, type HeldState } from '../../../shared/launcher/held';
 import type { Strictness } from '../../../shared/launcher/rank';
 import type {
   ActionDescriptor,
@@ -742,6 +742,52 @@ describe('a view’s rows', () => {
     // With no app in front, ↵ on a copy says what it does without one.
     const [alone] = withRowKeys([{ items: [clip] }], opened);
     assert.notEqual(alone.footers?.['clip:c1'][0].label, 'Paste into Notes');
+  });
+
+  test('a held row refused for the files says ↵ sees why, never runs', () => {
+    const context = { frontApp: null, returnOnFile: 'open' } as const;
+    const toolAction = () => 'Convert';
+    const word = heldItem({
+      id: 'held:h1:convert-pdf:word',
+      toolId: 'convert-pdf',
+      choice: 'word',
+      title: 'Convert PDF to Word',
+      section: 'now',
+      does: 'run',
+      blocked: { reason: 'Scan.pdf is a scan.' },
+    });
+    // Its tool's page offers its other choices, so it can be adjusted.
+    assert.deepEqual(footerOf(word, { ...context, toolAction }), [
+      { label: 'See Why', keys: ['↵'] },
+      { label: 'Adjust', keys: ['⌘', '↵'] },
+      { label: 'Actions', keys: ['⌘', 'K'] },
+    ]);
+    // A tool refused whole has nothing to adjust.
+    const audio = heldItem({
+      id: 'held:h1:extract-audio',
+      toolId: 'extract-audio',
+      title: 'Extract Audio',
+      section: 'now',
+      does: 'run',
+      blocked: { reason: 'This video has no sound' },
+    });
+    assert.deepEqual(footerOf(audio, { ...context, toolAction }), [
+      { label: 'See Why', keys: ['↵'] },
+      { label: 'Actions', keys: ['⌘', 'K'] },
+    ]);
+    // One that can run still says its tool's word.
+    const runs = heldItem({
+      id: 'held:h1:convert-pdf:word',
+      toolId: 'convert-pdf',
+      choice: 'word',
+      title: 'Convert PDF to Word',
+      section: 'now',
+      does: 'run',
+    });
+    assert.equal(
+      footerOf(runs, { ...context, toolAction })[0].label,
+      'Convert',
+    );
   });
 
   test('a row with nothing to do has no footer, and a section with none says nothing', () => {

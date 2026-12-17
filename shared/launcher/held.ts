@@ -73,8 +73,10 @@ export interface HeldRow {
   /** What will happen: "quality 80". */
   detail?: string;
   section: 'now' | 'adjust' | 'file';
-  /** What ↵ does; of a row `blocked` with no fix, what it would do, as ↵
-   *  only says why (see heldStep), and its item says nothing of it. */
+  /** What ↵ does. A row `blocked` with no fix (heldRefused) wins over it:
+   *  ↵ only says why (see heldStep), its item says nothing of running or
+   *  opening, and this is what ↵ would have done, kept so the row is as it
+   *  was should what refused it change. Read it only with `blocked`. */
   does: 'run' | 'open';
   /** Shown dimmed, and can't be run: "Needs the Media toolkit". With a
    *  fix, ↵ opens its tool, where it is put right: the toolkit installed
@@ -405,10 +407,34 @@ export function heldNote(kinds: readonly FileKind[]): string {
     : 'Nothing here opens this kind of file.';
 }
 
-/** What can be asked of a held row: ↵ does it; a tool's row can also be
- *  opened to adjust, once ↵ runs rather than opens it. */
+/** What ↵ is called on a held row refused for the files: it only says
+ *  why. */
+export const SEE_WHY = 'See Why';
+
+/** Whether a held row is refused for the files: dimmed with no fix, so ↵
+ *  only says why (see heldStep), whatever `does` says. */
+export const heldRefused = (row: Pick<HeldRow, 'blocked'>): boolean =>
+  !!row.blocked && !row.blocked.fix;
+
+/** Whether a held item, as the page is given it, is a refused row's: one
+ *  is dimmed, and says nothing of running or opening (see rowItem). */
+export const heldRefusedItem = (
+  item: Pick<LauncherItem, 'source' | 'dimmed' | 'does'>,
+): boolean => item.source === 'held' && item.dimmed !== undefined && !item.does;
+
+/** Whether ⌘↵ can open a held row's tool to adjust it: one that runs, as
+ *  ↵ otherwise opens it the same; and of one refused, only a choice, as
+ *  its tool's page offers its other choices (a scan's PDF/A), where a
+ *  tool refused whole has nothing to adjust. */
+export function heldAdjusts(row: HeldRow): boolean {
+  if (!row.toolId) return false;
+  return heldRefused(row) ? row.choice !== undefined : row.does === 'run';
+}
+
+/** What can be asked of a held row: ↵ does it (or, refused, says why);
+ *  a tool's row can also be opened to adjust (heldAdjusts). */
 export function heldActions(row: HeldRow): ActionId[] {
-  return row.toolId && row.does === 'run' ? ['do', 'adjust'] : ['do'];
+  return heldAdjusts(row) ? ['do', 'adjust'] : ['do'];
 }
 
 /** What a tool is also found by, and said to be, by its id; and what one of
@@ -431,15 +457,11 @@ export const heldItem = (row: HeldRow, words?: ToolWords): LauncherItem => {
   return { ...found, ...rowItem(row) };
 };
 
-/** Whether a row is refused for the files: dimmed with no fix, so ↵ only
- *  says why. */
-const refused = (row: HeldRow) => !!row.blocked && !row.blocked.fix;
-
 const rowItem = (row: HeldRow): LauncherItem => {
   // A refused row says why in place of what it would do, as one this Mac
   // can't run says it in a few words.
   const subtitle =
-    row.blocked?.short ?? (refused(row) ? row.blocked?.reason : row.detail);
+    row.blocked?.short ?? (heldRefused(row) ? row.blocked?.reason : row.detail);
   return {
     id: row.id,
     source: 'held',
@@ -448,7 +470,7 @@ const rowItem = (row: HeldRow): LauncherItem => {
     // What ↵ does, for a row that can open instead; a recipe and two runs
     // done again are only ever run. A refused row neither runs nor opens.
     ...((row.toolId || row.recipe || row.again) &&
-      !refused(row) && { does: row.does }),
+      !heldRefused(row) && { does: row.does }),
     ...(row.blocked && { dimmed: row.blocked.reason }),
     actions: heldActions(row),
   };

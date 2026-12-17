@@ -41,10 +41,12 @@ import {
 } from '../../shared/launcher/finder';
 import { listsTool, type ToolReadiness } from '../../shared/launcher/fileTools';
 import {
+  heldRefusedItem,
   type HeldState,
   heldSections,
   heldToolOf,
   nothingMatches,
+  SEE_WHY,
   type ToolWords,
   withTyped,
 } from '../../shared/launcher/held';
@@ -426,12 +428,14 @@ const enterHolds = (
   !item.folder;
 
 /** What an action is called in the footer: a held row that runs says its
- *  tool's word, one that opens says so. */
+ *  tool's word, one that opens says so, and one refused for the files,
+ *  whose ↵ only says why, says that. */
 function footerTitle(
   action: ActionId,
   item: LauncherItem,
   toolAction: OrderedInput['toolAction'],
 ): string {
+  if (action === 'do' && heldRefusedItem(item)) return SEE_WHY;
   if (item.source === 'held' && action === 'do' && item.does === 'run') {
     return toolAction?.(heldToolOf(item.id) ?? '') ?? 'Run';
   }

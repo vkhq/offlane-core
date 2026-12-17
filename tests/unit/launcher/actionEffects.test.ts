@@ -1473,6 +1473,61 @@ describe('⌘K on a row that runs on what is held', () => {
   });
 });
 
+describe('⌘K on a held row refused for the files', () => {
+  /** The ⌘K list of a held row, as `row` is, by id and title. */
+  const listed = (itemId: string, row: object) => {
+    const { deps } = fakeDeps({
+      held: {
+        lookup: (id: unknown) => (id === itemId ? row : null),
+        state: () => null,
+        paths: () => ['/Users/me/Documents/Scan.pdf'],
+      },
+    } as unknown as Partial<ActionDeps>);
+    (deps.store as unknown as { getSettings: () => object }).getSettings =
+      () => ({ useFinderSelection: false, saveResults: 'folder' });
+    return listActions({ itemId }, deps).map(
+      ({ id, title }) => `${id} ${title}`,
+    );
+  };
+  const reason = 'Scan.pdf is a scan.';
+
+  test('offers no run: ↵ only sees why, and its tool opens to change it', () => {
+    const shown = listed('held:h1:convert-pdf:word', {
+      does: 'run',
+      toolId: 'convert-pdf',
+      choice: 'word',
+      title: 'Convert PDF to Word',
+      blocked: { reason },
+    });
+    assert.equal(shown[0], 'do See Why');
+    assert.ok(shown.includes('adjust Adjust'), shown.join(', '));
+    assert.ok(!shown.some((one) => one.startsWith('save-elsewhere')));
+    assert.ok(!shown.some((one) => one.startsWith('set-hotkey')));
+    assert.ok(!shown.includes('do Convert PDF to Word'));
+  });
+
+  test('a tool refused whole has nothing to adjust', () => {
+    const shown = listed('held:h1:extract-audio', {
+      does: 'run',
+      toolId: 'extract-audio',
+      title: 'Extract Audio',
+      blocked: { reason: 'This video has no sound' },
+    });
+    assert.equal(shown[0], 'do See Why');
+    assert.ok(!shown.some((one) => one.startsWith('adjust')), shown.join(', '));
+  });
+
+  test('one dimmed with a fix is as it was', () => {
+    const shown = listed('held:h1:compress-pdf', {
+      does: 'open',
+      toolId: 'compress-pdf',
+      title: 'Compress PDF',
+      blocked: { reason: 'Needs its password', fix: 'open' },
+    });
+    assert.notEqual(shown[0], 'do See Why');
+  });
+});
+
 describe('About Launcher, on where results are saved', () => {
   test('names the folder as Settings does, and what always goes there', async () => {
     let shown = '';

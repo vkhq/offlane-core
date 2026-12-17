@@ -79,10 +79,13 @@ import {
   commonKind,
   displayName,
   type HeldFacts,
+  heldAdjusts,
   type HeldFileAction,
+  heldRefused,
   type HeldRow,
   type HeldState,
   kindOf,
+  SEE_WHY,
 } from '../../shared/launcher/held';
 import {
   readyToolIds,
@@ -1403,13 +1406,18 @@ export function listActions(
   }
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
-    // The row itself runs: ↵ does it, and ⌘↵ opens it to adjust first.
+    // The row itself runs: ↵ does it, and ⌘↵ opens it to adjust first. One
+    // refused for the files runs nothing: ↵ only says why, as heldStep has
+    // it.
+    const refused = !!row && heldRefused(row);
     const actions = describeActions(item).map((action) =>
-      action.id === 'do' &&
-      row?.does === 'run' &&
-      (row.toolId || row.recipe || row.again)
-        ? { ...action, title: row.title }
-        : action,
+      action.id === 'do' && refused
+        ? { ...action, title: SEE_WHY }
+        : action.id === 'do' &&
+            row?.does === 'run' &&
+            (row.toolId || row.recipe || row.again)
+          ? { ...action, title: row.title }
+          : action,
     );
     // Opening to adjust is the same as ↵ while ↵ opens; and saving
     // elsewhere is for a row that runs, on files that can be saved beside:
@@ -1419,7 +1427,7 @@ export function listActions(
     const keyed = runs && row && actionKeyOf(row) !== null;
     return (
       (
-        row?.does === 'run'
+        row && heldAdjusts(row)
           ? actions
           : actions.filter((action) => action.id !== 'adjust')
       )
