@@ -26,6 +26,11 @@ export const CLEARED_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, so it isn’t del
 
 const FOLDER_NOTES = [SPLIT_NOTE, UNWRITABLE_NOTE, CLEARED_NOTE];
 
+/** Whether a run's note already says its results went to the save folder,
+ *  and why: then nothing more need say it. */
+export const saysWhere = (note?: string): boolean =>
+  FOLDER_NOTES.some((said) => note?.includes(said));
+
 /**
  * What a run saved and its note, said together: "Saved as clip.mov (18 KB)
  * in the Download Folder, so it isn’t deleted with the original." Where it

@@ -10,6 +10,7 @@ import {
   textKindOf,
   wordsOf,
 } from '../textResult';
+import type { SavedPlace } from '../saveTargets';
 import { sizeText } from './held';
 
 /** A run started from the launcher, however many files: one ↵. */
@@ -21,13 +22,19 @@ export interface QuickJob {
   label: string;
   /** "Muting clip.mov", then "Muted clip.mov". */
   title: string;
-  /** A line under it: how far it is, what it made, or what went wrong. */
+  /** A line under it: how far it is, what it made, or what went wrong.
+   *  Once ended, a second line, after a line break, says where its results
+   *  went when that isn't beside their originals and wasn't chosen. */
   detail: string;
   state: 'running' | 'done' | 'failed';
   /** 0 to 100 while it runs; null while it can't tell. */
   progress: number | null;
   /** How many files it made. */
   made: number;
+  /** Once ended, where each file it made was saved and why, in the order
+   *  made: the reasons given for its files before it ran. None where that
+   *  isn't known of every file. */
+  saved?: SavedPlace[];
   /** When it ended, once it has. */
   endedAt?: number;
   /** It is in History, where ↵ on its title opens it. */

@@ -46,6 +46,8 @@ import {
 } from '../../../shared/launcher/quickJobs';
 import type { LauncherItem } from '../../../shared/launcher/types';
 import { type RecipeRunView, recipeValues } from '../../../shared/recipes/run';
+import { SAVE_FOLDER_NAME } from '../../../shared/saveFolder';
+import { type SavedPlace, savedAwayLine } from '../../../shared/saveTargets';
 import {
   type Recipe,
   RECIPE_VERSION,
@@ -54,7 +56,11 @@ import {
 import type { Options, ToolJob } from '../../../shared/tools';
 import { pastTense, progressive } from '../../../shared/verbs';
 import type { RecipeStart } from '../../recipes/runner';
-import { type SavePlace, savedWithNote } from '../../tools/outputFolder';
+import {
+  type SavePlace,
+  savedWithNote,
+  saysWhere,
+} from '../../tools/outputFolder';
 import type { QuickRecord } from './quickHistory';
 
 /** What it needs of the tools' queue. */
@@ -160,6 +166,9 @@ interface Batch {
   jobs: Map<string, ToolJob>;
   waiting: Set<string>;
   outputs: string[];
+  /** Where each of `outputs` was saved and why, in the same order; none
+   *  for one whose job didn't say. */
+  saved: (SavedPlace | undefined)[];
   /** Folders its jobs made for their outputs: Undo takes one once empty. */
   folders: string[];
   /** Every one has ended. */
@@ -339,6 +348,7 @@ export class QuickRuns {
       jobs: new Map(jobs.map((job) => [job.id, begun.get(job.id) ?? job])),
       waiting: new Set(jobs.map(({ id }) => id)),
       outputs: [],
+      saved: [],
       folders: [],
       ended: false,
       seen: false,
@@ -692,6 +702,7 @@ export class QuickRuns {
       jobs: new Map([[runId, job]]),
       waiting: new Set([runId]),
       outputs: [],
+      saved: [],
       folders: [],
       ended: false,
       seen: false,
@@ -751,6 +762,7 @@ export class QuickRuns {
     });
     if (status === 'running') return this.deps.changed();
     batch.outputs.push(...run.results);
+    batch.saved.push(...run.results.map((_, at) => run.saved?.[at]));
     // One stopped on purpose leaves the clipboard and Finder alone.
     if (
       run.state !== 'cancelled' &&
@@ -856,6 +868,12 @@ export class QuickRuns {
     }
     const outputs = this.deps.queue.outputsOf(job.id);
     batch.outputs.push(...outputs);
+    // Every output of a job is saved in the one place its job chose.
+    const place: SavedPlace | undefined = job.savedTo && {
+      savedTo: job.savedTo,
+      ...(job.savedWhy && { savedWhy: job.savedWhy }),
+    };
+    batch.saved.push(...outputs.map(() => place));
     batch.folders.push(...(this.deps.queue.foldersOf?.(job.id) ?? []));
     // What each is as it ends, so Undo can tell it is still the run's own.
     const look = this.deps.look;
@@ -1040,12 +1058,18 @@ const filesOf = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
 
 function show(batch: Batch): QuickJob {
   const { id, toolId, label, outputs, ended, endedAt } = batch;
+  const saved = batch.saved.filter((place) => place !== undefined);
   return {
     id,
     toolId,
     label,
     ...(ended ? showEnded(batch) : showRunning(batch)),
     made: ended ? outputs.length : 0,
+    ...(ended &&
+      saved.length > 0 &&
+      saved.length === outputs.length && {
+        saved: saved.map((place) => ({ ...place })),
+      }),
     ...(endedAt !== undefined && { endedAt }),
     ...(batch.session && { opens: true as const }),
     ...(canRetry(batch) && { retry: true as const }),
@@ -1055,7 +1079,15 @@ function show(batch: Batch): QuickJob {
 
 type Shown = Omit<
   QuickJob,
-  'id' | 'made' | 'toolId' | 'label' | 'endedAt' | 'retry' | 'opens' | 'copies'
+  | 'id'
+  | 'made'
+  | 'toolId'
+  | 'label'
+  | 'endedAt'
+  | 'retry'
+  | 'opens'
+  | 'copies'
+  | 'saved'
 >;
 
 function showRunning({ words, jobs, waiting }: Batch): Shown {
@@ -1122,14 +1154,17 @@ function showEnded(batch: Batch): Shown {
     return {
       title: `${words.done} ${only.input}`,
       // A run can end with nothing to save (already as small as it gets),
-      // and its note says why.
-      detail:
+      // and its note says why. Where it went, if its note doesn't say so
+      // already, on a line of its own.
+      detail: withLine(
         batch.outputs.length > 0
           ? savedWithNote(
               `Saved as ${batch.outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}`,
               only.note,
             )
           : (only.note ?? ''),
+        saysWhere(only.note) ? null : savedAwaySaid(batch.saved),
+      ),
       state: 'done',
       progress: null,
     };
@@ -1138,14 +1173,45 @@ function showEnded(batch: Batch): Shown {
     title: first
       ? `${words.done} ${filesOf(worked)}, ${failed.length} failed`
       : `${words.done} ${filesOf(worked)}`,
-    detail: first
-      ? `${failed.length} failed. ${why}`
-      : batch.outputs.length > 0
-        ? sizes
-          ? `All saved: ${sizes}.`
-          : 'All saved.'
-        : 'Nothing needed saving.',
+    // No job's note is shown here, so where they went is always said.
+    detail: withLine(
+      first
+        ? `${failed.length} failed. ${why}`
+        : batch.outputs.length > 0
+          ? sizes
+            ? `All saved: ${sizes}.`
+            : 'All saved.'
+          : 'Nothing needed saving.',
+      savedAwaySaid(batch.saved),
+    ),
     state: 'done',
     progress: null,
   };
+}
+
+/** `detail` with `line` under it, if there is one: part of the same text,
+ *  so whatever reads the result reads it too. */
+const withLine = (detail: string, line: string | null): string =>
+  line ? (detail ? `${detail}\n${line}` : line) : detail;
+
+/** What is said of a run whose results went to the save folder though Save
+ *  Results says beside the original, for more than one reason. */
+export const SOME_SAVED_AWAY = `Some were saved in your ${SAVE_FOLDER_NAME}, not beside their originals.`;
+
+/**
+ * The line said of where a run's results went, when that isn't beside
+ * their originals and the person didn't choose it: the one reason's line
+ * when every result shares it, else that some went to the save folder.
+ * None when every result is where the person would look.
+ */
+function savedAwaySaid(
+  saved: readonly (SavedPlace | undefined)[],
+): string | null {
+  const lines = saved.map((place) => (place ? savedAwayLine(place) : null));
+  const said = new Set(lines.filter((line) => line !== null));
+  if (said.size === 0) return null;
+  const [only] = said;
+  return said.size === 1 && lines.every((line) => line === only)
+    ? only
+    : SOME_SAVED_AWAY;
 }

@@ -385,7 +385,9 @@ export interface LauncherMethods {
   'launcher.dragOut': { params: { id: string }; result: Acted<void> };
   /** Where a held row's run would save its results, for each file it would
    *  be given, before it runs: as ↵ would run it, or (`elsewhere`) as ⌘K's
-   *  saving the other way once would. Nothing is run or changed. */
+   *  saving the other way once would. Nothing is run or changed. The run's
+   *  card says the same of each file it made, once it ends (QuickJob's
+   *  `saved`), with the line for a reason worth saying under its detail. */
   'launcher.saveTargets': {
     params: { row: string; elsewhere?: boolean };
     result: SaveTargets<HeldSaveInput>;

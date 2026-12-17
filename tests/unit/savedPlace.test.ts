@@ -17,15 +17,24 @@ import { after, describe, test } from 'node:test';
 
 import type { CallContext } from '../../src/api/method';
 import { Registry } from '../../src/api/registry';
-import { QuickRuns } from '../../src/launcher/features/quickrun';
+import {
+  QuickRuns,
+  SOME_SAVED_AWAY,
+} from '../../src/launcher/features/quickrun';
 import { Held } from '../../src/launcher/held';
-import type { HeldSavesDeps } from '../../src/launcher/heldRun';
+import {
+  type HeldSavesDeps,
+  heldSaveTargets,
+} from '../../src/launcher/heldRun';
 import { addToolMethods } from '../../src/methods/tools';
 import { RecipeRunner } from '../../src/recipes/runner';
 import {
+  CLEARED_NOTE,
   inFolder,
   isInside,
   type SavePlace,
+  SPLIT_NOTE,
+  UNWRITABLE_NOTE,
 } from '../../src/tools/outputFolder';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import { savedPlaceOf } from '../../src/tools/saveWhy';
@@ -35,6 +44,7 @@ import { scopesFor } from '../../shared/core/principal';
 import type { FileKind } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import type { Launch } from '../../shared/launcher/launch';
+import type { QuickJob } from '../../shared/launcher/quickJobs';
 import type { RecipeRunView } from '../../shared/recipes/run';
 import type { Recipe } from '../../shared/recipes/types';
 import {
@@ -259,6 +269,13 @@ const jobEnded = (w: World, id: string) =>
     w.queue.list().find((job) => job.id === id && job.status === 'done'),
   );
 
+/** A launcher run's card, once it has ended. */
+const cardEnded = (w: World, id: string): Promise<QuickJob> =>
+  until(() => {
+    const card = w.quick.job(id);
+    return card && card.state !== 'running' ? card : null;
+  });
+
 /** A recipe's run, once it has ended. */
 const runEnded = (w: World, id: string): Promise<RecipeRunView> =>
   until(() => {
@@ -278,6 +295,9 @@ const before = (answer: SaveTargets<unknown>): SavedPlace[] =>
     savedTo: to,
     ...(why && { savedWhy: why }),
   }));
+
+/** The line under a card's detail, if it has one. */
+const lineOf = (card: QuickJob) => card.detail.split('\n')[1] ?? null;
 
 describe('the line said of a result saved away from its original', () => {
   test('one plain sentence for each reason worth saying', () => {
@@ -584,5 +604,222 @@ describe('a recipe’s finished run', () => {
     );
     assert.equal(run?.saved, undefined);
     await runEnded(w, run!.id);
+  });
+});
+
+describe('a launcher run’s card', () => {
+  /** Holds `files`, asks where ↵ on Compress Video would save them, runs
+   *  it as ↵ does, and gives what was said before and the card after. */
+  async function heldRun(w: World, files: string[], place?: SavePlace) {
+    w.held.hold(files, 'drop');
+    const row = w.held
+      .state()
+      ?.rows.find(({ title }) => title.startsWith('Compress'));
+    assert.ok(row);
+    const asked = await heldSaveTargets(row.id, place !== undefined, {
+      ...w.heldDeps,
+      ...(place && { elsewhere: place }),
+    });
+    const id = w.quick.start({
+      toolId: files[0].endsWith('.png') ? 'compress-images' : 'compress-video',
+      paths: files,
+      ...(place && { place }),
+    });
+    return { before: before(asked), card: await cardEnded(w, id) };
+  }
+
+  const cases: {
+    name: string;
+    place: SavePlace;
+    input: (w: World) => string;
+    said: SavedPlace;
+    /** The line under its detail, or the note that already says it. */
+    line: string | null;
+    note?: string;
+  }[] = [
+    {
+      name: 'beside its original',
+      place: 'beside',
+      input: (w) => w.file(w.inbox, 'a.mov'),
+      said: { savedTo: 'beside' },
+      line: null,
+    },
+    {
+      name: 'in the Download Folder, as Save Results says',
+      place: 'folder',
+      input: (w) => w.file(w.inbox, 'a.mov'),
+      said: { savedTo: 'download-folder', savedWhy: 'setting' },
+      line: null,
+    },
+    {
+      name: 'a file in a temporary folder',
+      place: 'beside',
+      input: (w) => w.file(w.temp, 'scan3.png'),
+      said: { savedTo: 'download-folder', savedWhy: 'pasted' },
+      line: 'Saved in your Download Folder: the original is in a temporary folder.',
+    },
+    {
+      name: 'a recording kept a while',
+      place: 'beside',
+      input: (w) => w.file(w.temp, 'Recording.mov'),
+      said: { savedTo: 'download-folder', savedWhy: 'recording' },
+      line: 'Saved in your Download Folder: Offlane keeps the recording only a while.',
+    },
+    {
+      name: 'a capture, whose note says it already',
+      place: 'beside',
+      input: (w) => w.file(w.captures, 'Screenshot.png'),
+      said: { savedTo: 'download-folder', savedWhy: 'capture' },
+      line: null,
+      note: CLEARED_NOTE,
+    },
+    {
+      name: 'a screen recording, whose note says it already',
+      place: 'beside',
+      input: (w) => w.file(w.captures, 'Screen Recording.mov'),
+      said: { savedTo: 'download-folder', savedWhy: 'recording' },
+      line: null,
+      note: CLEARED_NOTE,
+    },
+    {
+      name: 'a folder that can’t be saved in, whose note says it already',
+      place: 'beside',
+      input: (w) => w.file(w.locked, 'a.mov'),
+      said: { savedTo: 'download-folder', savedWhy: 'unwritable' },
+      line: null,
+      note: UNWRITABLE_NOTE,
+    },
+  ];
+
+  for (const { name, place, input, said, line, note } of cases) {
+    test(`${name}: says where, as was said before it ran`, async () => {
+      const w = world(place);
+      const { before, card } = await heldRun(w, [input(w)]);
+      assert.equal(card.state, 'done');
+      assert.deepEqual(before, [said]);
+      assert.deepEqual(card.saved, [said]);
+      // The card's own line is kept, first.
+      assert.match(card.detail, /^Saved as /);
+      assert.equal(lineOf(card), line);
+      if (note) {
+        const where = note.slice('Saved'.length, -1);
+        assert.ok(card.detail.includes(where), card.detail);
+        // Said once.
+        assert.equal(card.detail.split('Download Folder').length, 2);
+      }
+    });
+  }
+
+  test('saving once the other way, with ⌘K, is said as it was before', async () => {
+    const w = world('folder');
+    const { before, card } = await heldRun(
+      w,
+      [w.file(w.temp, 'a.png')],
+      'beside',
+    );
+    const said = { savedTo: 'download-folder', savedWhy: 'pasted' };
+    assert.deepEqual(before, [said]);
+    assert.deepEqual(card.saved, [said]);
+    assert.match(lineOf(card) ?? '', /temporary folder/);
+  });
+
+  test('several files that share a reason say it once', async () => {
+    const w = world('beside');
+    const { card } = await heldRun(w, [
+      w.file(w.temp, 'a.png'),
+      w.file(w.temp, 'b.png'),
+    ]);
+    assert.match(card.detail.split('\n')[0], /^All saved/);
+    assert.equal(
+      lineOf(card),
+      'Saved in your Download Folder: the original is in a temporary folder.',
+    );
+  });
+
+  test('several saved in different places say that some went away', async () => {
+    const w = world('beside');
+    const { before, card } = await heldRun(w, [
+      w.file(w.inbox, 'a.png'),
+      w.file(w.temp, 'b.png'),
+    ]);
+    assert.deepEqual(card.saved, before);
+    assert.equal(lineOf(card), SOME_SAVED_AWAY);
+  });
+
+  test('several, each beside its original, add no line', async () => {
+    const w = world('beside');
+    const { card } = await heldRun(w, [
+      w.file(w.inbox, 'a.mov'),
+      w.file(w.inbox, 'b.mov'),
+    ]);
+    assert.deepEqual(card.saved, [
+      { savedTo: 'beside' },
+      { savedTo: 'beside' },
+    ]);
+    assert.ok(!card.detail.includes('\n'));
+  });
+
+  test('files in different folders, taken together: said by its note alone', async () => {
+    const w = world('beside');
+    const files = [w.file(w.inbox, 'a.txt'), w.file(w.other, 'b.txt')];
+    const asked = w.queue
+      .savesTo(files, 'join')
+      .map((answer) => savedPlaceOf(answer, answer.input));
+    const card = await cardEnded(
+      w,
+      w.quick.start({ toolId: 'join', paths: files }),
+    );
+    const said = { savedTo: 'download-folder', savedWhy: 'split' };
+    assert.deepEqual(asked, [said, said]);
+    assert.deepEqual(card.saved, [said]);
+    assert.ok(card.detail.includes(SPLIT_NOTE.slice('Saved'.length, -1)));
+    assert.equal(lineOf(card), null);
+  });
+
+  test('a recipe run from the launcher says where, as was said before', async () => {
+    const w = world('beside');
+    const file = w.file(w.temp, 'Pasted.png');
+    const recipe = w.recipe({ save: 'settings' }, 'image');
+    const asked = w.runner
+      .savesTo(recipe, [file])
+      .map((answer) => savedPlaceOf(answer, file));
+    const card = await cardEnded(
+      w,
+      w.quick.startRecipe(recipe, { paths: [file] }),
+    );
+    const said = { savedTo: 'download-folder', savedWhy: 'pasted' };
+    assert.deepEqual(asked, [said]);
+    assert.deepEqual(card.saved, [said]);
+    assert.equal(
+      lineOf(card),
+      'Saved in your Download Folder: the original is in a temporary folder.',
+    );
+  });
+
+  test('a recipe run from the launcher on a capture says it once', async () => {
+    const w = world('beside');
+    const recipe = w.recipe({ save: 'settings' }, 'image');
+    const card = await cardEnded(
+      w,
+      w.quick.startRecipe(recipe, {
+        paths: [w.file(w.captures, 'Screenshot.png')],
+      }),
+    );
+    assert.deepEqual(card.saved, [
+      { savedTo: 'download-folder', savedWhy: 'capture' },
+    ]);
+    assert.equal(lineOf(card), null);
+    assert.equal(card.detail.split('Download Folder').length, 2);
+  });
+
+  test('a recipe run from the launcher into its own folder adds no line', async () => {
+    const w = world('beside');
+    const recipe = w.recipe({ save: { folder: w.own } }, 'image');
+    const card = await cardEnded(
+      w,
+      w.quick.startRecipe(recipe, { paths: [w.file(w.temp, 'a.png')] }),
+    );
+    assert.deepEqual(card.saved, [{ savedTo: 'recipe-folder' }]);
+    assert.ok(!card.detail.includes('\n'));
   });
 });
