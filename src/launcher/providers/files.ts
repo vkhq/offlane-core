@@ -437,7 +437,6 @@ export class FileSearch {
     });
   }
 
-  /** Stops the search under way. */
   /** Stops the search under way; with `owner`, only if it is that
    *  connection's: one connection's search never ends another's. */
   cancel(owner?: string): void {
