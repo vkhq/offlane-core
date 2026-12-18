@@ -65,16 +65,22 @@ describe('a run whose files are gone', () => {
     );
   });
 
-  test('once found gone, it isn’t looked at again', () => {
-    const { quick, files, run, looked } = setup();
-    run(['/in/a.mov', '/in/b.mov'], 0);
+  test('a file put back brings its row back', () => {
+    const { quick, files, run } = setup();
+    const id = run(['/in/a.mov', '/in/b.mov'], 0);
     files.clear();
     assert.deepEqual(quick.finished(), []);
-    looked.length = 0;
-    files.add('/out/a-muted.mov');
-    assert.deepEqual(quick.finished(), []);
-    assert.deepEqual([...quick.finishedFiles()], []);
-    assert.deepEqual(looked, []);
+    // Put back from the Trash, or on a disk mounted again.
+    files.add('/out/b-muted.mov');
+    assert.deepEqual(
+      quick.finished().map(({ id }) => id),
+      [runItemId(id)],
+    );
+    assert.deepEqual(
+      [...quick.finishedFiles()],
+      ['/out/a-muted.mov', '/out/b-muted.mov'],
+    );
+    assert.notEqual(quick.rowOf(runItemId(id)), null);
   });
 
   test('one that can try again what failed of it stays, for that', () => {
