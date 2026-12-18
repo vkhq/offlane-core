@@ -17,6 +17,13 @@
 // put where it was asked for, its pictures beside it, and the folder goes,
 // whatever happened.
 //
+// pandoc reads nothing but its input, so the pictures a text document
+// links to (Markdown's, a web page's) are brought in first for a kind that
+// holds its pictures, such as Word: pandoc reads the document and says
+// which it links to, those that may be are copied into the folder (see
+// linkedPictures.ts), and the worker puts them in as it converts. Those
+// that couldn't be are named, for the person to be told.
+//
 // One conversion runs at a time in the whole core, in the same line as
 // the Office document converter's (documents.ts): each can take gigabytes.
 // The worker is started for the first, kept while conversions come
@@ -53,10 +60,15 @@ import { decodeDocument } from '../../shared/text/detect';
 import { inside } from '../toolkits/installer';
 import { Turns, sharedTurns } from './documents';
 import { EngineError } from './index';
+import { bringPictures, mayLinkPictures } from './linkedPictures';
 import {
   type ConvertAnswer,
   type ConvertRequest,
   type FileRef,
+  HOLDS_PICTURES,
+  LINKS_PICTURES,
+  MAX_LINKED_PICTURES,
+  MAX_TARGET_LENGTH,
   inputName,
   outputName,
 } from './pandocWorker';
@@ -188,16 +200,30 @@ export type ConvertDocumentOptions = {
   claimFolder?: (folder: string) => void;
 };
 
+/** The pictures a document links to that weren't put into what it was
+ *  made into. */
+export type PicturesLeftOut = {
+  /** The names of the files of those that couldn't be read, or weren't
+   *  to be. */
+  missing: string[];
+  /** Whether any were on the web, which is never reached. */
+  web: boolean;
+  /** Whether the document was too long for them to be looked for. */
+  notLooked: boolean;
+};
+
 /** What a conversion made besides its file. */
 export type ConvertDocumentResult = {
   /** The folder its pictures were put in, beside it; null if none was. */
   pictures: string | null;
+  /** Given only when pictures it links to were left out. */
+  picturesLeftOut?: PicturesLeftOut;
 };
 
 /** The conversion with the worker. */
 type Pending = {
   request: ConvertRequest;
-  resolve: () => void;
+  resolve: (answer: ConvertAnswer) => void;
   reject: (error: Error) => void;
   deadline: NodeJS.Timeout;
   signal?: AbortSignal;
@@ -507,11 +533,17 @@ export class PandocConverter {
       work = await mkdtemp(path.join(path.dirname(out), '.convert-document-'));
       options.claimFolder?.(work);
       const given = path.join(work, inputName(from));
+      /** Whether the document may link pictures to bring in. */
+      let linksPictures = false;
       if (TEXT_KINDS.includes(from)) {
         const decoded = decodeDocument(await handle.readFile());
         if (!decoded) {
           throw new ConvertDocumentError('unreadable', WORDS.unreadable);
         }
+        linksPictures =
+          LINKS_PICTURES.includes(from) &&
+          HOLDS_PICTURES.includes(to) &&
+          mayLinkPictures(from, decoded.text);
         if (from === 'txt') {
           await writePlainTextDocument(
             given,
@@ -526,6 +558,45 @@ export class PandocConverter {
         await copyHandle(handle, given);
       }
       await handle.close().catch(() => {});
+
+      const memoryMiB = this.deps.memoryMiB ?? MEMORY_MIB;
+      let links: ConvertRequest['links'] = null;
+      let leftOut: PicturesLeftOut | undefined;
+      if (linksPictures) {
+        const answer = await this.send(
+          {
+            type: 'convert',
+            id: this.nextId++,
+            wasm,
+            folder: work,
+            from,
+            to,
+            pictures: null,
+            title: null,
+            memoryMiB,
+            links: 'find',
+          },
+          size,
+          signal,
+        );
+        if (signal?.aborted) throw cancelled();
+        const targets = answer.type === 'links' ? answer.targets : null;
+        if (targets === null) {
+          leftOut = { missing: [], web: false, notLooked: true };
+        } else if (targets.length > 0) {
+          // Resolved from where the document is, as the person gave it.
+          const brought = await bringPictures(targets, input, work, signal);
+          if (signal?.aborted) throw cancelled();
+          if (brought.linked.length > 0) links = brought.linked;
+          if (brought.missing.length > 0 || brought.web) {
+            leftOut = {
+              missing: brought.missing,
+              web: brought.web,
+              notLooked: false,
+            };
+          }
+        }
+      }
 
       // The pictures' folder is claimed now, as the output's links name
       // it, and taken away again if nothing is put in it.
@@ -550,7 +621,8 @@ export class PandocConverter {
           to,
           pictures,
           title: title || null,
-          memoryMiB: this.deps.memoryMiB ?? MEMORY_MIB,
+          memoryMiB,
+          links,
         },
         size,
         signal,
@@ -610,7 +682,10 @@ export class PandocConverter {
       } finally {
         await output.close().catch(() => {});
       }
-      return { pictures: picturesPlaced };
+      return {
+        pictures: picturesPlaced,
+        ...(leftOut && { picturesLeftOut: leftOut }),
+      };
     } catch (error) {
       for (const one of placed) {
         await rm(one, { recursive: true, force: true }).catch(() => {});
@@ -633,8 +708,8 @@ export class PandocConverter {
     request: ConvertRequest,
     bytes: number,
     signal?: AbortSignal,
-  ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
+  ): Promise<ConvertAnswer> {
+    return new Promise<ConvertAnswer>((resolve, reject) => {
       if (signal?.aborted) {
         reject(cancelled());
         return;
@@ -714,8 +789,8 @@ export class PandocConverter {
       );
       return;
     }
-    if (answer.type === 'done') {
-      this.settle(pending, null);
+    if (answer.type !== 'failed') {
+      this.settle(pending, answer);
       return;
     }
     const detail = `the converter said ${answer.code}`;
@@ -750,17 +825,17 @@ export class PandocConverter {
     }
   }
 
-  /** Ends `pending` with `outcome`; once the worker is free, it is
-   *  stopped after a while idle. */
-  private settle(pending: Pending, outcome: Error | null) {
+  /** Ends `pending` with `outcome`, the worker's answer or an error; once
+   *  the worker is free, it is stopped after a while idle. */
+  private settle(pending: Pending, outcome: Error | ConvertAnswer) {
     if (this.current !== pending) return;
     this.current = null;
     clearTimeout(pending.deadline);
     if (pending.onAbort) {
       pending.signal?.removeEventListener('abort', pending.onAbort);
     }
-    if (outcome) pending.reject(outcome);
-    else pending.resolve();
+    if (outcome instanceof Error) pending.reject(outcome);
+    else pending.resolve(outcome);
     if (this.worker) {
       if (this.idle) clearTimeout(this.idle);
       this.idle = setTimeout(
@@ -810,7 +885,30 @@ function checkAnswer(
   if (typeof raw !== 'object' || raw === null) return null;
   const answer = raw as ConvertAnswer;
   if (answer.id !== request.id) return null;
+  // A 'find' is answered with what it found, anything else with done.
+  if (request.links === 'find') {
+    if (answer.type !== 'links')
+      return answer.type === 'failed' ? failure(answer) : null;
+    const { targets } = answer;
+    return targets === null ||
+      (Array.isArray(targets) &&
+        targets.length <= MAX_LINKED_PICTURES &&
+        targets.every(
+          (target) =>
+            typeof target === 'string' &&
+            target.length > 0 &&
+            target.length <= MAX_TARGET_LENGTH &&
+            !target.includes('\0'),
+        ))
+      ? { type: 'links', id: answer.id, targets }
+      : null;
+  }
   if (answer.type === 'done') return answer;
+  return failure(answer);
+}
+
+/** `answer` as a failure the worker may give, or null. */
+function failure(answer: ConvertAnswer): ConvertAnswer | null {
   if (
     answer.type === 'failed' &&
     ['unreadable', 'too-big', 'damaged', 'failed'].includes(answer.code)

@@ -4,21 +4,28 @@
 // of what main sends, and main's side of the worker with a fake one for
 // every way a conversion can end (done, each failure, a crash, a hang, a
 // cancel, nothing downloaded), with pictures beside HTML and Markdown and
-// nothing left behind. Also how it is offered for download. The real
+// nothing left behind; and the pictures a text document links to, which
+// are brought in only as the rules allow, and named when they can't be. Also how it is offered for download. The real
 // program runs only where a newer Node than 22 runs these tests and the
 // build is given in OFFLANE_PANDOC_WASM: Node 22 can't run it.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+
+import yauzl from 'yauzl';
 
 import {
   ConvertDocumentError,
@@ -74,6 +81,7 @@ function request(over: Partial<ConvertRequest> = {}): ConvertRequest {
     pictures: null,
     title: null,
     memoryMiB: 2048,
+    links: null,
     ...over,
   };
 }
@@ -88,6 +96,27 @@ describe('what pandoc is asked to do', () => {
       'output-file': 'output.odt',
       sandbox: true,
     });
+  });
+
+  test('pictures looked for in what it reads, then put into what it read', () => {
+    assert.deepEqual(pandocOptions(request({ from: 'md', links: 'find' })), {
+      from: 'markdown',
+      to: 'json',
+      'input-files': ['input.md'],
+      'output-file': 'document.json',
+      sandbox: true,
+    });
+    const linked = pandocOptions(
+      request({
+        from: 'md',
+        to: 'docx',
+        links: [{ target: 'a.png', name: 'picture-1', type: 'image/png' }],
+      }),
+    );
+    assert.equal(linked.from, 'json');
+    assert.deepEqual(linked['input-files'], ['linked.json']);
+    assert.equal(linked['output-file'], 'output.docx');
+    assert.equal(linked.sandbox, true);
   });
 
   test('HTML whole, with its pictures in their folder and a title', () => {
@@ -233,6 +262,16 @@ describe('the memory ceiling written into the program', () => {
 describe('what the worker takes from main', () => {
   test('a request as main makes it', () => {
     assert.ok(isConvertRequest(request()));
+    assert.ok(isConvertRequest(request({ from: 'md', links: 'find' })));
+    assert.ok(
+      isConvertRequest(
+        request({
+          from: 'html',
+          to: 'docx',
+          links: [{ target: 'a.png', name: 'picture-1', type: 'image/png' }],
+        }),
+      ),
+    );
     assert.ok(
       isConvertRequest(
         request({ to: 'md', pictures: 'Notes_files', title: null }),
@@ -258,6 +297,30 @@ describe('what the worker takes from main', () => {
       { memoryMiB: 8192 },
       { memoryMiB: 1000 },
       { id: 1.5 },
+      // Pictures looked for only in a kind that links them, for a kind
+      // that holds them; put in only by a copy's plain name, as a picture.
+      { links: undefined },
+      { from: 'docx', links: 'find' },
+      { from: 'md', to: 'html', pictures: 'a_files', links: 'find' },
+      { from: 'md', links: 'all' as never },
+      { from: 'md', links: [] },
+      {
+        from: 'md',
+        links: [{ target: 'a.png', name: '../a.png', type: 'image/png' }],
+      },
+      {
+        from: 'md',
+        links: [{ target: 'a.png', name: 'input.md', type: 'image/png' }],
+      },
+      {
+        from: 'md',
+        links: [{ target: 'a.png', name: 'picture-1', type: 'text/html' }],
+      },
+      {
+        from: 'md',
+        links: [{ target: '', name: 'picture-1', type: 'image/png' }],
+      },
+      { from: 'md', links: [null as never] },
     ];
     for (const over of refused) {
       assert.equal(
@@ -939,6 +1002,253 @@ describe('converting a document, with a fake worker', () => {
   });
 });
 
+/** A PNG `size` pixels square, of one colour. */
+function png(size: number, red = 200): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const check = Buffer.alloc(4);
+    check.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, check]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.concat([
+    Buffer.from([0]),
+    Buffer.alloc(size * 3, Buffer.from([red, 40, 90])),
+  ]);
+  return Buffer.concat([
+    Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+describe('the pictures a text document links to, with a fake worker', () => {
+  /** A converter whose worker finds `targets` in the document, then
+   *  makes the Word document. */
+  function finding(targets: unknown) {
+    return converter((raw) =>
+      raw.links === 'find'
+        ? {
+            answer: () => ({ type: 'links', id: raw.id, targets }),
+            files: { 'document.json': '{}' },
+          }
+        : {
+            answer: done,
+            files: {
+              [outputName(raw.to)]: raw.to === 'rtf' ? '{\\rtf1}' : ZIP,
+            },
+          },
+    );
+  }
+
+  test('those it may have are copied in, once each, and put in as pictures', async () => {
+    const { dir, input } = job(
+      'Notes.md',
+      '![a](pic.png) ![b](my%20pic.png) ![c](far.png)\n',
+    );
+    const far = freshDir('pandoc-far');
+    writeFileSync(path.join(dir, 'pic.png'), png(1));
+    writeFileSync(path.join(dir, 'my pic.png'), png(2));
+    mkdirSync(path.join(dir, 'images'));
+    writeFileSync(path.join(dir, 'images', 'logo.gif'), 'GIF89a and more');
+    writeFileSync(path.join(far, 'far.png'), png(3));
+    const absolute = path.join(far, 'far.png');
+    const { engine, workers } = finding([
+      'pic.png',
+      'my%20pic.png',
+      './pic.png',
+      'images/logo.gif',
+      absolute,
+      pathToFileURL(absolute).href,
+      'data:image/png;base64,AAAA',
+    ]);
+    const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
+    assert.deepEqual(result, { pictures: null });
+    const [find, convert] = workers.started[0].sent;
+    assert.equal(find.links, 'find');
+    assert.deepEqual(convert.links, [
+      { target: 'pic.png', name: 'picture-1', type: 'image/png' },
+      { target: 'my%20pic.png', name: 'picture-2', type: 'image/png' },
+      { target: './pic.png', name: 'picture-1', type: 'image/png' },
+      { target: 'images/logo.gif', name: 'picture-3', type: 'image/gif' },
+      { target: absolute, name: 'picture-4', type: 'image/png' },
+      {
+        target: pathToFileURL(absolute).href,
+        name: 'picture-4',
+        type: 'image/png',
+      },
+    ]);
+    const seen = workers.started[0].seen[1];
+    assert.deepEqual(Object.keys(seen).sort(), [
+      'document.json',
+      'input.md',
+      'picture-1',
+      'picture-2',
+      'picture-3',
+      'picture-4',
+    ]);
+    assert.equal(seen['picture-3'], 'GIF89a and more');
+    // Nothing is left beside the document but what was made.
+    assert.deepEqual(leftIn(dir), [
+      'Notes.docx',
+      'Notes.md',
+      'images',
+      'my pic.png',
+      'pic.png',
+    ]);
+    engine.stop();
+  });
+
+  test('those it may not have, or that aren’t pictures, are named', async () => {
+    const { dir, input } = job('Notes.md', '![a](x.png)\n');
+    const elsewhere = freshDir('pandoc-elsewhere');
+    mkdirSync(path.join(dir, '.keys'));
+    writeFileSync(path.join(dir, '.keys', 'key.png'), png(1));
+    symlinkSync(
+      path.join(dir, '.keys', 'key.png'),
+      path.join(dir, 'alias.png'),
+    );
+    mkdirSync(path.join(elsewhere, 'Library'));
+    writeFileSync(path.join(elsewhere, 'Library', 'app.png'), png(1));
+    writeFileSync(path.join(dir, 'words.png'), 'not a picture');
+    writeFileSync(path.join(dir, 'pic.txt'), png(1));
+    writeFileSync(path.join(dir, 'twice.png'), png(1));
+    linkSync(path.join(dir, 'twice.png'), path.join(elsewhere, 'other.png'));
+    mkdirSync(path.join(dir, 'folder.png'));
+    writeFileSync(path.join(dir, 'empty.png'), '');
+    const { engine, workers } = finding([
+      'gone.png',
+      '.keys/key.png',
+      'alias.png',
+      path.join(elsewhere, 'Library', 'app.png'),
+      'words.png',
+      'pic.txt',
+      'twice.png',
+      'folder.png',
+      'empty.png',
+      'file://elsewhere/x.png',
+      'https://example.com/a.png',
+      'HTTP://example.com/b.png',
+    ]);
+    const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
+    assert.deepEqual(result.picturesLeftOut, {
+      missing: [
+        'gone.png',
+        'key.png',
+        'alias.png',
+        'app.png',
+        'words.png',
+        'pic.txt',
+        'twice.png',
+        'folder.png',
+        'empty.png',
+        'x.png',
+      ],
+      web: true,
+      notLooked: false,
+    });
+    // None was brought, so the document is converted as it is.
+    const [, convert] = workers.started[0].sent;
+    assert.equal(convert.links, null);
+    assert.deepEqual(Object.keys(workers.started[0].seen[1]).sort(), [
+      'document.json',
+      'input.md',
+    ]);
+    engine.stop();
+  });
+
+  test('looked for only where they can be, and put into a kind that holds them', async () => {
+    const { engine, workers } = finding(['pic.png']);
+    const cases: [string, string, string][] = [
+      // No mark of a picture: nothing to look for.
+      ['Plain.md', '# Notes\n', 'docx'],
+      ['Page.html', '<p>A page</p>', 'odt'],
+      // Pictures beside HTML and Markdown, or none in plain text.
+      ['Notes.md', '![a](pic.png)\n', 'txt'],
+      ['Notes.org', '[[pic.png]]\n', 'md'],
+      // Held inside already.
+      ['Notes.docx', ZIP, 'epub'],
+    ];
+    for (const [name, data, to] of cases) {
+      const { dir, input } = job(name, data);
+      writeFileSync(path.join(dir, 'pic.png'), png(1));
+      await engine.convert(input, path.join(dir, `Out.${to}`));
+    }
+    const sent = workers.started[0].sent;
+    assert.equal(sent.length, cases.length);
+    assert.ok(sent.every((one) => one.links === null));
+    for (const [name, data, to] of [
+      ['Notes.html', '<IMG src="pic.png">', 'docx'],
+      ['Notes.rst', '.. image:: pic.png\n', 'odt'],
+      ['Notes.org', '[[./pic.png]]\n', 'rtf'],
+      ['Notes.tex', '\\includegraphics{pic.png}\n', 'epub'],
+    ]) {
+      const { dir, input } = job(name, data);
+      writeFileSync(path.join(dir, 'pic.png'), png(1));
+      const before = sent.length;
+      await engine.convert(input, path.join(dir, `Out.${to}`));
+      assert.equal(sent[before].links, 'find', name);
+      assert.equal((sent[before + 1].links as unknown[]).length, 1, name);
+    }
+    engine.stop();
+  });
+
+  test('too long to look through: converted without them, and said', async () => {
+    const { dir, input } = job('Long.md', '![a](pic.png)\n');
+    const { engine, workers } = finding(null);
+    const result = await engine.convert(input, path.join(dir, 'Long.docx'));
+    assert.deepEqual(result.picturesLeftOut, {
+      missing: [],
+      web: false,
+      notLooked: true,
+    });
+    assert.equal(workers.started[0].sent[1].links, null);
+    engine.stop();
+  });
+
+  test('an answer to a look that isn’t one stops the worker', async () => {
+    for (const targets of [
+      'pic.png',
+      [7],
+      [''],
+      ['a\0b'],
+      ['x'.repeat(5000)],
+      Array.from({ length: 501 }, (_, at) => `${at}.png`),
+    ]) {
+      const { dir, input } = job('Notes.md', '![a](pic.png)\n');
+      const { engine, workers } = finding(targets);
+      const refused = await refusal(
+        engine.convert(input, path.join(dir, 'Notes.docx')),
+      );
+      assert.equal(refused.code, 'failed', JSON.stringify(targets));
+      assert.equal(workers.started[0].killed, true);
+      assert.deepEqual(leftIn(dir), ['Notes.md']);
+      engine.stop();
+    }
+  });
+
+  test('cancelled while the pictures are looked for: nothing left', async () => {
+    const { dir, input } = job('Notes.md', '![a](pic.png)\n');
+    const { engine } = converter((raw) =>
+      raw.links === 'find' ? 'hang' : 'crash',
+    );
+    const stop = new AbortController();
+    const converting = engine.convert(input, path.join(dir, 'Notes.docx'), {
+      signal: stop.signal,
+    });
+    setTimeout(() => stop.abort(), 20);
+    assert.equal((await refusal(converting)).code, 'cancelled');
+    assert.deepEqual(leftIn(dir), ['Notes.md']);
+    engine.stop();
+  });
+});
+
 describe('offered for download', () => {
   const pandoc = publishedParts.find(
     (one) => one.id === DOCUMENT_CONVERTER_PART,
@@ -1118,6 +1428,126 @@ describe('the real document converter', { skip: realSkip }, () => {
       'Story.txt',
       'Story_files',
     ]);
+  });
+
+  /** The files in the zip at `file` whose names start with `prefix`, by
+   *  name. */
+  function zipped(file: string, prefix: string): Promise<Map<string, Buffer>> {
+    return new Promise((resolve, reject) => {
+      const found = new Map<string, Buffer>();
+      yauzl.open(file, { lazyEntries: true }, (error, zip) => {
+        if (error || !zip) {
+          reject(error ?? new Error('no zip'));
+          return;
+        }
+        zip.on('error', reject);
+        zip.on('end', () => resolve(found));
+        zip.on('entry', (entry: yauzl.Entry) => {
+          if (!entry.fileName.startsWith(prefix)) {
+            zip.readEntry();
+            return;
+          }
+          zip.openReadStream(entry, (failed, stream) => {
+            if (failed || !stream) {
+              reject(failed ?? new Error('no stream'));
+              return;
+            }
+            const chunks: Buffer[] = [];
+            stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+            stream.on('end', () => {
+              found.set(entry.fileName, Buffer.concat(chunks));
+              zip.readEntry();
+            });
+          });
+        });
+        zip.readEntry();
+      });
+    });
+  }
+
+  /** Whether `pictures` hold exactly `expected`, by their bytes: pandoc's
+   *  Word writer may keep a picture shown twice twice. */
+  const sameBytes = (pictures: Map<string, Buffer>, expected: Buffer[]) =>
+    assert.deepEqual(
+      [
+        ...new Set([...pictures.values()].map((one) => one.toString('hex'))),
+      ].sort(),
+      expected.map((one) => one.toString('hex')).sort(),
+    );
+
+  test('a Markdown file’s pictures, beside it and elsewhere, go into Word', async () => {
+    const engine = inProcess();
+    const far = realpathSync(freshDir('pandoc-far-pictures'));
+    const small = png(1, 10);
+    const big = png(64, 120);
+    const other = png(4, 240);
+    const { dir, input } = job(
+      'Story.md',
+      [
+        '# A Story',
+        '',
+        '![One](pic.png)',
+        '',
+        'Words, then ![two](<sub dir/big pic.png>) and ![again](pic.png).',
+        '',
+        `![Three](${path.join(far, 'far.png')})`,
+        '',
+        '![Gone](gone.png)',
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(path.join(dir, 'pic.png'), small);
+    mkdirSync(path.join(dir, 'sub dir'));
+    writeFileSync(path.join(dir, 'sub dir', 'big pic.png'), big);
+    writeFileSync(path.join(far, 'far.png'), other);
+    const out = path.join(dir, 'Story.docx');
+    const result = await engine.convert(input, out);
+    assert.deepEqual(result, {
+      pictures: null,
+      picturesLeftOut: { missing: ['gone.png'], web: false, notLooked: false },
+    });
+    sameBytes(await zipped(out, 'word/media/'), [small, big, other]);
+    const text = (await zipped(out, 'word/document.xml')).get(
+      'word/document.xml',
+    );
+    assert.match(text?.toString('utf8') ?? '', /A Story/);
+    assert.deepEqual(leftIn(dir), [
+      'Story.docx',
+      'Story.md',
+      'pic.png',
+      'sub dir',
+    ]);
+    // The same into OpenDocument, which holds its pictures too.
+    await engine.convert(input, path.join(dir, 'Story.odt'));
+    sameBytes(await zipped(path.join(dir, 'Story.odt'), 'Pictures/'), [
+      small,
+      big,
+      other,
+    ]);
+  });
+
+  test('a web page’s pictures go into Word', async () => {
+    const engine = inProcess();
+    const far = realpathSync(freshDir('pandoc-far-page'));
+    const small = png(1, 30);
+    const big = png(64, 60);
+    const { dir, input } = job(
+      'Page.html',
+      `<html><body><h1>A Page</h1><p><img src="pic.png" alt="one"></p>` +
+        `<p><img src="${pathToFileURL(path.join(far, 'big.png')).href}"></p>` +
+        `<p><img src="https://example.com/web.png"></p></body></html>`,
+    );
+    writeFileSync(path.join(dir, 'pic.png'), small);
+    writeFileSync(path.join(far, 'big.png'), big);
+    const out = path.join(dir, 'Page.docx');
+    const result = await engine.convert(input, out);
+    assert.deepEqual(result.picturesLeftOut, {
+      missing: [],
+      web: true,
+      notLooked: false,
+    });
+    sameBytes(await zipped(out, 'word/media/'), [small, big]);
+    assert.deepEqual(leftIn(dir), ['Page.docx', 'Page.html', 'pic.png']);
   });
 
   test('a damaged Word document, said plainly', async () => {

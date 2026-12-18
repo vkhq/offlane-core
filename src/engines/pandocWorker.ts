@@ -11,6 +11,12 @@
 // - The options are fixed for each pair of kinds: which reader and writer,
 //   the file names, a standalone file where a kind needs one, and pandoc's
 //   own sandbox, so it reads nothing but its input and fetches nothing.
+// - The pictures a text document links to are never read by pandoc. Asked
+//   to find them, it reads the document into its own format, and this file
+//   answers the names of the pictures in it. main reads and checks those it
+//   may, and copies them into the folder; this file then puts each into the
+//   document as data, so pandoc, still in its sandbox, writes them into a
+//   kind that holds its pictures.
 // - It sees one folder, the job's, as "/": WebAssembly reaches no other
 //   file, and has no network at all.
 // - Its memory has a ceiling, written into the module itself, and its
@@ -27,7 +33,7 @@
 // program, or the real one on a Node that can run it.
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, readFile, writeFile } from 'node:fs/promises';
+import { open, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { WASI } from 'node:wasi';
 
@@ -38,6 +44,57 @@ import {
   isDocumentConvertFrom,
   isDocumentConvertTo,
 } from '../../shared/documentFormats';
+
+/** A picture main put in the conversion's folder for pandoc to write in:
+ *  the name the document links it by, the name of its copy, and its
+ *  type. */
+export type LinkedPicture = { target: string; name: string; type: string };
+
+/** The types of the pictures put into a document, by what main found its
+ *  bytes to be. */
+export const LINKED_PICTURE_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/bmp',
+  'image/tiff',
+  'image/webp',
+  'image/svg+xml',
+] as const;
+
+/** The kinds read whose pictures are linked, not held inside. */
+export const LINKS_PICTURES: readonly DocumentConvertFrom[] = [
+  'md',
+  'html',
+  'rst',
+  'org',
+  'tex',
+];
+
+/** The kinds made that hold their pictures inside. */
+export const HOLDS_PICTURES: readonly DocumentConvertTo[] = [
+  'docx',
+  'odt',
+  'rtf',
+  'epub',
+];
+
+/** The most pictures found in a document that are answered, and the
+ *  longest name of one. */
+export const MAX_LINKED_PICTURES = 500;
+export const MAX_TARGET_LENGTH = 4096;
+
+/** The most pandoc's reading of a document may take, in bytes, for its
+ *  pictures to be looked for in it. */
+export const MAX_READ_DOCUMENT_BYTES = 128 * 1024 * 1024;
+
+/** The name of a picture's copy in the conversion's folder. */
+export const linkedPictureName = (index: number) => `picture-${index}`;
+
+/** What pandoc's reading of the document is called in its folder, and the
+ *  same with the pictures put in. */
+const READ_DOCUMENT = 'document.json';
+const LINKED_DOCUMENT = 'linked.json';
 
 /** A file to read, with the hash it must have. */
 export type FileRef = { path: string; sha256: string };
@@ -60,6 +117,11 @@ export type ConvertRequest = {
   title: string | null;
   /** The most memory the program may have, in MiB. */
   memoryMiB: number;
+  /** Pictures the document links to: null to convert it as it is; 'find'
+   *  to read it, make nothing, and answer the pictures it links to; or the
+   *  pictures main put in the folder, to convert what was read, with
+   *  them, after a 'find' in the same folder. */
+  links: 'find' | LinkedPicture[] | null;
 };
 
 /** Why a conversion failed: the document couldn't be read, it needed more
@@ -67,9 +129,12 @@ export type ConvertRequest = {
  *  else. */
 export type ConvertFailure = 'unreadable' | 'too-big' | 'damaged' | 'failed';
 
-/** worker → main. */
+/** worker → main. A 'find' is answered with the names its pictures are
+ *  linked by, as written; null if the document was too long to look
+ *  through. */
 export type ConvertAnswer =
   | { type: 'done'; id: number }
+  | { type: 'links'; id: number; targets: string[] | null }
   | { type: 'failed'; id: number; code: ConvertFailure };
 
 /** The memory a conversion may be given, in MiB: from enough for a short
@@ -124,10 +189,27 @@ const STREAMS = ['stdin', 'stdout', 'stderr', 'warnings'];
 export function pandocOptions(
   request: ConvertRequest,
 ): Record<string, unknown> {
+  if (request.links === 'find') {
+    // The document only read, into pandoc's own format: never written as
+    // anything, so nothing is put anywhere.
+    return {
+      from: READERS[request.from],
+      to: 'json',
+      'input-files': [inputName(request.from)],
+      'output-file': READ_DOCUMENT,
+      sandbox: true,
+    };
+  }
   return {
-    from: READERS[request.from],
+    // With its pictures, the document as read before, in pandoc's own
+    // format.
+    ...(request.links === null
+      ? {
+          from: READERS[request.from],
+          'input-files': [inputName(request.from)],
+        }
+      : { from: 'json', 'input-files': [LINKED_DOCUMENT] }),
     to: WRITERS[request.to],
-    'input-files': [inputName(request.from)],
     'output-file': outputName(request.to),
     // Reads its input and nothing else: no file the document names, and
     // no address on the web.
@@ -277,7 +359,17 @@ export class PandocService {
   /** Answers `request`; never throws. */
   async handle(request: ConvertRequest): Promise<ConvertAnswer> {
     try {
+      if (request.links !== null && request.links !== 'find') {
+        await putPictures(request.folder, request.links);
+      }
       await this.convert(request);
+      if (request.links === 'find') {
+        return {
+          type: 'links',
+          id: request.id,
+          targets: await findPictures(request.folder),
+        };
+      }
       return { type: 'done', id: request.id };
     } catch (error) {
       return {
@@ -317,8 +409,10 @@ export class PandocService {
   private async convert(request: ConvertRequest): Promise<void> {
     const module = await this.load(request.wasm, request.memoryMiB);
     const { folder } = request;
-    // Made new, so none of them is a link to somewhere else.
+    // Made new, so none of them is a link to somewhere else; a second run
+    // in the folder (after a 'find') starts with them empty again.
     for (const name of STREAMS) {
+      await rm(path.join(folder, name), { force: true });
       await writeFile(path.join(folder, name), '', { flag: 'wx' });
     }
     const args = runtimeArgs(request.memoryMiB);
@@ -383,6 +477,135 @@ export class PandocService {
   }
 }
 
+/** Reads `name` in `folder` whole, without following a link; null if it
+ *  isn't a file, or is longer than `most` bytes. */
+async function readInFolder(
+  folder: string,
+  name: string,
+  most: number,
+): Promise<Buffer | null> {
+  const handle = await open(
+    path.join(folder, name),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  ).catch(() => null);
+  if (!handle) return null;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > most) return null;
+    return await handle.readFile();
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** An Image in pandoc's own format, whose target can be read and
+ *  changed: `{"t":"Image","c":[attributes, words, [target, title]]}`. */
+type ImageNode = { t: 'Image'; c: [unknown, unknown, [string, unknown]] };
+
+const isImage = (node: unknown): node is ImageNode => {
+  const image = node as ImageNode;
+  return (
+    image.t === 'Image' &&
+    Array.isArray(image.c) &&
+    image.c.length === 3 &&
+    Array.isArray(image.c[2]) &&
+    typeof image.c[2][0] === 'string'
+  );
+};
+
+/** Calls `visit` with each Image in `document`, however deeply nested,
+ *  from a list of its own rather than by calling itself, so a deep
+ *  document never runs out of stack; and a child at a time, as a long
+ *  one's lists have more than a call can be given at once. */
+function eachImage(document: unknown, visit: (image: ImageNode) => void) {
+  const stack: unknown[] = [document];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (typeof node !== 'object' || node === null) continue;
+    if (isImage(node)) visit(node);
+    for (const child of Array.isArray(node) ? node : Object.values(node)) {
+      if (typeof child === 'object' && child !== null) stack.push(child);
+    }
+  }
+}
+
+/** pandoc's reading of the document in `folder`, parsed; null if it is
+ *  too long to look through. */
+async function readDocument(folder: string): Promise<unknown> {
+  const bytes = await readInFolder(
+    folder,
+    READ_DOCUMENT,
+    MAX_READ_DOCUMENT_BYTES,
+  );
+  if (!bytes) return null;
+  try {
+    return JSON.parse(bytes.toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** The names the pictures in pandoc's reading of the document are linked
+ *  by, as written, each once: at most MAX_LINKED_PICTURES of them, and
+ *  none longer than MAX_TARGET_LENGTH. Null if it is too long to look
+ *  through. */
+async function findPictures(folder: string): Promise<string[] | null> {
+  const document = await readDocument(folder);
+  if (document === null) return null;
+  const targets = new Set<string>();
+  eachImage(document, (image) => {
+    const target = image.c[2][0];
+    if (
+      targets.size < MAX_LINKED_PICTURES &&
+      target.length > 0 &&
+      target.length <= MAX_TARGET_LENGTH &&
+      !target.includes('\0')
+    ) {
+      targets.add(target);
+    }
+  });
+  return [...targets];
+}
+
+/** The most bytes one picture put into a document may have. */
+export const MAX_LINKED_PICTURE_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Writes pandoc's reading of the document in `folder` again, as the file
+ * it then converts, with each picture `linked` names put in as data in
+ * place of its link. A picture's copy that is gone, or isn't a file, is
+ * left as it was linked, which pandoc leaves out.
+ */
+async function putPictures(folder: string, linked: LinkedPicture[]) {
+  const document = await readDocument(folder);
+  if (document === null) throw new Failure('failed');
+  const data = new Map<string, string>();
+  for (const picture of linked) {
+    const bytes = await readInFolder(
+      folder,
+      picture.name,
+      MAX_LINKED_PICTURE_BYTES,
+    );
+    if (bytes) {
+      data.set(
+        picture.target,
+        `data:${picture.type};base64,${bytes.toString('base64')}`,
+      );
+    }
+  }
+  eachImage(document, (image) => {
+    const put = data.get(image.c[2][0]);
+    if (put !== undefined) image.c[2][0] = put;
+  });
+  await writeFile(
+    path.join(folder, LINKED_DOCUMENT),
+    JSON.stringify(document),
+    {
+      flag: 'wx',
+    },
+  );
+}
+
 /** A failure of a known kind. */
 class Failure extends Error {
   constructor(readonly code: ConvertFailure) {
@@ -431,6 +654,40 @@ export function isConvertRequest(raw: unknown): raw is ConvertRequest {
     Number.isSafeInteger(request.memoryMiB) &&
     request.memoryMiB >= LEAST_MEMORY_MIB &&
     request.memoryMiB <= MOST_MEMORY_MIB &&
-    request.memoryMiB % 64 === 0
+    request.memoryMiB % 64 === 0 &&
+    isLinks(request)
+  );
+}
+
+/** Whether `request`'s pictures are as main sends them: looked for, or
+ *  put in, only for a kind that links them made into one that holds
+ *  them, each picture by a copy's plain name and a type of picture. */
+function isLinks(request: ConvertRequest): boolean {
+  const { links } = request;
+  if (links === null) return true;
+  if (
+    !LINKS_PICTURES.includes(request.from) ||
+    !HOLDS_PICTURES.includes(request.to)
+  ) {
+    return false;
+  }
+  if (links === 'find') return true;
+  return (
+    Array.isArray(links) &&
+    links.length > 0 &&
+    links.length <= MAX_LINKED_PICTURES &&
+    links.every(
+      (picture: LinkedPicture | null) =>
+        typeof picture === 'object' &&
+        picture !== null &&
+        typeof picture.target === 'string' &&
+        picture.target.length > 0 &&
+        picture.target.length <= MAX_TARGET_LENGTH &&
+        typeof picture.name === 'string' &&
+        /^picture-[0-9]{1,4}$/.test(picture.name) &&
+        LINKED_PICTURE_TYPES.includes(
+          picture.type as (typeof LINKED_PICTURE_TYPES)[number],
+        ),
+    )
   );
 }
