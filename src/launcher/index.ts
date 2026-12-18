@@ -6365,6 +6365,8 @@ export function createLauncherService(
     stillNeeded: () =>
       launcherStillNeeded({
         unapproved: (max) => scripts.unapproved(max),
+        // No folder for script commands is how they are off.
+        scriptsOff: () => store.getSettings().scriptsFolder === null,
         bindings: () => bindings.rows(),
         pinned: () => store.pins().items,
         // Known only once the apps have been read.

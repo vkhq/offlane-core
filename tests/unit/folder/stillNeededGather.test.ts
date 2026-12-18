@@ -5,6 +5,7 @@
 // only what reads.
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -16,8 +17,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import { scriptNamesIn } from '../../../src/folder/scripts';
 import { gatherStillNeeded } from '../../../src/folder/stillNeeded';
-import { mayLookFor } from '../../../shared/folder/stillNeeded';
+import { scriptsFolderIn } from '../../../shared/folder/scripts';
+import {
+  MAX_OF_A_KIND,
+  mayLookFor,
+  stillNeededPage,
+} from '../../../shared/folder/stillNeeded';
 import {
   type LauncherStillNeededDeps,
   launcherStillNeeded,
@@ -489,5 +496,153 @@ describe('gathering what this Mac still needs', () => {
     });
     assert.ok(!items.some((item) => item.key === `rule:${lost}`));
     assert.equal(items.filter((item) => item.kind === 'folder').length, 500);
+  });
+});
+
+// An Offlane folder in use, real, with what its scripts folder may hold: the
+// folder's own code names them, as it does on a Mac.
+const uid = process.getuid?.() ?? 0;
+const offlane = path.join(root, 'Offlane');
+const scriptsHere = scriptsFolderIn(offlane);
+mkdirSync(scriptsHere, { recursive: true, mode: 0o700 });
+const writeScript = (name: string, text: string, mode = 0o700) => {
+  const file = path.join(scriptsHere, name);
+  writeFileSync(file, text);
+  chmodSync(file, mode);
+  return file;
+};
+const command = (title: string) =>
+  `#!/bin/sh\n# @offlane.title ${title}\necho secret-content\n`;
+writeScript('tidy-desktop.sh', command('Tidy Desktop'));
+// Not executable, as a folder kept in step may leave it: still the folder's.
+writeScript('say-hello.py', command('Say Hello'), 0o600);
+// Not a command: it says nothing of itself.
+writeScript('notes.txt', 'Just notes.\n');
+// Hidden, a link and a folder are never named.
+writeScript('.hidden.sh', command('Hidden'));
+symlinkSync(path.join(home, 'notes.txt'), path.join(scriptsHere, 'linked.sh'));
+mkdirSync(path.join(scriptsHere, 'more.sh'));
+// Too big to be a script.
+writeScript('huge.sh', command('Huge') + 'x'.repeat(1024 * 1024 + 1));
+
+/** The launcher with Script Commands off, or on. */
+const launcherWithScripts = (off: boolean) => () =>
+  launcherStillNeeded(
+    launcherParts({
+      scriptsOff: () => off,
+      quicklinks: () => [],
+      recipes: async () => [],
+      rules: async () => ({ paused: false, rules: [] }),
+    }),
+  );
+
+describe('the scripts an Offlane folder holds that stay off here', () => {
+  test('named from the real folder while Script Commands are off, by name only', async () => {
+    const asked: number[] = [];
+    const gathered = await gatherStillNeeded({
+      launcher: launcherWithScripts(true),
+      folderScripts: (max) => {
+        asked.push(max);
+        return scriptNamesIn(scriptsHere, uid, max);
+      },
+    });
+    assert.deepEqual(asked, [MAX_OF_A_KIND]);
+    assert.deepEqual(gathered.scriptsOff, ['say-hello.py', 'tidy-desktop.sh']);
+    // The list itself is as it was.
+    assert.ok(gathered.items.some((item) => item.kind === 'script'));
+    const page = stillNeededPage(gathered.items, 0, 1, gathered.scriptsOff);
+    assert.deepEqual(page.scriptsOff, ['say-hello.py', 'tidy-desktop.sh']);
+    // Neither a path nor anything a script holds is given.
+    const said = JSON.stringify(page);
+    assert.doesNotMatch(said, new RegExp(root.replace(/\W/g, '.')));
+    assert.doesNotMatch(said, /secret-content|Tidy Desktop/);
+  });
+
+  test('nothing is said, or read, while Script Commands are on', async () => {
+    let asked = 0;
+    const gathered = await gatherStillNeeded({
+      launcher: launcherWithScripts(false),
+      folderScripts: (max) => {
+        asked += 1;
+        return scriptNamesIn(scriptsHere, uid, max);
+      },
+    });
+    assert.equal(asked, 0);
+    assert.equal('scriptsOff' in gathered, false);
+    assert.equal('scriptsOff' in stillNeededPage(gathered.items, 0), false);
+  });
+
+  test('nothing is said with no folder in use, no scripts in it, or no launcher', async () => {
+    for (const folderScripts of [
+      () => null,
+      () => Promise.resolve([]),
+      (max: number) => scriptNamesIn(path.join(root, 'Nowhere'), uid, max),
+    ]) {
+      const gathered = await gatherStillNeeded({
+        launcher: launcherWithScripts(true),
+        folderScripts,
+      });
+      assert.equal('scriptsOff' in gathered, false);
+    }
+    const gathered = await gatherStillNeeded({
+      launcher: () => null,
+      folderScripts: (max) => scriptNamesIn(scriptsHere, uid, max),
+    });
+    assert.deepEqual(gathered, { items: [] });
+  });
+
+  test('a folder that can’t be read leaves them out, said plainly, and the rest is listed', async () => {
+    const lines: string[] = [];
+    const gathered = await gatherStillNeeded({
+      launcher: launcherWithScripts(true),
+      folderScripts: () => {
+        throw new Error(`EACCES at ${scriptsHere}`);
+      },
+      log: (line) => lines.push(line),
+    });
+    assert.equal('scriptsOff' in gathered, false);
+    assert.ok(gathered.items.length > 0);
+    assert.equal(lines.length, 1);
+    assert.doesNotMatch(lines[0]!, /EACCES|\//);
+  });
+
+  test('a launcher that can’t say whether they are off is taken to have them on', async () => {
+    const said = await launcherStillNeeded(
+      launcherParts({
+        scriptsOff: () => {
+          throw new Error('No store');
+        },
+      }),
+    );
+    assert.equal('scriptsOff' in said, false);
+    assert.equal(
+      (await launcherStillNeeded(launcherParts({ scriptsOff: () => true })))
+        .scriptsOff,
+      true,
+    );
+    assert.equal(
+      'scriptsOff' in (await launcherStillNeeded(launcherParts())),
+      false,
+    );
+  });
+
+  test('the names are read from the folder, at most as many as asked', async () => {
+    assert.deepEqual(await scriptNamesIn(scriptsHere, uid, 1), [
+      'say-hello.py',
+    ]);
+    // Another's scripts aren't named.
+    assert.deepEqual(await scriptNamesIn(scriptsHere, uid + 1, 10), []);
+    // A file where the folder should be is no folder.
+    assert.deepEqual(
+      await scriptNamesIn(path.join(scriptsHere, 'notes.txt'), uid, 10),
+      [],
+    );
+    // A link to the folder is followed, as the folder may be reached so.
+    const linked = path.join(root, 'linked-scripts');
+    symlinkSync(scriptsHere, linked);
+    assert.deepEqual(await scriptNamesIn(linked, uid, 10), [
+      'say-hello.py',
+      'tidy-desktop.sh',
+    ]);
   });
 });

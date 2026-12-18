@@ -199,6 +199,65 @@ export async function hasMovableScripts(
   }
 }
 
+/** The most things in a scripts folder looked at for its scripts' names. */
+const MAX_NAMES_LOOKED_AT = 1_000;
+
+/** Whether a file's first lines say what it is as a command, read through
+ *  one handle that never follows a link or waits: only for a regular file
+ *  of the person's of at most a script's size. Nothing else is read. */
+async function isScriptFile(file: string, uid: number): Promise<boolean> {
+  let handle: FileHandle;
+  try {
+    handle = await open(file, READ_FLAGS);
+  } catch {
+    return false;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.uid !== uid || info.size > MAX_SCRIPT_BYTES) {
+      return false;
+    }
+    const head = Buffer.alloc(SCRIPT_HEAD_BYTES);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    return saysItIsAScript(head.subarray(0, bytesRead));
+  } catch {
+    return false;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/**
+ * The names of the script commands directly in `folder`, as their files
+ * are named, at most `max`: the person's own files there that say what they
+ * are as commands, as the launcher lists them once Script Commands are on.
+ * Only read: nothing is moved, approved or run, and neither a path nor
+ * anything a script holds is given. Nothing if the folder isn't there or
+ * isn't a folder.
+ */
+export async function scriptNamesIn(
+  folder: string,
+  uid: number,
+  max: number,
+): Promise<string[]> {
+  let real: string;
+  try {
+    real = await realpath(folder);
+    if (!(await lstat(real)).isDirectory()) return [];
+  } catch {
+    return [];
+  }
+  const { names } = await movable(real, uid).catch(() => ({
+    names: [] as string[],
+  }));
+  const found: string[] = [];
+  for (const name of names.slice(0, MAX_NAMES_LOOKED_AT)) {
+    if (found.length >= max) break;
+    if (await isScriptFile(path.join(real, name), uid)) found.push(name);
+  }
+  return found;
+}
+
 /** The folder scripts are moved to, made if it isn't there: the person's
  *  own, and nobody else's to change, as nothing in it is run otherwise. */
 async function readyFolder(to: string, uid: number): Promise<string> {

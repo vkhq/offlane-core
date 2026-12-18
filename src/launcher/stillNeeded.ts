@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the launcher's parts say this Mac still lacks of what they keep: the
-// scripts not approved here, the hotkeys macOS didn't give, the apps pinned
-// or given a shortcut that aren't installed, and the folder rules, recipes
-// and quicklinks with the folders they name. Only read: nothing is
-// approved, held, turned on or changed. Whether a folder is on this Mac is
-// for the Offlane folder's part to find (src/folder/stillNeeded.ts), which
-// makes the list from these.
+// scripts not approved here, whether Script Commands are off here, the
+// hotkeys macOS didn't give, the apps pinned or given a shortcut that aren't
+// installed, and the folder rules, recipes and quicklinks with the folders
+// they name. Only read: nothing is approved, held, turned on or changed.
+// Whether a folder is on this Mac, and which scripts the Offlane folder
+// holds, is for the Offlane folder's part to find (src/folder/
+// stillNeeded.ts), which makes the list from these.
 //
 // No Electron import: every part is passed in, so unit tests load it.
 import { mayLookFor } from '../../shared/folder/stillNeeded';
@@ -29,6 +30,9 @@ export interface NamedFolder {
 /** What the launcher's parts say, as `launcherStillNeeded` gathers it. */
 export interface LauncherStillNeeded {
   scripts: { itemId: string; title: string }[];
+  /** Set where Script Commands are off on this Mac, so no script is
+   *  listed, whatever a folder holds. */
+  scriptsOff?: true;
   hotkeys: { itemId: string; title: string; hotkey: string; given: boolean }[];
   /** Apps named by pins, aliases, hotkeys and quicklinks that aren't
    *  installed; none while the installed apps aren't known. */
@@ -48,6 +52,8 @@ export interface LauncherStillNeeded {
 export interface LauncherStillNeededDeps {
   /** At most `max` scripts listed whose content isn't approved here. */
   unapproved: (max: number) => Promise<{ itemId: string; title: string }[]>;
+  /** Whether Script Commands are off on this Mac. */
+  scriptsOff?: () => boolean;
   bindings: () => readonly BindingRow[];
   pinned: () => readonly string[];
   /** The bundle ids of the apps installed; null while they aren't known,
@@ -74,6 +80,14 @@ export async function launcherStillNeeded(
   deps: LauncherStillNeededDeps,
 ): Promise<LauncherStillNeeded> {
   const scripts = await deps.unapproved(MAX_EACH).catch(() => []);
+  // Where it can't be told, they are taken to be on: nothing is then said
+  // of scripts that may well be listed.
+  let scriptsOff = false;
+  try {
+    scriptsOff = deps.scriptsOff?.() === true;
+  } catch {
+    scriptsOff = false;
+  }
 
   let rows: readonly BindingRow[] = [];
   try {
@@ -211,6 +225,7 @@ export async function launcherStillNeeded(
 
   return {
     scripts,
+    ...(scriptsOff ? { scriptsOff: true as const } : {}),
     hotkeys,
     apps,
     rules,

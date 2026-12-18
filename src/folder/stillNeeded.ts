@@ -2,8 +2,10 @@
 // What this Mac still needs, gathered from each part that owns a piece of
 // it: the toolkits from their owner, the tweaks from theirs, and what the
 // launcher keeps from the launcher (../launcher/stillNeeded.ts). The folders
-// those name are looked for here. What the list says, and what each button
-// does, is decided in shared/folder/stillNeeded.ts.
+// those name are looked for here, and, while Script Commands are off, the
+// scripts the Offlane folder in use holds are named, as they stay off. What
+// the list says, and what each button does, is decided in
+// shared/folder/stillNeeded.ts.
 //
 // Only read: nothing is downloaded, asked of macOS, approved or turned on,
 // as nothing is to be done until the person presses a button. Never asked
@@ -17,6 +19,7 @@ import path from 'node:path';
 import {
   type FolderFact,
   mayLookFor,
+  MAX_OF_A_KIND,
   type RuleFact,
   type StillNeededFacts,
   type StillNeededGathered,
@@ -41,6 +44,10 @@ export interface StillNeededDeps {
   tweaks?: () => Promise<readonly TweakRow[]>;
   /** What the launcher keeps; null while there is no launcher. */
   launcher?: () => Promise<LauncherStillNeeded> | null;
+  /** The names of the scripts in the Offlane folder in use, at most `max`
+   *  (./scripts.ts, `scriptNamesIn`); null while no folder is in use. Only
+   *  asked for while the launcher says Script Commands are off. */
+  folderScripts?: (max: number) => Promise<readonly string[]> | null;
   /** Whether something is at `file`: a folder, where `folder` is set. For
    *  tests; the disk is asked otherwise. */
   isThere?: (file: string, folder: boolean) => Promise<boolean>;
@@ -68,6 +75,10 @@ async function answerSoon<T>(work: Promise<T>, ms: number): Promise<T | null> {
     clearTimeout(timer);
   }
 }
+
+/** How long the scripts in the Offlane folder are given to be named: a
+ *  disk that has stopped answering isn't waited for. */
+const SCRIPTS_MS = 10_000;
 
 /** The most tool ids taken from one part. */
 const MAX_TOOLS = 2_000;
@@ -131,8 +142,9 @@ function toolkitsOf(
 }
 
 /**
- * Everything this Mac still needs now, each with its button. A part that
- * can't say leaves its kind out, and the rest is still listed.
+ * Everything this Mac still needs now, each with its button, and the
+ * scripts the Offlane folder holds that stay off here. A part that can't
+ * say leaves its kind out, and the rest is still listed.
  */
 export async function gatherStillNeeded(
   deps: StillNeededDeps,
@@ -235,5 +247,18 @@ export async function gatherStillNeeded(
       foldersHere: rulesHere.get(rule.id) ?? true,
     }));
   }
-  return { items: stillNeeded(facts) };
+  const items = stillNeeded(facts);
+  if (!launcher?.scriptsOff || !deps.folderScripts) return { items };
+  const folderScripts = deps.folderScripts;
+  const names = await attempt(
+    () =>
+      answerSoon(
+        Promise.resolve(folderScripts(MAX_OF_A_KIND) ?? []),
+        SCRIPTS_MS,
+      ),
+    log,
+    'the Offlane folder’s scripts',
+  );
+  if (!Array.isArray(names) || names.length === 0) return { items };
+  return { items, scriptsOff: names.slice(0, MAX_OF_A_KIND) };
 }

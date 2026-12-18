@@ -125,6 +125,7 @@ import { OfflaneFolderInUse } from './folder/inUse';
 import { macFolderKey } from './folder/macKey';
 import { folderParts } from './folder/parts';
 import { macPlaces } from './folder/place';
+import { scriptNamesIn } from './folder/scripts';
 import { OfflaneFolderService } from './folder/service';
 import { gatherStillNeeded } from './folder/stillNeeded';
 import { openSession } from './folder/session';
@@ -132,6 +133,7 @@ import { thisMacId, thisMacName } from './folder/thisMac';
 import { folderOps, threadWriter, WRITER_THREAD_FILE } from './folder/writer';
 import { addFolderMethods } from './methods/folder';
 import { FOLDER_TOPIC } from '../shared/folder/api';
+import { scriptsFolderIn } from '../shared/folder/scripts';
 import { NotesFolder } from './notes/folder';
 import { addBreakMethods } from './methods/breaks';
 import { BreakNudges } from './breaks/nudges';
@@ -2216,6 +2218,18 @@ export function composeCore(options: ComposeOptions): Core {
         toolsUsed: () => Object.keys(toolSettings.all()),
         tweaks: () => tweaks.list(),
         launcher: () => launcher?.stillNeeded() ?? null,
+        // Named only while Script Commands are off, and only by the files'
+        // names: the app may not read the folder's files itself.
+        folderScripts: (max) => {
+          const root = offlaneFolder.now()?.root;
+          return root
+            ? scriptNamesIn(
+                scriptsFolderIn(root),
+                process.getuid?.() ?? -1,
+                max,
+              )
+            : null;
+        },
         log: folderLog,
       }),
     macId: () => thisMacId(folderNotes),
