@@ -677,18 +677,25 @@ export async function putPictures(
   const document = await readDocument(folder);
   if (document === null) throw new Failure('failed');
   const data = new Map<string, { uri: string; bytes: number }>();
+  // Each copy is read and written as text once, however many names link
+  // to it, so a picture linked by hundreds of spellings is held once.
+  const copies = new Map<string, { uri: string; bytes: number } | null>();
   for (const picture of linked) {
-    const bytes = await readInFolder(
-      folder,
-      picture.name,
-      MAX_LINKED_PICTURE_BYTES,
-    );
-    if (bytes) {
-      data.set(picture.target, {
+    const key = `${picture.name}\0${picture.type}`;
+    let put = copies.get(key);
+    if (put === undefined) {
+      const bytes = await readInFolder(
+        folder,
+        picture.name,
+        MAX_LINKED_PICTURE_BYTES,
+      );
+      put = bytes && {
         uri: `data:${picture.type};base64,${bytes.toString('base64')}`,
         bytes: bytes.length,
-      });
+      };
+      copies.set(key, put);
     }
+    if (put) data.set(picture.target, put);
   }
   let room = MAX_LINKED_BYTES;
   let trimmed = false;

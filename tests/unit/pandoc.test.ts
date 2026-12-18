@@ -1128,6 +1128,37 @@ describe('the worker’s part in a document’s pictures', () => {
     );
   });
 
+  test('a picture linked by many spellings is read and held once', async () => {
+    const spellings = Array.from(
+      { length: 60 },
+      (_, at) => `./${'./'.repeat(at)}pic.png`,
+    );
+    const folder = read(
+      spellings.map((target) => ({ t: 'Para', c: [image(target)] })),
+    );
+    const bytes = Buffer.alloc(16 * 1024 * 1024);
+    png(1).copy(bytes);
+    writeFileSync(path.join(folder, 'picture-1'), bytes);
+    const before = process.memoryUsage().rss;
+    const answer = await putPictures(
+      folder,
+      spellings.map((target) => ({
+        target,
+        name: 'picture-1',
+        type: 'image/png',
+      })),
+    );
+    // Read once for each spelling, this would hold more than a gigabyte.
+    const grown = process.memoryUsage().rss - before;
+    assert.ok(grown < 512 * 1024 * 1024, `grew ${grown} bytes`);
+    assert.deepEqual(answer, { trimmed: true });
+    const put = linked(folder).blocks.filter(
+      (block: { c: { c: [unknown, unknown, [string]] }[] }) =>
+        block.c[0].c[2][0].startsWith('data:'),
+    );
+    assert.equal(put.length, MAX_LINKED_BYTES / bytes.length);
+  });
+
   test('HTML that names a picture becomes one, its size and words kept', async () => {
     const folder = read([
       {
