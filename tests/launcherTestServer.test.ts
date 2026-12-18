@@ -445,6 +445,7 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
       viewId: pushed.viewId,
       values: {
         template: 'https://example.com/?q={query}',
+        name: '',
         alias: name,
         icon: '',
         openWith: '',

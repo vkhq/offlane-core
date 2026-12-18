@@ -154,16 +154,18 @@ export function readTab(output: string): BrowserTab | null {
 export const tabPart = (tab: BrowserTab | null | undefined, part: TabPart) =>
   tab ? tab[part] : '';
 
-/** The longest alias a quicklink can have (see bindings.ts). */
-const MAX_ALIAS = 40;
+/** The longest name a quicklink from a tab starts with: as short as an
+ *  alias can be (see bindings.ts), to read whole in a row. */
+const MAX_START_NAME = 40;
 
 /**
- * An alias to start a quicklink from a tab with: its title, made into one
- * (beginning with a letter or digit, words one space apart, up to 40
- * letters, cut between words where it can), or its domain if the title
- * gives none. The person changes it before it is saved.
+ * A name to start a quicklink from a tab with: its title, tidied (beginning
+ * with a letter or digit, words one space apart, up to 40 letters, cut
+ * between words where it can), or its domain if the title gives none. It
+ * is never taken for an alias: the person types one of those if they want
+ * one.
  */
-export function aliasFor(tab: BrowserTab): string {
+export function nameFor(tab: BrowserTab): string {
   const words = (text: string) =>
     text
       .replace(/[\p{C}]+/gu, ' ')
@@ -171,9 +173,11 @@ export function aliasFor(tab: BrowserTab): string {
       .replace(/\s+/g, ' ')
       .trim();
   const plain = words(tab.title) || words(tab.domain);
-  if (plain.length <= MAX_ALIAS) return plain;
-  const space = plain.slice(0, MAX_ALIAS + 1).lastIndexOf(' ');
-  return (space > 0 ? plain.slice(0, space) : cut(plain, MAX_ALIAS)).trim();
+  if (plain.length <= MAX_START_NAME) return plain;
+  const space = plain.slice(0, MAX_START_NAME + 1).lastIndexOf(' ');
+  return (
+    space > 0 ? plain.slice(0, space) : cut(plain, MAX_START_NAME)
+  ).trim();
 }
 
 /** A tab's address as a quicklink's link: its braces encoded, so nothing in

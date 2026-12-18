@@ -8,7 +8,7 @@ import { describe, test } from 'node:test';
 import { BrowserTabs, NO_BROWSER } from '../../src/launcher/browserTab';
 import type { FrontApp } from '../../src/native/launcher';
 import {
-  aliasFor,
+  nameFor,
   BROWSER_IDS,
   browserFor,
   canKeep,
@@ -151,19 +151,19 @@ describe('a quicklink from a tab', () => {
     }
   });
 
-  test('its alias, from the title or else the domain', () => {
-    assert.equal(aliasFor(tab('https://e.com/', 'A Page')), 'A Page');
-    assert.equal(aliasFor(tab('https://e.com/', '  — “Quoted”  ')), 'Quoted”');
-    assert.equal(aliasFor(tab('https://www.e.com/', '')), 'e.com');
-    assert.equal(aliasFor(tab('https://www.e.com/', '•••')), 'e.com');
-    assert.equal(aliasFor(tab('file:///a', '')), '');
+  test('its name, from the title or else the domain', () => {
+    assert.equal(nameFor(tab('https://e.com/', 'A Page')), 'A Page');
+    assert.equal(nameFor(tab('https://e.com/', '  — “Quoted”  ')), 'Quoted”');
+    assert.equal(nameFor(tab('https://www.e.com/', '')), 'e.com');
+    assert.equal(nameFor(tab('https://www.e.com/', '•••')), 'e.com');
+    assert.equal(nameFor(tab('file:///a', '')), '');
     const words = 'Words of a very long title that goes on and on';
     assert.equal(
-      aliasFor(tab('https://e.com/', words)),
+      nameFor(tab('https://e.com/', words)),
       'Words of a very long title that goes on',
     );
     const oneWord = 'x'.repeat(39) + '😀😀';
-    assert.equal(aliasFor(tab('https://e.com/', oneWord)), 'x'.repeat(39));
+    assert.equal(nameFor(tab('https://e.com/', oneWord)), 'x'.repeat(39));
   });
 });
 

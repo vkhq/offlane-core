@@ -25,8 +25,9 @@ export interface Quicklink {
   /** That app's bundle id, so it is found on another Mac where its path
    *  differs. */
   openWithBundleId?: string;
-  /** What it is run by: "yt", so that "yt cats" fills it with "cats". The
-   *  name is the same, unless it came with one of its own. */
+  /** What it is run by: "yt", so that "yt cats" fills it with "cats". Only
+   *  ever one the person typed, or one that came with it from the library
+   *  or a file; it has none otherwise. */
   alias?: string;
   /** The icon picked for it, if not the automatic one. */
   icon?: QuicklinkIcon;
@@ -126,6 +127,48 @@ export function wholeTemplate(text: string): string {
   )
     ? `https://${template}`
     : template;
+}
+
+/** A name as typed, made plain: on one line, with nothing in it that turns
+ *  the text around or hides, and words one space apart. */
+export const plainName = (text: string) =>
+  text
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** A name for a link that was given none: its site, its file or folder,
+ *  or its scheme, as plain words. A part with a placeholder in it says
+ *  nothing, so it is passed over. */
+export function nameOfLink(template: string): string {
+  const kind = targetKind(template);
+  let found = '';
+  try {
+    if (kind === 'web') {
+      found = new URL(template).hostname
+        .split('.')
+        .filter((part) => part && !/[{}]/.test(part))
+        .join('.')
+        .replace(/^www\./i, '');
+    } else if (kind === 'file' || kind === 'path') {
+      const where =
+        kind === 'file'
+          ? decodeURIComponent(new URL(template).pathname)
+          : template;
+      found =
+        where
+          .split('/')
+          .filter((part) => part && !/[{}]/.test(part))
+          .at(-1) ?? '';
+    } else if (kind === 'other') {
+      found = SCHEME.exec(template)?.[1] ?? '';
+    }
+  } catch {
+    // Not whole enough to read: the link itself, below, names it.
+  }
+  const name = plainName(found || template).slice(0, MAX_NAME);
+  // Never half of a pair that makes one letter, nor a space at its end.
+  return name.replace(/[\uD800-\uDBFF]$/, '').trimEnd();
 }
 
 /** What is wrong with a quicklink's fields, by field; empty if nothing is.

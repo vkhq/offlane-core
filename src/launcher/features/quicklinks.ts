@@ -8,10 +8,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
-  aliasFor,
   type BrowserTab,
   canKeep,
   linkOf,
+  nameFor,
 } from '../../../shared/launcher/browserTab';
 import { isBundleId } from '../../../shared/launcher/clipboard';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
@@ -23,7 +23,9 @@ import {
   isClashChoice,
   MAX_QUICKLINK_IMPORT_BYTES,
   MAX_QUICKLINKS,
+  nameOfLink,
   planImport,
+  plainName,
   type Quicklink,
   type QuicklinkEntry,
   quicklinkErrors,
@@ -394,7 +396,7 @@ export class Quicklinks {
     }
     return this.form(undefined, {
       template: linkOf(tab),
-      alias: aliasFor(tab),
+      name: nameFor(tab),
     });
   }
 
@@ -402,7 +404,7 @@ export class Quicklinks {
    *  the one with `id`. */
   form(
     id?: string,
-    start?: { template: string; alias: string },
+    start?: { template: string; name: string },
   ): Extract<RunResult, { kind: 'push' }> {
     const link = id === undefined ? undefined : this.need(id);
     const { views, store } = this.deps;
@@ -434,13 +436,22 @@ export class Quicklinks {
             required: true,
           },
           {
+            id: 'name',
+            kind: 'text',
+            label: 'Name',
+            value: link?.name ?? start?.name ?? '',
+            placeholder: 'YouTube Search',
+            hint: 'Left empty, it is named by its alias or its link.',
+          },
+          {
+            // Only an alias the person typed, never one made from the name:
+            // an alias is a word they run it by, so it is theirs to choose.
             id: 'alias',
             kind: 'text',
             label: 'Alias & Icon',
-            value: link?.alias ?? link?.name ?? start?.alias ?? '',
+            value: link?.alias ?? '',
             placeholder: 'yt',
             hint: 'With yt, “yt cats” opens it with cats filled in.',
-            required: true,
           },
           {
             id: 'icon',
@@ -552,14 +563,17 @@ export class Quicklinks {
     // Kept beside its path, so the app is found on another Mac.
     const openWithBundleId = kept ? before?.openWithBundleId : app?.bundleId;
     const alias = text('alias').replace(/\s+/g, ' ');
-    // One name for both; one that came with another keeps it.
-    const ownName = before && before.name !== before.alias && before.alias;
+    const typed = plainName(text('name'));
+    const template = wholeTemplate(text('template'));
+    // A name left empty is the alias, or else one taken from the link, so
+    // every quicklink has a name to be listed by.
+    const name = typed || alias || (template && nameOfLink(template));
     const icon = text('icon');
     const tags = splitTags(text('tags'));
     const link: Quicklink = {
       id: before?.id ?? randomUUID(),
-      name: ownName ? before.name : alias,
-      template: wholeTemplate(text('template')),
+      name,
+      template,
       ...(openWith && { openWith }),
       ...(openWith && isBundleId(openWithBundleId) && { openWithBundleId }),
       ...(alias && { alias }),
@@ -569,10 +583,12 @@ export class Quicklinks {
     const others = this.shown().filter(({ id }) => id !== link.id);
     const errors = quicklinkErrors(link, others, this.deps.aliasTaken);
     if (Object.keys(errors).length > 0) {
-      const { name, ...others } = errors;
+      // A name the person didn't type is wrong only as its link is, and
+      // that is said there.
+      const { name: wrongName, ...others } = errors;
       return {
         kind: 'errors',
-        errors: { ...(name && { alias: 'Required' }), ...others },
+        errors: { ...(typed && wrongName && { name: wrongName }), ...others },
       };
     }
     store.saveQuicklink(link);

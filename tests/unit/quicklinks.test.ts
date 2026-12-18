@@ -24,6 +24,7 @@ import {
   exportQuicklinks,
   matchAlias,
   MAX_QUICKLINKS,
+  nameOfLink,
   planImport,
   type Quicklink,
   quicklinkErrors,
@@ -572,7 +573,7 @@ describe('making and changing', () => {
     const [{ id, ...kept }] = store.quicklinks();
     assert.match(id, /^[0-9a-f-]{36}$/);
     assert.deepEqual(kept, {
-      // One name for both.
+      // Left without a name, its alias names it.
       name: 'my yt',
       template: 'https://youtube.com/results?search_query={query}',
       alias: 'my yt',
@@ -615,11 +616,17 @@ describe('making and changing', () => {
     });
     assert.ok(result.kind === 'errors');
     assert.deepEqual(Object.keys(result.errors), ['template', 'alias']);
-    const empty = await submit(quicklinks.form(), {
-      template: 'https://e.com',
-    });
+    // A name is wrong only where it was typed; one left empty for a link
+    // that isn't there yet is said at the link.
+    const empty = await submit(quicklinks.form(), {});
     assert.ok(empty.kind === 'errors');
-    assert.deepEqual(empty.errors, { alias: 'Required' });
+    assert.deepEqual(Object.keys(empty.errors), ['template']);
+    const long = await submit(quicklinks.form(), {
+      template: 'https://e.com',
+      name: 'x'.repeat(81),
+    });
+    assert.ok(long.kind === 'errors');
+    assert.deepEqual(long.errors, { name: 'That name is too long' });
     assert.deepEqual(store.quicklinks(), [yt]);
   });
 
@@ -649,21 +656,92 @@ describe('making and changing', () => {
     ]);
   });
 
-  test('a name that is only its alias changes with it', async () => {
-    const { quicklinks, store, submit } = setup({ ...yt, name: 'yt' });
-    await submit(quicklinks.form('yt'), { alias: 'tube' });
+  test('the form shows its own name and alias apart, neither one needed', () => {
+    const { alias: _none, ...named } = yt;
+    const { quicklinks } = setup(named);
+    const form = quicklinks.form('yt');
+    assert.ok(form.kind === 'push' && form.view.type === 'form');
+    const field = (id: string) =>
+      form.view.type === 'form'
+        ? form.view.fields.find((one) => one.id === id)
+        : undefined;
+    assert.deepEqual(
+      [field('name')?.value, field('alias')?.value],
+      ['YouTube', ''],
+    );
+    for (const id of ['name', 'alias']) {
+      const one = field(id);
+      assert.ok(one?.kind === 'text' && !one.required, id);
+    }
+  });
+
+  test('saving one as it is writes no alias it didn’t have', async () => {
+    const { alias: _none, ...named } = yt;
+    const { quicklinks, store, submit } = setup(named);
+    await submit(quicklinks.form('yt'), {});
+    assert.deepEqual(store.quicklinks(), [named]);
+    // Nor changes the name and alias of one that has both, the same or not.
+    for (const before of [yt, { ...yt, name: 'yt' }]) {
+      const again = setup(before);
+      await again.submit(again.quicklinks.form('yt'), {});
+      assert.deepEqual(again.store.quicklinks(), [before]);
+    }
+  });
+
+  test('an alias typed is kept, and one cleared is gone, the name as it was', async () => {
+    const { alias: _none, ...named } = yt;
+    const { quicklinks, store, submit } = setup(named);
+    await submit(quicklinks.form('yt'), { alias: ' my  tube ' });
+    assert.deepEqual(store.quicklinks(), [{ ...named, alias: 'my tube' }]);
+    await submit(quicklinks.form('yt'), { alias: '' });
+    assert.deepEqual(store.quicklinks(), [named]);
+    assert.ok(!('alias' in store.quicklinks()[0]));
+    // A name typed is kept beside it, made plain.
+    await submit(quicklinks.form('yt'), {
+      name: ' Tube\u202E \n Search ',
+      alias: 'ts',
+    });
+    assert.deepEqual(store.quicklinks(), [
+      { ...named, name: 'Tube Search', alias: 'ts' },
+    ]);
+  });
+
+  test('one with no name of its own still gets one', async () => {
+    const { quicklinks, store, submit } = setup();
+    await submit(quicklinks.form(), {
+      template: 'www.example.com/search?q={query}',
+    });
     assert.deepEqual(
       store.quicklinks().map(({ name, alias }) => [name, alias]),
-      [['tube', 'tube']],
+      [['example.com', undefined]],
     );
-    // One with no alias has its name for one.
-    const { alias: _none, ...named } = yt;
-    const other = setup({ ...named, name: 'My Site' });
-    await other.submit(other.quicklinks.form('yt'), {});
-    assert.deepEqual(
-      other.store.quicklinks().map(({ name, alias }) => [name, alias]),
-      [['My Site', 'My Site']],
-    );
+    // A name cleared on one it had is taken from its alias, else its link.
+    const { quicklinks: more, store: kept, submit: send } = setup(yt);
+    await send(more.form('yt'), { name: '' });
+    assert.equal(kept.quicklinks()[0].name, 'yt');
+    await send(more.form('yt'), { name: '', alias: '' });
+    assert.deepEqual(kept.quicklinks(), [
+      { id: 'yt', name: 'youtube.com', template: yt.template },
+    ]);
+  });
+
+  test('a name from a link: its site, its file or folder, or its scheme', () => {
+    for (const [template, name] of [
+      ['https://www.youtube.com/results?search_query={query}', 'youtube.com'],
+      ['https://docs.example.com:8080/a', 'docs.example.com'],
+      ['~/Movies', 'Movies'],
+      ['~/Movies/{query}', 'Movies'],
+      ['/', '/'],
+      ['file:///Users/me/My%20Notes/', 'My Notes'],
+      ['file:///a/b%0Ac', 'b c'],
+      ['file:///a/%E0%A4%A', 'file:///a/%E0%A4%A'],
+      ['dict://{query}', 'dict'],
+      ['https://{query}.example.com/', 'example.com'],
+      ['https://{query}/', 'https://{query}/'],
+    ]) {
+      assert.equal(nameOfLink(template), name, template);
+    }
+    assert.equal(nameOfLink(`~/${'x'.repeat(79)}😀`), 'x'.repeat(79));
   });
 
   test('there can be 200', () => {
@@ -1304,11 +1382,13 @@ describe('the browser’s tab', () => {
       view.fields.map(({ id, value }) => [id, value]),
     );
     assert.equal(values.template, 'https://www.example.com/a?b=%7Bc%7D');
-    assert.equal(values.alias, 'An Example');
+    // Its title starts its name, never an alias the person didn't type.
+    assert.deepEqual([values.name, values.alias], ['An Example', '']);
     await submit(pushed, {});
     const [kept] = store.quicklinks();
     assert.equal(kept.template, 'https://www.example.com/a?b=%7Bc%7D');
-    assert.equal(kept.alias, 'An Example');
+    assert.equal(kept.name, 'An Example');
+    assert.ok(!('alias' in kept));
   });
 
   test('a quicklink from the tab is refused where there is none to keep', async () => {
