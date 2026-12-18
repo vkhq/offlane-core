@@ -673,6 +673,10 @@ describe('making and changing', () => {
       const one = field(id);
       assert.ok(one?.kind === 'text' && !one.required, id);
     }
+    // An empty alias box reads as an example, not as an alias kept.
+    const alias = field('alias');
+    assert.ok(alias?.kind === 'text');
+    assert.equal(alias.placeholder, 'e.g. yt');
   });
 
   test('saving one as it is writes no alias it didn’t have', async () => {

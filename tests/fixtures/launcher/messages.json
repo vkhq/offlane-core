@@ -1391,7 +1391,7 @@
                   "kind": "text",
                   "label": "Alias & Icon",
                   "value": "",
-                  "placeholder": "yt",
+                  "placeholder": "e.g. yt",
                   "hint": "With yt, “yt cats” opens it with cats filled in."
                 },
                 {

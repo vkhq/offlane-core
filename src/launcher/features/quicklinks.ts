@@ -450,7 +450,9 @@ export class Quicklinks {
             kind: 'text',
             label: 'Alias & Icon',
             value: link?.alias ?? '',
-            placeholder: 'yt',
+            // Said as an example, so an empty box isn't taken for one that
+            // already has an alias.
+            placeholder: 'e.g. yt',
             hint: 'With yt, “yt cats” opens it with cats filled in.',
           },
           {
