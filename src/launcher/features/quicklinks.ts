@@ -563,7 +563,11 @@ export class Quicklinks {
     // Kept beside its path, so the app is found on another Mac.
     const openWithBundleId = kept ? before?.openWithBundleId : app?.bundleId;
     const alias = text('alias').replace(/\s+/g, ' ');
-    const typed = plainName(text('name'));
+    // A name left as it was is kept as it was, even one from a file that
+    // the form would have tidied: a plain save changes nothing.
+    const givenName = String(values.name ?? '');
+    const typed =
+      before && givenName === before.name ? before.name : plainName(givenName);
     const template = wholeTemplate(text('template'));
     // A name left empty is the alias, or else one taken from the link, so
     // every quicklink has a name to be listed by.

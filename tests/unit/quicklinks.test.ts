@@ -688,6 +688,16 @@ describe('making and changing', () => {
     }
   });
 
+  test('saving one as it is keeps a name from elsewhere just as it was', async () => {
+    // A file in the Offlane folder can give it a name the form would tidy.
+    for (const name of ['You  Tube', 'You\u200FTube', 'YouTube\t']) {
+      const before = { ...yt, name };
+      const { quicklinks, store, submit } = setup(before);
+      await submit(quicklinks.form('yt'), {});
+      assert.deepEqual(store.quicklinks(), [before], JSON.stringify(name));
+    }
+  });
+
   test('an alias typed is kept, and one cleared is gone, the name as it was', async () => {
     const { alias: _none, ...named } = yt;
     const { quicklinks, store, submit } = setup(named);
