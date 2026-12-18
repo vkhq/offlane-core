@@ -38,6 +38,7 @@ import { launcherMethodNames } from '../shared/core/launcherApi';
 import { connectionOf, LOCAL_CONNECTION, ownerKey } from '../shared/core/owner';
 import { type Principal, scopesFor } from '../shared/core/principal';
 import { type Scope, scopes as allScopes } from '../shared/core/scopes';
+import { CAPTURE_TOPIC } from '../shared/capture/types';
 import { LAGGED_TOPIC, topicNames } from '../shared/core/topics';
 import type { CallContext } from '../src/api/method';
 import {
@@ -1336,6 +1337,52 @@ describe('the API schema', { timeout: 60_000 }, () => {
     for (const [, name] of text.matchAll(/"#\/\$defs\/([^"]+)"/g)) {
       assert.ok(schema.$defs[name], name);
     }
+  });
+
+  test('a capture says what it was taken of, where a client is given one', () => {
+    const capture = { $ref: '#/$defs/Capture' };
+    // Optional, as a capture kept before it was noted says nothing of it.
+    for (const name of ['Capture', 'CaptureCard']) {
+      const def = schema.$defs[name];
+      assert.deepEqual(
+        def.properties?.taken,
+        { enum: ['area', 'window', 'screen'] },
+        name,
+      );
+      assert.equal(def.required?.includes('taken'), false, name);
+    }
+    // In the push as each is taken, the list, and the cards.
+    assert.deepEqual(schema.topics[CAPTURE_TOPIC].data, capture);
+    assert.deepEqual(
+      schema.methods['capture.list'].result.properties?.captures,
+      { type: 'array', items: capture },
+    );
+    assert.deepEqual(schema.methods['capture.cards'].result, {
+      $ref: '#/$defs/CardStack',
+    });
+    assert.deepEqual(schema.$defs.CardStack.properties?.cards, {
+      type: 'array',
+      items: { $ref: '#/$defs/CaptureCard' },
+    });
+    const one = {
+      id: '0b6c3f1e-7a1d-4c3e-9f5a-2b8d4e6f1a2c',
+      kind: 'picture',
+      width: 800,
+      height: 600,
+      scale: 2,
+      at: 1,
+    };
+    for (const taken of ['area', 'window', 'screen', undefined]) {
+      assert.deepEqual(
+        validate(schema, capture, { ...one, ...(taken && { taken }) }),
+        [],
+        String(taken),
+      );
+    }
+    assert.notDeepEqual(
+      validate(schema, capture, { ...one, taken: 'last-area' }),
+      [],
+    );
   });
 
   test('names every kind of client, the program it must be and the scopes it holds', () => {
