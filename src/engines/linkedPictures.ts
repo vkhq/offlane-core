@@ -95,11 +95,15 @@ function unescape(text: string): string {
   }
 }
 
+/** What can’t be shown on one line, or would turn words around,
+ *  such as a right-to-left mark making "gnp.exe" read "exe.png". */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
 /** A name for the person: the file's own name, without what can't be
- *  shown on one line, and not too long. */
+ *  shown plainly on one line, and not too long. */
 function shownName(file: string): string {
-  const name = path.basename(file).replace(/\p{Cc}/gu, '');
-  const chars = Array.from(name || file.replace(/\p{Cc}/gu, ''));
+  const name = path.basename(file).replace(UNPRINTABLE, '');
+  const chars = Array.from(name || file.replace(UNPRINTABLE, ''));
   return chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : chars.join('');
 }
 

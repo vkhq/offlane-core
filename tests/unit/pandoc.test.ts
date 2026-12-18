@@ -1172,6 +1172,14 @@ describe('the pictures a text document links to, with a fake worker', () => {
     engine.stop();
   });
 
+  test('a picture’s name is shown without marks that turn it round', async () => {
+    const { dir, input } = job('Notes.md', '![a](x.png)\n');
+    const { engine } = finding(['gone\u202Egnp.exe\u2028.png']);
+    const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
+    assert.deepEqual(result.picturesLeftOut?.missing, ['gonegnp.exe.png']);
+    engine.stop();
+  });
+
   test('looked for only where they can be, and put into a kind that holds them', async () => {
     const { engine, workers } = finding(['pic.png']);
     const cases: [string, string, string][] = [
