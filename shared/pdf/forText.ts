@@ -2,10 +2,11 @@
 // inch, which is what recognition reads small print well at, but never more
 // than recognition needs. A scanned page is drawn at no more than twice its
 // picture's own resolution, as drawing it finer adds pixels and no detail,
-// and any page so large that the picture would be bigger than an A3 sheet
+// and any page so large that the picture would be bigger than an A4 sheet
 // at 300 dots an inch is drawn smaller. macOS's recognition was seen to
-// fail on a picture twice that size, a scan of 72 dots an inch drawn four
-// times over. Each picture is named by its page, so main can tell which
+// fail on a picture four times that size, a scan of 72 dots an inch drawn
+// four times over, and to take minutes over one a little larger than A4
+// on its first run. Each picture is named by its page, so main can tell which
 // page each one is without trusting the order the worker gave them in.
 //
 // No Electron, Node, React or engine imports, so main, the worker and the
@@ -20,9 +21,11 @@ export const TEXT_DPI = 300;
  *  text on any page. */
 export const MAX_TEXT_SIDE = 7_100;
 
-/** The most pixels a picture for recognition may have: an A3 sheet at 300
- *  dots an inch, some 50 MB while it is being drawn. */
-export const MAX_TEXT_PIXELS = 17_500_000;
+/** The most pixels a picture for recognition may have: an A4 sheet at 300
+ *  dots an inch, some 25 MB while it is being drawn. Recognition reads such
+ *  a picture in seconds; one a little larger, of a large page, was seen to
+ *  take minutes on its first run after Offlane started. */
+export const MAX_TEXT_PIXELS = 8_750_000;
 
 /** How many times its own resolution a scanned page is drawn at, at most:
  *  enough to smooth the edges of letters scanned at a low resolution. */

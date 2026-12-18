@@ -24,7 +24,7 @@ import { after, afterEach, describe, test } from 'node:test';
 import sharp from 'sharp';
 
 import { Engines, setEngines } from '../../src/engines';
-import { HelperRunner } from '../../src/helper/run';
+import { type HelperDeps, HelperRunner } from '../../src/helper/run';
 import {
   PAGES_COPY_LIMITED,
   PAGES_LOCKED,
@@ -232,16 +232,17 @@ describe('what is said', () => {
 });
 
 describe('how pages are drawn to be read', () => {
-  test('at 300 dpi, up to an A3 page', () => {
+  test('at 300 dpi, up to an A4 page', () => {
     assert.equal(textScale(612, 792), TEXT_DPI / 72);
-    assert.equal(textScale(842, 1_191), TEXT_DPI / 72);
+    assert.equal(textScale(595, 842), TEXT_DPI / 72);
   });
 
   test('smaller for a page too large, keeping its shape', () => {
     for (const [width, height] of [
       [14_400, 200],
       [3_000, 3_000],
-      // A2, and a picture put into a PDF at 72 dpi, one point a pixel.
+      // A3, A2, and a picture put into a PDF at 72 dpi, one point a pixel.
+      [842, 1_191],
       [1_191, 1_684],
       [1_240, 1_754],
     ]) {
@@ -266,9 +267,15 @@ describe('how pages are drawn to be read', () => {
     // A picture of 1240 by 1754 pixels at 72 dpi, one point a pixel: drawn
     // at 150 dpi, its least, about the size the same picture is drawn at
     // on an A4 page, where it was read.
+    assert.equal(
+      scanScale(1_240, 1_754, covering(1_240, 1_754, 72)),
+      SCAN_LEAST_DPI / 72,
+    );
+    // That is a little more than an A4 page at 300 dpi, so it is drawn a
+    // little smaller still.
     const poster = textScale(1_240, 1_754, covering(1_240, 1_754, 72))!;
-    assert.equal(poster, SCAN_LEAST_DPI / 72);
-    assert.ok(1_240 * poster * 1_754 * poster < 10_000_000);
+    assert.ok(poster < SCAN_LEAST_DPI / 72);
+    assert.ok(1_240 * poster * 1_754 * poster <= MAX_TEXT_PIXELS + 1);
     // The same picture on an A4 page, where it was read, is drawn at 300
     // dpi as before: just under twice its own resolution.
     const a4 = covering(595, 842, (1_240 / 595) * 72);
@@ -433,7 +440,10 @@ describe('Extract Text, run on a PDF', () => {
     log: string,
     values: Record<string, unknown> = {},
     env: Record<string, string> = {},
-    { cancelOnJob = false } = {},
+    {
+      cancelOnJob = false,
+      helper: helperDeps = {},
+    }: { cancelOnJob?: boolean; helper?: Partial<HelperDeps> } = {},
   ) {
     setPdfReader(
       new PdfReader({
@@ -445,6 +455,7 @@ describe('Extract Text, run on a PDF', () => {
     const helper = new HelperRunner({
       program: () => ({ file: process.execPath, args: [fake] }),
       env: { FAKE_HELPER_LOG: log, ...env },
+      ...helperDeps,
     });
     const engines = new Engines({
       tools: [{ id: 'extract-text', name: 'Extract Text', area: 'text' }],
@@ -604,17 +615,24 @@ describe('Extract Text, run on a PDF', () => {
   });
 
   test('a large page scanned at 72 dpi is drawn small enough to read', async () => {
-    // A picture of 1240 by 1754 pixels, one point a pixel: drawn as it is
-    // on an A4 page, not at 300 dpi, where it would be some 35 million
-    // pixels.
+    // A picture of 1240 by 1754 pixels, one point a pixel: drawn about as
+    // large as the same picture on an A4 page, no more than an A4 page at
+    // 300 dpi, not at 300 dpi, where it would be some 35 million pixels.
     const [pageWidth, pageHeight] = made.sizes.poster;
     const { width = 0, height = 0 } = await drawnSize(
       await made.scan(1, made.sizes.poster, 72),
     );
-    const scale = SCAN_LEAST_DPI / 72;
+    const scale = textScale(pageWidth, pageHeight, [
+      {
+        box: [0, 0, pageWidth, pageHeight],
+        width: pageWidth,
+        height: pageHeight,
+      },
+    ])!;
     assert.ok(Math.abs(width - pageWidth * scale) <= 1, String(width));
     assert.ok(Math.abs(height - pageHeight * scale) <= 1, String(height));
-    assert.ok(width * height < 10_000_000);
+    assert.ok(width * height <= MAX_TEXT_PIXELS + 2 * (width + height));
+    assert.ok(width >= 2_400 && height >= 3_400);
   });
 
   test('a mixed PDF: its own text where it has some, in page order', async () => {
@@ -729,6 +747,28 @@ describe('Extract Text, run on a PDF', () => {
     assert.equal(job.note, 'Recognized the text on 1 page.');
   });
 
+  test('the first recognition may wait for macOS to get ready', async () => {
+    // The helper is slow on its first call, as macOS is while it loads
+    // its models, longer than any later request may take; it is waited
+    // for, and the page is read on the first run.
+    const { input, save, log } = setup(
+      await made.scan(1, made.sizes.poster, 72),
+    );
+    const { job, outputs } = await extract(
+      input,
+      save,
+      log,
+      {},
+      {
+        FAKE_HELPER_FIRST_MARK: `${log}.first`,
+        FAKE_HELPER_FIRST_SLOW_MS: '1500',
+      },
+      { helper: { timeoutMs: 300, coldTimeoutMs: 20_000 } },
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(readFileSync(outputs[0], 'utf8'), 'Offlane\non this Mac\n');
+  });
+
   test('why recognition failed is logged, and never shown', async (t) => {
     const warned = t.mock.method(console, 'warn', () => {});
     const { input, save, log } = setup(
@@ -752,7 +792,7 @@ describe('Extract Text, run on a PDF', () => {
     // Why, what the helper wrote, and the size of the picture it was given.
     assert.match(said, /\(failed\): The Mac helper stopped unexpectedly\./);
     assert.match(said, /fake helper: something broke/);
-    assert.match(said, /Pictures: 258[34]×365[45]\./);
+    assert.match(said, /Pictures: \d{4}×\d{4}\./);
     // Nothing of it reaches the person.
     assert.doesNotMatch(job.error ?? '', /helper|broke/);
   });
