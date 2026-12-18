@@ -704,6 +704,28 @@ export function rankScored(
   limit = 8,
   match?: (item: LauncherItem) => number,
 ): ScoredItem[] {
+  const steps = rankScoredSteps(query, items, context, limit, match);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** How many items rankScoredSteps scores between two of its stops. */
+export const RANK_STEP = 256;
+
+/**
+ * rankScored() in steps: it stops (yields) after each RANK_STEP items it
+ * scores, so a long list can be left part way when what it was ranked for
+ * is no longer wanted. Run to its end, it gives what rankScored() gives.
+ */
+export function* rankScoredSteps(
+  query: string,
+  items: readonly LauncherItem[],
+  context?: RankContext,
+  limit = 8,
+  match?: (item: LauncherItem) => number,
+): Generator<void, ScoredItem[], void> {
   if (!normalize(query)) return [];
   const strictness = context?.strictness ?? 'default';
   const least = minMatch(strictness);
@@ -715,30 +737,30 @@ export function rankScored(
         ),
       )
     : 0;
-  return items
-    .map((item) => {
-      const named = isAlias(query, context?.aliases?.[item.id]);
-      const found = named
-        ? 1
-        : match
-          ? match(item)
-          : matchQuality(query, item, strictness);
-      const gives = !named && GIVE_WAY.has(item.id);
-      const matched = gives && found > 0 ? givenWay(query, item, found) : found;
-      const learnt = context
-        ? FRECENCY_WEIGHT * frecencyOf(item.id, context, fMax) +
-          AFFINITY_WEIGHT * affinityOf(item.id, query, context)
-        : 0;
-      const score =
-        matched * (1 + learnt) +
-        (gives ? 0 : PRIOR[item.source]) +
-        (named ? ALIAS_BONUS : 0);
-      return { item, match: matched, score };
-    })
-    .filter(({ match }) => match >= least)
-    .map(({ item, score }) => ({ item, score }))
-    .sort(byScore)
-    .slice(0, limit);
+  const kept: ScoredItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0 && i % RANK_STEP === 0) yield;
+    const item = items[i];
+    const named = isAlias(query, context?.aliases?.[item.id]);
+    const found = named
+      ? 1
+      : match
+        ? match(item)
+        : matchQuality(query, item, strictness);
+    const gives = !named && GIVE_WAY.has(item.id);
+    const matched = gives && found > 0 ? givenWay(query, item, found) : found;
+    if (matched < least) continue;
+    const learnt = context
+      ? FRECENCY_WEIGHT * frecencyOf(item.id, context, fMax) +
+        AFFINITY_WEIGHT * affinityOf(item.id, query, context)
+      : 0;
+    const score =
+      matched * (1 + learnt) +
+      (gives ? 0 : PRIOR[item.source]) +
+      (named ? ALIAS_BONUS : 0);
+    kept.push({ item, score });
+  }
+  return kept.sort(byScore).slice(0, limit);
 }
 
 /** Rows the matcher is warmed with (see warmMatcher): a title with an

@@ -8,7 +8,7 @@ import { appActions } from '../../shared/launcher/appActions';
 import { ITEM_ACTIONS } from '../../shared/launcher/commands';
 import type { FrecencyTable } from '../../shared/launcher/frecency';
 import {
-  rankScored,
+  rankScoredSteps,
   type Strictness,
   suggestScored,
 } from '../../shared/launcher/rank';
@@ -24,6 +24,7 @@ import type { PinState } from '../../shared/launcher/pins';
 import type { AppEntry } from './providers/apps';
 import { iconKey } from './providers/icons';
 import { type AppUses, baselineScores } from './providers/usage';
+import { runThrough, type Steps } from './turns';
 
 /** At most this many apps in one answer; the list scrolls. */
 export const MAX_APPS = 30;
@@ -84,8 +85,15 @@ export class AppSearch {
    * in the launcher and on this Mac, as suggest() scores them. Each is added to the item cache.
    */
   search(request: unknown): SearchResponse {
+    return runThrough(this.searchSteps(request));
+  }
+
+  /** search() in steps, stopping as the apps are ranked (see
+   *  rankScoredSteps), so a search no longer wanted can be left part way.
+   *  Nothing is added to the item cache until the last step. */
+  *searchSteps(request: unknown): Steps<SearchResponse> {
     const { requestId, query } = checkSearch(request);
-    const { found, byId } = this.found(query);
+    const { found, byId } = yield* this.found(query);
     for (const { item } of found) {
       const app = byId.get(item.id);
       if (app) this.returned.set(item.id, app);
@@ -97,22 +105,22 @@ export class AppSearch {
    *  out: rehearsed as the launcher turns on, so the first letter typed
    *  isn't the first time the apps are ranked. */
   warm(query: string): void {
-    this.found(query);
+    runThrough(this.found(query));
   }
 
   /** What a search for `query` finds, before anything is handed out, and
    *  the apps behind the rows it was found in. */
-  private found(query: string): {
+  private *found(query: string): Steps<{
     found: ScoredItem[];
     byId: ReadonlyMap<string, AppEntry>;
-  } {
+  }> {
     const { items, byId } = this.current();
     const { frecency, affinity, aliases, strictness } = this.learnt();
     const now = this.now();
     const { pinned, hidden } = this.pins();
     const gone = new Set(hidden);
     const listed = query.trim()
-      ? rankScored(
+      ? yield* rankScoredSteps(
           query,
           items,
           { frecency, affinity, aliases, strictness, now },
