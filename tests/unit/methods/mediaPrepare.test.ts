@@ -140,8 +140,8 @@ async function until(check: () => boolean, what: string) {
 /**
  * Counts the rewraps the player starts, from the progress it reports the
  * moment before it starts ffmpeg, so a test waits for the start itself and
- * never for a clock. The fake ffmpeg reports no progress of its own, so each
- * rewrap is counted once.
+ * never for a clock. Only that first report has no percent, so each rewrap
+ * is counted once, and callers sharing one rewrap count it once between them.
  */
 function rewraps() {
   let count = 0;
