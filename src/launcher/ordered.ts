@@ -32,7 +32,10 @@ import {
   DEFAULT_NO_MATCH,
   fallbackItems,
 } from '../../shared/launcher/fallbacks';
-import { freshRunSelected } from '../../shared/launcher/finished';
+import {
+  firstSelected,
+  freshRunSelected,
+} from '../../shared/launcher/finished';
 import type { FileAccessView } from '../../shared/launcher/fileAccess';
 import { showsSlim } from '../../shared/launcher/panel';
 import {
@@ -891,9 +894,12 @@ export function orderedAnswer(
 }
 
 /**
- * The row selected first, by id, where the rule isn't simply the first row:
- * with nothing typed and nothing held, the newest run that ended since the
- * panel last showed. Otherwise null, and a face selects as it always has.
+ * The row selected first, by id, where the rule isn't simply the first row.
+ * With nothing typed and nothing held: the newest run that ended since the
+ * panel last showed; failing that, the first row that is neither a run
+ * already seen nor a command that captures, records or acts on the screen,
+ * so a stray ↵ never starts one. Otherwise null, and a face selects the
+ * first row as it always has.
  */
 function firstSelectedOf(
   input: OrderedInput,
@@ -901,7 +907,11 @@ function firstSelectedOf(
 ): string | null {
   if (input.held || input.query.trim() !== '') return null;
   const finished = sections.find(({ heading }) => heading === JUST_FINISHED);
-  return freshRunSelected(finished?.items ?? []);
+  const fresh = freshRunSelected(finished?.items ?? []);
+  if (fresh !== null) return fresh;
+  const rows = sections.flatMap(({ items }) => items);
+  const at = firstSelected(rows);
+  return at === 0 ? null : rows[at].id;
 }
 
 /**

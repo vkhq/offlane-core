@@ -1010,10 +1010,11 @@ describe('the row selected as the panel shows', () => {
 
   test('without one, as it always was', () => {
     assert.equal(selected({ query: '', main }), undefined);
-    // Rows seen in an earlier show don't take it again.
+    // Rows seen in an earlier show don't take it again: the first row that
+    // isn't one does.
     assert.equal(
       selected({ query: '', main, shown: { finished: [seenRun] } }),
-      undefined,
+      'app:/Applications/Safari.app',
     );
   });
 
@@ -1021,6 +1022,66 @@ describe('the row selected as the panel shows', () => {
     const shown = { finished: [finishedRun] };
     assert.equal(selected({ query: 'saf', main, shown }), undefined);
     assert.equal(selected({ query: '', main, shown, held }), undefined);
+  });
+
+  const command = (id: string, title: string, score: number): ScoredItem => ({
+    item: { id, source: 'command', title, actions: ['run'] },
+    score,
+  });
+  const capture = command('command:capture-area', 'Capture Area', 0.99);
+  const record = command('command:record-screen', 'Record Screen', 0.98);
+  const pick = command('command:pick-colour', 'Pick Colour from Screen', 0.97);
+  const rowsOf = (fixture: Fixture) =>
+    orderedAnswer(inputs(fixture).core).sections.flatMap(({ items }) =>
+      items.map(({ id }) => id),
+    );
+
+  test('with nothing typed, never a screen command, whatever leads', () => {
+    const fixture = {
+      query: '',
+      main: { items: [capture, record, pick, app('Safari', 0.9)] },
+    };
+    const rows = rowsOf(fixture);
+    // The suggestions keep their order: the capture is still first.
+    assert.deepEqual(rows.slice(0, 3), [
+      'command:capture-area',
+      'command:record-screen',
+      'command:pick-colour',
+    ]);
+    assert.equal(selected(fixture), rows[3]);
+    assert.equal(rows[3].startsWith('command:'), false);
+  });
+
+  test('after a run ends, its row; once seen, past it and the capture', () => {
+    const items = [capture, app('Safari', 0.9)];
+    assert.equal(
+      selected({
+        query: '',
+        main: { items },
+        shown: { finished: [finishedRun, seenRun] },
+      }),
+      'run:r1',
+    );
+    const fixture = {
+      query: '',
+      main: { items },
+      shown: { finished: [seenRun] },
+    };
+    assert.deepEqual(rowsOf(fixture).slice(0, 3), [
+      'run:r0',
+      'command:capture-area',
+      'app:/Applications/Safari.app',
+    ]);
+    assert.equal(selected(fixture), 'app:/Applications/Safari.app');
+  });
+
+  test('typed, the first row as ever, a capture included', () => {
+    const fixture = {
+      query: 'capture area',
+      main: { items: [capture, app('Safari', 0.9)] },
+    };
+    assert.equal(rowsOf(fixture)[0], 'command:capture-area');
+    assert.equal(selected(fixture), undefined);
   });
 });
 
