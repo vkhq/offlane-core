@@ -264,11 +264,24 @@ export interface NativeSearchAnswer {
    *  list their files: the view to draw in place of the rows (see
    *  `launcher.fileAccess`). */
   access?: FileAccessView;
-  /** The row to select as the answer is first drawn, by id, when it isn't
-   *  the one a face would pick anyway: with nothing typed, the newest run
-   *  that ended since the panel last showed, so ⌘C and ⇥ act on what it
-   *  made at once. Without it, the selection is as it always was. */
+  /**
+   * The row to select as the answer is drawn, by id, when it isn't simply
+   * the first. With nothing typed and nothing held: the newest run that
+   * ended since the panel last showed, so ⌘C and ⇥ act on what it made at
+   * once; failing that, the first row whose ↵ only opens or shows
+   * something (an app, a file, a tool's page, a command that opens a
+   * view), never one that acts by itself, such as a capture. Without it,
+   * and without `none`, the first row is selected.
+   *
+   * The same holds when the row a face has selected goes from its rows
+   * while the panel shows (hidden, or ranked away as more is found): it
+   * selects as the new answer says, here or by `none`.
+   */
   selected?: string;
+  /** Nothing typed, and no row may be selected first: no row is selected,
+   *  and ↵ does nothing, until the person moves to a row or types. Never
+   *  sent with `selected`. */
+  none?: true;
 }
 
 /** Each method's params and result. A method with no params takes nothing

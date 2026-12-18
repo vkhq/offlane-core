@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import type { ExternalToolId } from '../../../shared/externalTools';
+import { COMMAND_MARKS } from '../../../shared/launcher/commandMarks';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import { SEARCH_FILES_ID } from '../../../shared/launcher/fallbacks';
 import { heldItem, type HeldState } from '../../../shared/launcher/held';
@@ -1024,32 +1025,61 @@ describe('the row selected as the panel shows', () => {
     assert.equal(selected({ query: '', main, shown, held }), undefined);
   });
 
-  const command = (id: string, title: string, score: number): ScoredItem => ({
-    item: { id, source: 'command', title, actions: ['run'] },
+  const command = (id: string, score: number): ScoredItem => ({
+    item: { id, source: 'command', title: id, actions: ['run'] },
     score,
   });
-  const capture = command('command:capture-area', 'Capture Area', 0.99);
-  const record = command('command:record-screen', 'Record Screen', 0.98);
-  const pick = command('command:pick-colour', 'Pick Colour from Screen', 0.97);
+  const capture = command('command:capture-area', 0.99);
+  const acting = [
+    capture,
+    command('command:record-screen', 0.98),
+    command('command:system-sleep-displays', 0.97),
+    command('command:window-left-half', 0.96),
+    command('command:mute-microphones', 0.95),
+    {
+      item: {
+        id: 'script:/Users/someone/Scripts/tidy.sh',
+        source: 'script' as const,
+        title: 'Tidy',
+        actions: ['run' as const],
+      },
+      score: 0.94,
+    },
+  ];
+  const answerOf = (fixture: Fixture) => orderedAnswer(inputs(fixture).core);
   const rowsOf = (fixture: Fixture) =>
-    orderedAnswer(inputs(fixture).core).sections.flatMap(({ items }) =>
+    answerOf(fixture).sections.flatMap(({ items }) =>
       items.map(({ id }) => id),
     );
 
-  test('with nothing typed, never a screen command, whatever leads', () => {
+  test('with nothing typed, only a row that opens or shows something', () => {
     const fixture = {
       query: '',
-      main: { items: [capture, record, pick, app('Safari', 0.9)] },
+      main: { items: [...acting, app('Safari', 0.9)] },
     };
-    const rows = rowsOf(fixture);
     // The suggestions keep their order: the capture is still first.
-    assert.deepEqual(rows.slice(0, 3), [
+    const rows = rowsOf(fixture);
+    assert.equal(rows[0], 'command:capture-area');
+    const at = rows.indexOf(selected(fixture) ?? '');
+    assert.ok(at > 0);
+    // Every row above the one selected is one that acts.
+    const ids = new Set(acting.map(({ item }) => item.id));
+    assert.ok(rows.slice(0, at).every((id) => ids.has(id)));
+    assert.equal(ids.has(rows[at]), false);
+  });
+
+  test('a command that opens a view may be selected first', () => {
+    const fixture = {
+      query: '',
+      main: {
+        items: [capture, command('command:clipboard-history', 0.98)],
+      },
+    };
+    assert.deepEqual(rowsOf(fixture).slice(0, 2), [
       'command:capture-area',
-      'command:record-screen',
-      'command:pick-colour',
+      'command:clipboard-history',
     ]);
-    assert.equal(selected(fixture), rows[3]);
-    assert.equal(rows[3].startsWith('command:'), false);
+    assert.equal(selected(fixture), 'command:clipboard-history');
   });
 
   test('after a run ends, its row; once seen, past it and the capture', () => {
@@ -1075,6 +1105,58 @@ describe('the row selected as the panel shows', () => {
     assert.equal(selected(fixture), 'app:/Applications/Safari.app');
   });
 
+  test('when the selected row is hidden, the next by the same rule', () => {
+    const items = [capture, app('Safari', 0.9), app('Notes', 0.8)];
+    assert.equal(
+      selected({ query: '', main: { items } }),
+      'app:/Applications/Safari.app',
+    );
+    // Safari hidden: the capture moves up past where it was, and is still
+    // passed over.
+    const hidden = {
+      query: '',
+      main: { items },
+      pins: { pinned: [], hidden: ['app:/Applications/Safari.app'] },
+    };
+    assert.equal(rowsOf(hidden)[0], 'command:capture-area');
+    assert.equal(selected(hidden), 'app:/Applications/Notes.app');
+  });
+
+  test('ranked again, a capture that comes to the top is passed over', () => {
+    const before = {
+      query: '',
+      main: {
+        items: [app('Safari', 0.99), command('command:capture-area', 0.5)],
+      },
+    };
+    assert.equal(rowsOf(before)[0], 'app:/Applications/Safari.app');
+    assert.equal(selected(before), undefined);
+    const after = {
+      query: '',
+      main: { items: [capture, app('Safari', 0.9)] },
+    };
+    assert.equal(rowsOf(after)[0], 'command:capture-area');
+    assert.equal(selected(after), 'app:/Applications/Safari.app');
+  });
+
+  test('when no row opens or shows something, none is selected', () => {
+    const shows = Object.entries(COMMAND_MARKS)
+      .filter(([, mark]) => mark === 'shows')
+      .map(([id]) => id);
+    const tools = TOOLS.map(({ id }) => `tool:${id}`);
+    const answer = answerOf({
+      query: '',
+      ready: [],
+      main: { items: acting },
+      pins: { pinned: [], hidden: [...shows, ...tools] },
+    });
+    assert.ok(answer.sections.length > 0);
+    assert.equal(answer.none, true);
+    assert.equal(answer.selected, undefined);
+    // With something to choose, it says nothing of `none`.
+    assert.equal(answerOf({ query: '', main }).none, undefined);
+  });
+
   test('typed, the first row as ever, a capture included', () => {
     const fixture = {
       query: 'capture area',
@@ -1082,6 +1164,7 @@ describe('the row selected as the panel shows', () => {
     };
     assert.equal(rowsOf(fixture)[0], 'command:capture-area');
     assert.equal(selected(fixture), undefined);
+    assert.equal(answerOf(fixture).none, undefined);
   });
 });
 

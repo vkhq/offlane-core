@@ -2,8 +2,8 @@
 // have gone: for ten minutes, the newest three. Named by ids main made,
 // never by what they made. No Electron, Node or React imports, so main,
 // the page and the unit tests load it.
-import { isScreenCommand } from './screenCommands';
-import type { ActionId, LauncherItem } from './types';
+import { opensOrShows } from './commandMarks';
+import type { ActionId, LauncherItem, Source } from './types';
 
 /** How long an ended run is offered. */
 export const FINISHED_MS = 10 * 60_000;
@@ -95,25 +95,67 @@ export function finishedItem(run: FinishedRun): LauncherItem {
   };
 }
 
-/** Whether a row may be selected before the person has typed anything: not
- *  an ended run already seen, nor a command that captures, records or acts
- *  on the screen, which a stray ↵ would otherwise start. */
-const safeFirst = (item: LauncherItem) =>
-  (item.source !== 'run' || item.fresh === true) && !isScreenCommand(item);
+/** The sources whose rows only open something when ↵ is pressed: an app, a
+ *  file or folder, what a tool made, a tool's page, a pane of the Mac's
+ *  settings. Any other source may run something (a script, a paste, a
+ *  timer), so its rows are never selected before something is typed. */
+const OPENING_SOURCES: ReadonlySet<Source> = new Set([
+  'app',
+  'file',
+  'output',
+  'tool',
+  'setting',
+]);
 
-/** The row selected to begin with. With nothing typed, the first that isn't
- *  an ended run already seen or a screen command; with something typed, the
- *  first that isn't a run already seen, since what was typed asked for the
- *  rest. The first row when none is. */
+/**
+ * Whether a row may be selected before the person has typed anything: one
+ * whose ↵ only opens or shows something, or a run that ended since the
+ * panel last showed. Denied by default: a run already seen, any command not
+ * marked as one that opens or shows (see commandMarks.ts), and every row of
+ * any other source.
+ */
+export function safeFirstRow(item: LauncherItem): boolean {
+  const enter = item.actions[0];
+  if (item.source === 'run') return item.fresh === true;
+  if (item.source === 'command') {
+    return enter === 'run' && opensOrShows(item.id);
+  }
+  return OPENING_SOURCES.has(item.source) && enter === 'open';
+}
+
+/** The index `firstSelected` gives when no row is to be selected. */
+export const NOTHING_SELECTED = -1;
+
+/**
+ * The row selected to begin with, by index. With nothing typed, the first
+ * that `safeFirstRow` allows, or NOTHING_SELECTED when there is none, so ↵
+ * does nothing until the person moves to a row or types. With something
+ * typed, as it always was: the first row that isn't a run already seen,
+ * else the first, since what was typed asked for them.
+ */
 export function firstSelected(
   items: readonly LauncherItem[],
   query = '',
 ): number {
-  const typed = query.trim() !== '';
-  const at = items.findIndex((item) =>
-    typed ? item.source !== 'run' || item.fresh : safeFirst(item),
-  );
+  if (query.trim() === '') return items.findIndex(safeFirstRow);
+  const at = items.findIndex((item) => item.source !== 'run' || item.fresh);
   return at === -1 ? 0 : at;
+}
+
+/**
+ * The row selected once the rows change while the panel shows (one hidden,
+ * or ranked again as more is found), by index: the one selected before
+ * where it is still there, else as `firstSelected` chooses, by the same
+ * rule. `before` is the id of the row selected before, or null for none.
+ */
+export function selectedAfter(
+  items: readonly LauncherItem[],
+  before: string | null,
+  query = '',
+): number {
+  const kept =
+    before === null ? -1 : items.findIndex(({ id }) => id === before);
+  return kept === -1 ? firstSelected(items, query) : kept;
 }
 
 /**

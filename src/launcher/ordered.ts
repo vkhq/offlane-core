@@ -35,6 +35,7 @@ import {
 import {
   firstSelected,
   freshRunSelected,
+  NOTHING_SELECTED,
 } from '../../shared/launcher/finished';
 import type { FileAccessView } from '../../shared/launcher/fileAccess';
 import { showsSlim } from '../../shared/launcher/panel';
@@ -888,30 +889,35 @@ export function orderedAnswer(
     aliases,
     footers,
     secondary,
-    ...(selected !== null && { selected }),
+    ...(selected && 'id' in selected && { selected: selected.id }),
+    ...(selected && 'none' in selected && { none: true as const }),
     ...(access && { access }),
   };
 }
 
+/** The row an answer selects first: by id, none at all, or, as null, the
+ *  first row as a face always has. */
+export type FirstSelection = { id: string } | { none: true } | null;
+
 /**
- * The row selected first, by id, where the rule isn't simply the first row.
- * With nothing typed and nothing held: the newest run that ended since the
- * panel last showed; failing that, the first row that is neither a run
- * already seen nor a command that captures, records or acts on the screen,
- * so a stray ↵ never starts one. Otherwise null, and a face selects the
- * first row as it always has.
+ * The row selected first. With nothing typed and nothing held: the newest
+ * run that ended since the panel last showed; failing that, the first row
+ * whose ↵ only opens or shows something (see safeFirstRow), by id where it
+ * isn't the first row; and none at all where no row is one. Otherwise null,
+ * and a face selects the first row as it always has.
  */
 function firstSelectedOf(
   input: OrderedInput,
   sections: readonly Section[],
-): string | null {
+): FirstSelection {
   if (input.held || input.query.trim() !== '') return null;
   const finished = sections.find(({ heading }) => heading === JUST_FINISHED);
   const fresh = freshRunSelected(finished?.items ?? []);
-  if (fresh !== null) return fresh;
+  if (fresh !== null) return { id: fresh };
   const rows = sections.flatMap(({ items }) => items);
   const at = firstSelected(rows);
-  return at === 0 ? null : rows[at].id;
+  if (at === NOTHING_SELECTED) return rows.length > 0 ? { none: true } : null;
+  return at === 0 ? null : { id: rows[at].id };
 }
 
 /**
