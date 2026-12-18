@@ -82,6 +82,7 @@ const NAMED_PICTURES = 5;
 /** What is said of pictures left out for each reason: of one, and of
  *  several. */
 const LEFT_OUT: Record<LeftOutWhy, [string, string]> = {
+  missing: ['isn’t there', 'aren’t there'],
   unreadable: ['couldn’t be read', 'couldn’t be read'],
   'not-picture': ['isn’t a picture', 'aren’t pictures'],
   outside: [

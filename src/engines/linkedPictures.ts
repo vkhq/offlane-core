@@ -65,11 +65,16 @@ const TYPES: Partial<
   svg: 'image/svg+xml',
 };
 
-/** Why a picture a document links to was left out: it isn't there or
- *  can't be read; it isn't a picture; it is outside the document's folder
- *  (or, with another name on the disk, may be); or it is in a hidden or
- *  Library folder inside it. */
-export type LeftOutWhy = 'unreadable' | 'not-picture' | 'outside' | 'hidden';
+/** Why a picture a document links to was left out: nothing is at its
+ *  path; it can't be read; it isn't a picture; it is outside the
+ *  document's folder (or, with another name on the disk, may be); or it is
+ *  in a hidden or Library folder inside it. */
+export type LeftOutWhy =
+  | 'missing'
+  | 'unreadable'
+  | 'not-picture'
+  | 'outside'
+  | 'hidden';
 
 /** A picture left out, by its file's name, and why. */
 export type LeftOutPicture = { name: string; why: LeftOutWhy };
@@ -131,6 +136,13 @@ function placeOf(root: string, file: string): 'ok' | 'hidden' | 'outside' {
   }
   return bringable(relative) ? 'ok' : 'hidden';
 }
+
+/** Whether a path failed to resolve because nothing is there: no such
+ *  file, or a file where a folder on the way should be. */
+const gone = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+};
 
 /** A picture read, with its type; or why it wasn't. */
 type Read =
@@ -234,9 +246,13 @@ export async function bringPictures(
       leave(lexical, written);
       continue;
     }
-    const real = await realpath(lexical).catch(() => null);
-    if (real === null) {
-      leave(lexical, 'unreadable');
+    const real = await realpath(lexical).catch((error: unknown) =>
+      gone(error) ? ('missing' as const) : null,
+    );
+    // Nothing there is said plainly: the person may have moved or renamed
+    // it, which "couldn't be read" wouldn't tell them.
+    if (real === 'missing' || real === null) {
+      leave(lexical, real ?? 'unreadable');
       continue;
     }
     const place = placeOf(root, real);

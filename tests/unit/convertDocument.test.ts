@@ -452,7 +452,7 @@ describe('a run', () => {
     assert.equal(
       job.note,
       [
-        picturesLeftOut('unreadable', ['gone.png']),
+        picturesLeftOut('missing', ['gone.png']),
         picturesLeftOut('outside', ['far.png']),
         PICTURES_ON_WEB,
       ].join(' '),
@@ -480,6 +480,15 @@ describe('a run', () => {
     assert.equal(
       picturesLeftOut('unreadable', ['a.png', 'b.png']),
       '“a.png” and “b.png” couldn’t be read, so they were left out.',
+    );
+    // One that isn't there at all is said so, not that it couldn't be read.
+    assert.equal(
+      picturesLeftOut('missing', ['missing.png']),
+      '“missing.png” isn’t there, so it was left out.',
+    );
+    assert.equal(
+      picturesLeftOut('missing', ['a.png', 'b.png']),
+      '“a.png” and “b.png” aren’t there, so they were left out.',
     );
     assert.equal(
       picturesLeftOut('not-picture', ['a.txt']),
