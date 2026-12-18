@@ -356,6 +356,13 @@ export class QuickAddView {
     return { kind: 'done', hide: false, toast: undoneNote(undone.kind) };
   }
 
+  /** Whether ⌘Z would take back something added now, and the last moment
+   *  it would: the same newest thing undoLatest takes. */
+  undoable(): { until: number } | null {
+    const latest = this.deps.quickAdd.latest();
+    return latest && { until: latest.until };
+  }
+
   /** ⌘Z with nothing typed: what Quick Add added in the last few seconds
    *  is taken back, and what was done said; null where nothing was. */
   async undoLatest(): Promise<string | null> {

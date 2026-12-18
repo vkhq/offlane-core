@@ -984,8 +984,36 @@ export class QuickRuns {
    * after that, only its row in ⌘K can. Says what was done.
    */
   undoLatest(): Promise<string> {
+    const newest = this.forKey();
+    return newest ? this.undo(newest) : Promise.resolve(undoNote(0, 0));
+  }
+
+  /**
+   * The run ⌘Z would undo now, by the id its card has, and the last moment
+   * it would; null for none. The same run undoLatest takes, and only if
+   * Undo would have something of it to move: not one being undone, nor one
+   * that made nothing. Changes nothing.
+   */
+  undoable(): { runId: string; until: number } | null {
+    const newest = this.forKey();
+    if (
+      !newest ||
+      newest.endedAt === undefined ||
+      newest.undone ||
+      newest.outputs.length === 0 ||
+      !this.deps.look ||
+      !this.deps.trash
+    ) {
+      return null;
+    }
+    return { runId: newest.id, until: newest.endedAt + UNDO_KEY_MS };
+  }
+
+  /** The newest run to have ended, if it did within ⌘Z's ten seconds and
+   *  the panel shows; null otherwise. */
+  private forKey(): Batch | null {
     // Only for the person, with the panel there to say what was done.
-    if (!this.deps.visible()) return Promise.resolve(undoNote(0, 0));
+    if (!this.deps.visible()) return null;
     const now = (this.deps.now ?? Date.now)();
     const newest = this.batches
       .filter(({ ended }) => ended)
@@ -995,9 +1023,9 @@ export class QuickRuns {
       newest.endedAt === undefined ||
       now - newest.endedAt > UNDO_KEY_MS
     ) {
-      return Promise.resolve(undoNote(0, 0));
+      return null;
     }
-    return this.undo(newest);
+    return newest;
   }
 
   /** Undo from the row of a run that ended lately, handed out this show. */

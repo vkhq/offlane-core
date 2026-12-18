@@ -233,6 +233,8 @@ export class QuickAdd {
   private accessRead: { at: number; access: ReminderAccess } | null = null;
   /** What was added, oldest first. */
   private made: Made[] = [];
+  /** Told each time what ⌘Z would take back may have changed. */
+  private readonly watchers = new Set<() => void>();
 
   constructor(private readonly deps: QuickAddDeps) {}
 
@@ -543,19 +545,41 @@ export class QuickAdd {
     const token = randomBytes(16).toString('hex');
     this.made.push({ token, kind, id, title, where, at: this.now() });
     if (this.made.length > UNDO_KEPT) this.made.shift();
+    this.changed();
     return { token, kind, title, where };
+  }
+
+  /** Has `listener` told each time something is added or taken back, so
+   *  that what ⌘Z would undo can be said again; what it gives back stops
+   *  that. */
+  watch(listener: () => void): () => void {
+    this.watchers.add(listener);
+    return () => this.watchers.delete(listener);
+  }
+
+  /** Tells each watcher; one's mistake reaches neither the others nor
+   *  what was being done. */
+  private changed(): void {
+    for (const listener of this.watchers) {
+      try {
+        listener();
+      } catch (error) {
+        this.deps.log?.(`A watcher of Quick Add failed: ${describe(error)}`);
+      }
+    }
   }
 
   // ---- Undo
 
-  /** The newest thing added, while ⌘Z still undoes it; null otherwise. */
-  latest(): QuickAdded | null {
+  /** The newest thing added, while ⌘Z still undoes it, with the last
+   *  moment it does; null otherwise. */
+  latest(): (QuickAdded & { until: number }) | null {
     const last = this.made.at(-1);
     if (!last) return null;
     const since = this.now() - last.at;
     if (since < 0 || since > UNDO_KEY_MS) return null;
     const { token, kind, title, where } = last;
-    return { token, kind, title, where };
+    return { token, kind, title, where, until: last.at + UNDO_KEY_MS };
   }
 
   /** Whether a token is one that can still be undone. */
@@ -570,6 +594,7 @@ export class QuickAdd {
     if (at < 0) throw new QuickAddError('undo-gone');
     // Out of the list first, so a second Undo meanwhile finds nothing.
     const [made] = this.made.splice(at, 1);
+    this.changed();
     const said = {
       token: made.token,
       kind: made.kind,
@@ -599,6 +624,7 @@ export class QuickAdd {
       }
       // Kept, so it can be tried again.
       this.made.splice(Math.min(at, this.made.length), 0, made);
+      this.changed();
       if (error instanceof QuickAddError || isCancelled(error)) throw error;
       this.deps.log?.(`Undoing a quick add failed: ${describe(error)}`);
       throw new QuickAddError('undo-failed');

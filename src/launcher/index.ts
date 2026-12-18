@@ -51,6 +51,7 @@ import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
 import { quicklinkItem } from '../../shared/launcher/quicklinks';
 import { scriptIdOf } from '../../shared/launcher/scripts';
 import { snippetIdOf } from '../../shared/launcher/snippets';
+import type { UndoNext } from '../../shared/launcher/undo';
 import { padIdOf, padItemId } from '../../shared/launcher/pad';
 import { hostOf } from '../../shared/launcher/urls';
 import { handBackName } from '../../shared/launcher/window';
@@ -649,6 +650,7 @@ import { type LauncherStillNeeded, launcherStillNeeded } from './stillNeeded';
 import { type FolderGuard, type LauncherShown, LauncherStore } from './store';
 import { runInTurns, runThrough, type Steps, timedSteps } from './turns';
 import { createLauncherUsage, type LauncherUsageDeps } from './usage';
+import { launcherUndoSteps, undoFirst, undoNext, UndoWatch } from './undoOrder';
 import { Views } from './views';
 import { actionsFor, LEARN_MS, launcherPaths } from './windowActions';
 
@@ -864,7 +866,7 @@ export interface LauncherServiceDeps {
   translation?: TranslationEngine;
   /** The core's Quick Add, for its view in the launcher. Without it
    *  nothing is added there. */
-  quickAdd?: Pick<QuickAdd, 'preview' | 'add' | 'undo' | 'latest'>;
+  quickAdd?: Pick<QuickAdd, 'preview' | 'add' | 'undo' | 'latest' | 'watch'>;
   /** The core's Agenda, for its view and the Next Event row. Without it
    *  no event is listed. */
   agenda?: Pick<Agenda, 'week' | 'allow'>;
@@ -1179,6 +1181,8 @@ export interface LauncherService {
   formTool(viewId: unknown, tool: unknown): unknown;
   typed(request: unknown): TypedAnswer;
   undo(): Promise<string>;
+  /** What undo would take back now, and until when, without doing it. */
+  undoNext(): UndoNext;
   /** Runs the item a link names; the link is untrusted. */
   deepLink(link: unknown): Promise<void>;
   jobAction(
@@ -4307,6 +4311,9 @@ export function createLauncherService(
     itemId.startsWith('app:') && (apps?.list().length ?? 0) === 0
       ? undefined
       : nameOf(itemId);
+  // Says what ⌘Z would undo each time that changes; made once the parts it
+  // asks are (below), and poked by them meanwhile only once it is.
+  let undoWatch: UndoWatch | null = null;
   // What is pinned to the top, and what is never listed.
   const pins: Pins = new Pins({
     store,
@@ -4328,6 +4335,7 @@ export function createLauncherService(
     // What was hidden or disabled lets go of its hotkey, and takes it
     // again when it is back.
     changed: () => bindings.sync(),
+    undoChanged: () => undoWatch?.poke(),
   });
   // Quick conversions, shown under the panel's search field: at most four
   // times a second, and only while it shows.
@@ -4362,6 +4370,8 @@ export function createLauncherService(
     changed: () => {
       jobsThrottle.call();
       face.runsChanged();
+      // A run ending, or put away, may change what ⌘Z would undo.
+      undoWatch?.poke();
     },
     notify: (note) => runNotes.ended(note),
     titleOf: (toolId) => deps.catalog.names.get(toolId),
@@ -4426,6 +4436,21 @@ export function createLauncherService(
         console.error('[launcher] History missed a run:', error),
       ),
   });
+  // What ⌘Z with nothing typed takes back, in order, asked the same way
+  // by undo, which does it, and undoNext, which only says it.
+  const undoSteps = launcherUndoSteps({
+    visible: () => face.visible(),
+    pins,
+    quickAdd: quickAddView,
+    runs: quickRuns,
+  });
+  undoWatch = new UndoWatch({
+    next: () => undoNext(undoSteps),
+    tell: (next) => publish('launcher:undo-next', next),
+    log: (message, error) => console.error(message, error),
+  });
+  // Something added or taken back by Quick Add, from anywhere.
+  deps.quickAdd?.watch(() => undoWatch?.poke());
   // The recipes kept, as items and as rows for files held: read again
   // whenever the store says they changed.
   const recipeRows: RecipeRows = new RecipeRows({
@@ -4911,6 +4936,9 @@ export function createLauncherService(
     if (deps.hidden || on) return;
     on = true;
     face.turnOn();
+    // Nothing was told while it was off: what ⌘Z would undo is, afresh.
+    undoWatch?.reset();
+    undoWatch?.poke();
     void holdHotkey(store.getSettings().hotkey);
     bindings.sync();
     apps = startApps();
@@ -5009,6 +5037,7 @@ export function createLauncherService(
     // No panel shows from here on, so no time in view is counted.
     counts.hidden();
     on = false;
+    undoWatch?.reset();
     // Nor is the key listened for, and nothing is heard.
     speakToType.sync();
     bindings.sync();
@@ -6101,6 +6130,8 @@ export function createLauncherService(
       if (note) sendContext({ note });
       unsaid = null;
       jobsThrottle.flush();
+      // A hide or a run ⌘Z undoes only while the panel shows.
+      undoWatch?.poke();
       return kept;
     },
     // The panel has hidden. What it was told as it showed is forgotten, and
@@ -6134,6 +6165,7 @@ export function createLauncherService(
       }
       jobsThrottle.cancel();
       quickRuns.closed();
+      undoWatch?.poke();
       // For the next show, if it's been a while.
       if (on) void usage.refresh();
       // Told last, once the panel's own clearing is done.
@@ -6349,13 +6381,16 @@ export function createLauncherService(
         ...(note && { note }),
       };
     },
-    // ⌘Z with nothing typed: what was hidden or disabled just now comes
-    // back; otherwise the newest run, if it has just ended, is undone.
-    // The hide first: taking it back loses nothing.
-    undo: async () =>
-      (face.visible() ? pins.undoHide() : null) ??
-      (await quickAddView?.undoLatest()) ??
-      quickRuns.undoLatest(),
+    // ⌘Z with nothing typed: the first of undoSteps with something takes
+    // it back. What it would take back next is told once it has.
+    undo: async () => {
+      try {
+        return await undoFirst(undoSteps);
+      } finally {
+        undoWatch?.poke();
+      }
+    },
+    undoNext: () => undoNext(undoSteps),
     // A link opened from outside ("offlane://run/<id>"): run as a hotkey
     // is, with what goes wrong said in a notification. Nothing runs while
     // the launcher is off.

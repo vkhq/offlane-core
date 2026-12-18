@@ -31,6 +31,7 @@ import type { ReadingLine } from '../launcher/readAloud';
 import type { Appearance, SchemeBody } from '../launcher/scheme';
 import type { SchemesView } from '../launcher/schemeList';
 import type { SpeakStats, SpokenPage } from '../launcher/speakHistory';
+import type { UndoNext } from '../launcher/undo';
 import type {
   ActionDescriptor,
   ActionId,
@@ -351,9 +352,16 @@ export interface LauncherMethods {
   };
   /** Runs an item's action: what is done, and what the face must do. */
   'launcher.run': { params: RunRequest; result: Acted<RunResult> };
-  /** Brings back what was hidden or disabled just now, or else undoes the
-   *  newest run, if it has just ended; what was done, to say. */
+  /** ⌘Z with nothing typed: brings back what was hidden or disabled just
+   *  now while the panel shows, or else takes back what Quick Add just
+   *  added, or else undoes the newest run, if it has just ended while the
+   *  panel shows; what was done, to say. */
   'launcher.undo': { params: undefined; result: string };
+  /** What `launcher.undo` would undo now, and until when, without doing
+   *  it: for a run, the id its card has, so the card can say "⌘Z to Undo"
+   *  exactly while that is so. Told again by `launcher:undo-next` each
+   *  time it changes. */
+  'launcher.undoNext': { params: undefined; result: UndoNext };
   /** Runs the item a link names ("offlane://run/<id>"), as its hotkey
    *  would. The face passes on a link it was opened with, as it came. */
   'launcher.deepLink': { params: { url: string }; result: void };
@@ -859,6 +867,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.actions': true,
   'launcher.run': true,
   'launcher.undo': true,
+  'launcher.undoNext': true,
   'launcher.deepLink': true,
   'launcher.icons': true,
   'launcher.viewSearch': true,
@@ -999,6 +1008,11 @@ export interface LauncherTopics {
   /** A later part of a search asked by `launcher.native.search`: the whole
    *  answer again. Told only to the launcher's screen that asked. */
   'launcher:native-results': NativeSearchAnswer;
+  /** What `launcher.undo` would undo now, as `launcher.undoNext` says
+   *  it, each time that changes: something added by Quick Add, hidden or
+   *  disabled, a run ending, the panel showing or hiding, an undo, or ten
+   *  seconds running out. */
+  'launcher:undo-next': UndoNext;
   /** The wait for Full Disk Access ended of itself: it was turned on (show
    *  the files view, whose index has started) or three minutes passed
    *  (draw the access view as given). */
@@ -1025,6 +1039,7 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:detached': true,
   'launcher:native-results': true,
   'launcher:file-access': true,
+  'launcher:undo-next': true,
 };
 
 export const launcherTopicNames = Object.freeze(

@@ -107,6 +107,7 @@ export type LauncherMethodsService = Pick<
   | 'actions'
   | 'run'
   | 'undo'
+  | 'undoNext'
   | 'deepLink'
   | 'icons'
   | 'viewSearch'
@@ -935,6 +936,7 @@ export function launcherMethods({
       },
     ),
     launcherMethod('launcher.undo', none, () => service.undo()),
+    launcherMethod('launcher.undoNext', none, () => service.undoNext()),
     launcherMethod(
       'launcher.deepLink',
       (raw) => ({ url: text(only(raw, ['url']).url, MAX_ID) }),

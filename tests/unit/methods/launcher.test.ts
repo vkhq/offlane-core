@@ -321,6 +321,8 @@ describe('the launcher as methods', () => {
       ['launcher.schemes.switch', { id: 'midnight', appearance: null }],
       ['launcher.schemes.switch', { id: 'midnight', now: true }],
       ['launcher.undo', 'now'],
+      ['launcher.undoNext', 'now'],
+      ['launcher.undoNext', { runId: 'r1' }],
       ['launcher.search', { requestId: 'one', query: '' }],
       ['launcher.search', { requestId: 1, query: 'x'.repeat(1001) }],
       ['launcher.searched', { text: 5 }],
@@ -769,6 +771,15 @@ describe('the launcher as methods', () => {
       { name: 'edgeTray.act', args: ['recipe', undefined, 'a'.repeat(32)] },
       { name: 'edgeTray.remove', args: [['a1']] },
     ]);
+  });
+
+  test('what ⌘Z would undo is the service’s answer, as it gave it', async () => {
+    const { registry, calls } = made();
+    const outcome = await registry.call('launcher.undoNext', app, undefined);
+    assert.deepEqual(outcome, {
+      result: { what: 'run', runId: 'r1', until: 1_000_000 },
+    });
+    assert.deepEqual(calls, [{ name: 'undoNext', args: [] }]);
   });
 
   test('a failure says its words without a path', async () => {

@@ -45,6 +45,9 @@ export interface PinsDeps {
   changed?: () => void;
   /** The time now, for how long ⌘Z still undoes a hide. */
   now?: () => number;
+  /** Told each time what ⌘Z would take back here may have changed: a hide
+   *  done, undone, or no longer the newest thing done. */
+  undoChanged?: () => void;
 }
 
 /** A hide that ⌘Z can still take back. */
@@ -88,12 +91,10 @@ export class Pins {
    */
   undoHide(): string | null {
     const last = this.lastHide;
+    const undoable = this.undoableHide();
     this.lastHide = null;
-    const now = (this.deps.now ?? Date.now)();
-    if (!last || now - last.at > UNDO_KEY_MS) return null;
+    if (!last || !undoable) return null;
     const hidden = this.deps.store.hidden();
-    // Brought back in Settings meanwhile: there is nothing to undo.
-    if (!hidden[last.where].includes(last.key)) return null;
     if (this.kept() === last.after) {
       this.save(last.before.pins, last.before.hidden);
     } else {
@@ -109,6 +110,18 @@ export class Pins {
     }
     this.lastHide = null;
     return last.command ? 'Enabled again' : 'Shown again';
+  }
+
+  /** The hide ⌘Z would take back now, and the last moment it would; null
+   *  for none. Changes nothing: undoHide asks it too, so the two agree. */
+  undoableHide(): { until: number } | null {
+    const last = this.lastHide;
+    if (!last) return null;
+    const until = last.at + UNDO_KEY_MS;
+    if ((this.deps.now ?? Date.now)() > until) return null;
+    // Brought back in Settings meanwhile: there is nothing to undo.
+    if (!this.deps.store.hidden()[last.where].includes(last.key)) return null;
+    return { until };
   }
 
   /** All that is kept, as text, to tell whether it has changed. */
@@ -194,6 +207,7 @@ export class Pins {
         where: target.kind === null ? 'items' : 'actions',
         key: target.key,
       };
+      this.deps.undoChanged?.();
       return {
         ...done(
           command
@@ -356,6 +370,7 @@ export class Pins {
     // newest thing done; run() sets its own after saving.
     this.lastHide = null;
     this.deps.changed?.();
+    this.deps.undoChanged?.();
   }
 }
 

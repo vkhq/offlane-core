@@ -1,10 +1,29 @@
 // What Undo may move to the Trash of what a run made: only files the run
 // itself recorded making, unchanged since it ended, never a file it was run
 // on nor one another run made. Decided apart from the file system, so it
-// can be tested. No Electron, Node or React imports.
+// can be tested. And how what ⌘Z would undo now is said to a face. No
+// Electron, Node or React imports.
 
 /** How long after a run ends ⌘Z undoes it; later, only its ⌘K row can. */
 export const UNDO_KEY_MS = 10_000;
+
+/**
+ * What ⌘Z with nothing typed would undo now, as `launcher.undoNext` says it
+ * and `launcher:undo-next` tells it: a Hide from Launcher or Disable
+ * Command just done, what Quick Add just added, or the newest run, by the
+ * id its card has. `until` is the time, in milliseconds since 1970, after
+ * which it no longer would; both are null when ⌘Z would undo nothing.
+ */
+export type UndoNext =
+  | { what: null; until: null }
+  | { what: 'hide' | 'quickAdd'; until: number }
+  | { what: 'run'; runId: string; until: number };
+
+/** Whether two answers say the same: what, which run, and until when. */
+export const sameUndoNext = (a: UndoNext, b: UndoNext) =>
+  a.what === b.what &&
+  a.until === b.until &&
+  (a.what === 'run' ? a.runId : null) === (b.what === 'run' ? b.runId : null);
 
 /** What a file was when a run ended: enough to tell it was changed or
  *  replaced since. */
