@@ -223,8 +223,10 @@ export const PRIVATE_WORDS: Readonly<Record<PrivateState, string>> = {
     'Snippets, notes, recipes, signatures and History aren’t saved to the folder until you set a password.',
   locked:
     'Type your Offlane folder’s password on this Mac to save what’s private.',
+  // Not "still checking": a folder used by another Mac, or damaged, stays
+  // unread for this Mac until the person acts.
   unknown:
-    'Offlane is still checking whether your Offlane folder has a password.',
+    'Offlane hasn’t checked yet whether your Offlane folder has a password.',
 };
 
 // ---- The folder's own file
