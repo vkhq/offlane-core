@@ -15,10 +15,16 @@ export const CAPTURE_TOPIC = 'capture:taken';
 /** A picture, or a screen recording. */
 export type CaptureKind = 'picture' | 'recording';
 
+/** What a picture was taken of: an area (picked now, picked last time, or
+ *  scrolled through), a window, or a whole screen. */
+export type CaptureTaken = 'area' | 'window' | 'screen';
+
 /** A capture as it is listed: never its file. `width` and `height` are in
  *  pixels; `scale` is pixels per point of the screen it was taken on (2 on
  *  a Retina display, 1 on most others). `app` is the name of the app it
- *  shows, where that is known; `at` when it was taken, in ms since 1970.
+ *  shows, where that is known; `taken` what it was taken of, where that is
+ *  known (a picture taken by an older Offlane says nothing of it); `at`
+ *  when it was taken, in ms since 1970.
  *  A recording says how long it lasts, in `seconds`, where that is known,
  *  and is `noted` where the pointer, clicks and shortcuts were noted as it
  *  was made, so they can be shown on it afterwards. */
@@ -29,6 +35,7 @@ export interface Capture {
   height: number;
   scale: number;
   app?: string;
+  taken?: CaptureTaken;
   at: number;
   seconds?: number;
   noted?: true;
@@ -61,6 +68,15 @@ export const CAPTURE_TARGETS: readonly CaptureTarget[] = [
 export const isCaptureTarget = (value: unknown): value is CaptureTarget =>
   typeof value === 'string' &&
   (CAPTURE_TARGETS as readonly string[]).includes(value);
+
+/** What a capture of `target` is taken of: the area picked last, and the
+ *  area a scrolling capture scrolls through, are areas as any other. */
+export function takenOf(target: CaptureTarget): CaptureTaken {
+  return target === 'window' || target === 'screen' ? target : 'area';
+}
+
+const isCaptureTaken = (value: unknown): value is CaptureTaken =>
+  value === 'area' || value === 'window' || value === 'screen';
 
 /** How long a capture nobody saved is kept. */
 export const CAPTURE_KEEP_MS = 7 * 24 * 60 * 60_000;
@@ -192,7 +208,8 @@ export function captureOf(record: CaptureRecord): Capture {
  *  is dropped, and its file then deleted as left over. */
 export function checkRecord(raw: unknown): CaptureRecord | null {
   if (!isObject(raw)) return null;
-  const { id, kind, width, height, scale, app, at, file, seconds, noted } = raw;
+  const { id, kind, width, height, scale, app, taken, at, file } = raw;
+  const { seconds, noted } = raw;
   if (!isCaptureId(id)) return null;
   if (kind !== 'picture' && kind !== 'recording') return null;
   if (file !== captureFileName(id, kind)) return null;
@@ -216,6 +233,10 @@ export function checkRecord(raw: unknown): CaptureRecord | null {
     height: height as number,
     scale,
     ...(typeof app === 'string' && app !== '' && { app }),
+    // Missing in a record kept before it was noted, and left out where it
+    // isn't one known: either way the capture itself is as good, and is
+    // kept, not dropped with its picture.
+    ...(isCaptureTaken(taken) && { taken }),
     at: at as number,
     ...(lasts && { seconds }),
     ...(kind === 'recording' && noted === true && { noted }),

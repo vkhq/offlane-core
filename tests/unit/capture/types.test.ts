@@ -20,6 +20,7 @@ import {
   expiredCaptures,
   MAX_CAPTURES,
   pixelsOf,
+  takenOf,
 } from '../../../shared/capture/types';
 import {
   checkHelperRequest,
@@ -142,6 +143,29 @@ describe('what is kept and listed', () => {
     assert.equal(captureFileName(ID), `${ID}.png`);
   });
 
+  test('what a picture was taken of is kept, and read back as written', () => {
+    for (const taken of ['area', 'window', 'screen'] as const) {
+      const kept = { ...record, taken };
+      assert.deepEqual(checkRecord(kept), kept);
+      assert.equal(captureOf(kept).taken, taken);
+    }
+  });
+
+  test('a record kept before it said what it was taken of stays good', () => {
+    // As an older Offlane wrote it: no `taken` at all.
+    const old = checkRecord({ ...record });
+    assert.deepEqual(old, record);
+    assert.equal(old !== null && 'taken' in old, false);
+  });
+
+  test('a record that says it was taken of something unknown is kept without it', () => {
+    for (const taken of ['menu', 'last-area', 'scrolling', 7, null, {}]) {
+      const read = checkRecord({ ...record, taken });
+      assert.deepEqual(read, record, JSON.stringify(taken));
+      assert.equal(read !== null && 'taken' in read, false);
+    }
+  });
+
   test('an app’s name is kept plain and short', () => {
     assert.equal(appNameOf('Safari'), 'Safari');
     assert.equal(appNameOf('Bad\u0000Name\n'), 'BadName');
@@ -177,6 +201,14 @@ describe('the launcher’s commands', () => {
     assert.equal(captureTargetOf('command:capture-last-area'), 'last-area');
     assert.equal(captureTargetOf('command:copy-screen-text'), null);
     assert.equal(captureTargetOf('constructor'), null);
+  });
+
+  test('the area taken again, and the one scrolled, count as areas', () => {
+    assert.equal(takenOf('area'), 'area');
+    assert.equal(takenOf('window'), 'window');
+    assert.equal(takenOf('screen'), 'screen');
+    assert.equal(takenOf('last-area'), 'area');
+    assert.equal(takenOf('scrolling'), 'area');
   });
 });
 
