@@ -25,6 +25,7 @@ import {
   type LauncherMethodName,
   type LauncherMethods,
   type LauncherScreenContext,
+  type NativeSearchAnswer,
 } from '../../shared/core/launcherApi';
 import { connectionOf, LOCAL_CONNECTION } from '../../shared/core/owner';
 import type {
@@ -94,7 +95,7 @@ import { type Clock, TokenBucket } from '../transport/limits';
 export type LauncherMethodsService = Pick<
   LauncherService,
   | 'state'
-  | 'search'
+  | 'searchLatest'
   | 'traceSearch'
   | 'cancelSearch'
   | 'searched'
@@ -668,6 +669,21 @@ function checkNativeSearch(raw: unknown): Params<'launcher.native.search'> {
   return { text: query, seq, ...(traceId !== undefined && { traceId }) };
 }
 
+/** The answer to a search a later one took the place of: nothing, done. */
+function supersededAnswer(seq: number): NativeSearchAnswer {
+  return {
+    seq,
+    part: 0,
+    done: true,
+    sections: [],
+    notes: [],
+    aliases: {},
+    footers: {},
+    secondary: {},
+    superseded: true,
+  };
+}
+
 /** What comes of a run, with what ⌘↵ runs on a pushed list's rows and what
  *  their footers say. */
 function withViewRows<T extends RunResult | null | { kind: string }>(
@@ -782,14 +798,21 @@ export function launcherMethods({
   const views = (ctx: CallContext) => screens.usesViews(connection(ctx));
   const methods = [
     launcherMethod('launcher.state', none, () => service.state()),
-    launcherMethod('launcher.search', checkSearch, (request, ctx) => {
+    // Each key brings a new search, which takes the place of the one under
+    // way: that one stops at once and answers that it was superseded.
+    launcherMethod('launcher.search', checkSearch, async (request, ctx) => {
       views(ctx);
-      return service.search(request);
+      const found = await service.searchLatest(request, (main) => main, {
+        signal: ctx.signal,
+      });
+      return (
+        found ?? { requestId: request.requestId, items: [], superseded: true }
+      );
     }),
     launcherMethod(
       'launcher.native.search',
       checkNativeSearch,
-      ({ text: query, seq, traceId }, ctx) => {
+      async ({ text: query, seq, traceId }, ctx) => {
         views(ctx);
         // Timed from here to the first answer, while the trace is on.
         const trace = service.traceSearch(query, traceId);
@@ -797,35 +820,39 @@ export function launcherMethods({
           // Asked of the service as the page asks it; the files it finds
           // later come with its own request's id, which is this search's.
           // While something is held nothing is searched for: only what
-          // can be done with it is listed.
+          // can be done with it is listed. Put in order only if no later
+          // search has taken its place by then.
           const state = service.state();
           const { shown, held } = screens.told();
-          const main = service.search(
+          const answer = await service.searchLatest(
             { requestId: seq, query: held ? '' : query },
-            trace,
+            (main) => {
+              const typed =
+                held && held.what === 'files' && query.trim()
+                  ? service.typed({ requestId: seq, text: query })
+                  : null;
+              const tools = ordered.tools();
+              const at = now();
+              return trace.time('order', () =>
+                screens.ordered(connection(ctx), seq, seq, (files) =>
+                  orderedAnswer({
+                    query,
+                    now: at,
+                    state,
+                    tools,
+                    main,
+                    files,
+                    shown,
+                    held,
+                    typed,
+                    toolAction: ordered.toolAction,
+                  }),
+                ),
+              );
+            },
+            { trace, signal: ctx.signal },
           );
-          const typed =
-            held && held.what === 'files' && query.trim()
-              ? service.typed({ requestId: seq, text: query })
-              : null;
-          const tools = ordered.tools();
-          const at = now();
-          return trace.time('order', () =>
-            screens.ordered(connection(ctx), seq, seq, (files) =>
-              orderedAnswer({
-                query,
-                now: at,
-                state,
-                tools,
-                main,
-                files,
-                shown,
-                held,
-                typed,
-                toolAction: ordered.toolAction,
-              }),
-            ),
-          );
+          return answer ?? supersededAnswer(seq);
         } finally {
           trace.sent();
         }

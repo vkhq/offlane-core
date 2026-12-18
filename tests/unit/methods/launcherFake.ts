@@ -6,6 +6,7 @@ import type {
 } from '../../../src/methods/launcher';
 import { type FilesFound, NO_CONTEXT } from '../../../src/launcher/ordered';
 import { NO_TRACE } from '../../../src/launcher/trace';
+import type { SearchResponse } from '../../../shared/launcher/types';
 
 /** A service that answers each call with something plain, and keeps what
  *  it was asked, in order. */
@@ -60,10 +61,19 @@ export function fakeLauncherService() {
       hints: [],
       walkthrough: null,
     }),
-    search: answer('search', (request: { requestId: number }) => ({
-      requestId: request.requestId,
-      items: [],
-    })),
+    // Kept as a search, with the trace it was handed; never superseded.
+    searchLatest: async <T>(
+      request: unknown,
+      then: (found: SearchResponse) => T,
+      options: { trace?: unknown } = {},
+    ) => {
+      const args = options.trace ? [request, options.trace] : [request];
+      calls.push({ name: 'search', args });
+      return then({
+        requestId: (request as { requestId: number }).requestId,
+        items: [],
+      });
+    },
     // Not kept among the calls: the trace is off in tests.
     traceSearch: () => NO_TRACE,
     cancelSearch: answer('cancelSearch'),

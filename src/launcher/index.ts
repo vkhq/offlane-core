@@ -647,6 +647,7 @@ import { pictureReader } from './screenshots/read';
 import { showItemEffects } from './showItem';
 import { type LauncherStillNeeded, launcherStillNeeded } from './stillNeeded';
 import { type FolderGuard, type LauncherShown, LauncherStore } from './store';
+import { runInTurns, runThrough, type Steps, timedSteps } from './turns';
 import { createLauncherUsage, type LauncherUsageDeps } from './usage';
 import { Views } from './views';
 import { actionsFor, LEARN_MS, launcherPaths } from './windowActions';
@@ -1121,6 +1122,18 @@ export interface LauncherService {
   /** Searches; `trace`, if given, is the search's trace, which the caller
    *  ends. Without it the search makes its own, ended as it answers. */
   search(request: unknown, trace?: SearchTrace): SearchResponse;
+  /**
+   * Searches as `search` does, then gives what it found to `answer`, but
+   * gives way: the process reads what comes in between the search's
+   * sources, and once a later `searchLatest` or `cancelSearch` has begun,
+   * or `signal` aborts, it stops there and resolves to null, with nothing
+   * more done. For the last search, the answer is the one `search` gives.
+   */
+  searchLatest<T>(
+    request: unknown,
+    answer: (found: SearchResponse) => T,
+    options?: { trace?: SearchTrace; signal?: AbortSignal },
+  ): Promise<T | null>;
   /** A trace for a search of `query`, beginning now (see trace.ts): one
    *  that times nothing unless the trace is turned on. */
   traceSearch(query: string, traceId?: string): SearchTrace;
@@ -5707,16 +5720,22 @@ export function createLauncherService(
    * for nothing typed, those used most), ranked as the page ranks its
    * tools; each is kept in the item cache. In the files view, files take
    * longer, and follow with `launcher:results`. Each part is timed by
-   * `trace`.
+   * `trace`. Its steps stop between sources (see turns.ts), so a search
+   * that a later one took the place of ends there. A files search is
+   * begun by `lookForFiles`, at once or with the answer, so that what it
+   * finds always follows the answer, as it did when nothing stopped.
    */
-  const mainSearch = (
+  function* mainSearch(
     { requestId, query, kinds }: SearchRequest,
     trace: SearchTrace,
-  ): SearchResponse => {
+    lookForFiles: (begin: () => void) => void,
+  ): Steps<SearchResponse> {
     // For a tool picked first: its files only, those Offlane made lately
     // first, and no apps.
     if (kinds) {
-      trace.time('files', () => files.search({ requestId, query, kinds }));
+      lookForFiles(() =>
+        trace.time('files', () => files.search({ requestId, query, kinds })),
+      );
       return {
         requestId,
         items: [],
@@ -5747,7 +5766,11 @@ export function createLauncherService(
         access,
       } satisfies ResultsChunk);
     } else if (scope === 'files') {
-      trace.time('files', () => files.search({ requestId, query: text }, true));
+      lookForFiles(() =>
+        trace.time('files', () =>
+          files.search({ requestId, query: text }, true),
+        ),
+      );
     } else {
       files.cancel();
       publish(LAUNCHER_IPC.results, {
@@ -5761,6 +5784,7 @@ export function createLauncherService(
     const madeFiles = query.trim()
       ? new Set<string>()
       : quickRuns.finishedFiles();
+    yield;
     const found = trace.time('outputs', () =>
       scope === 'outputs'
         ? outputs.search(text)
@@ -5778,33 +5802,45 @@ export function createLauncherService(
       };
     }
     if (!only('apps')) return { requestId, items: [], outputs: found };
-    const appsFound = trace.time('apps', () =>
-      appSearch.search({ requestId, query: text }),
+    yield;
+    const appsFound = yield* timedSteps(
+      trace,
+      'apps',
+      appSearch.searchSteps({ requestId, query: text }),
     );
     // Snippets and scripts too, ranked as the rest; not under "a ". And
-    // the Offlane Account command, while sign-in is on.
-    const more =
+    // the Offlane Account command, while sign-in is on. Each is a source
+    // of its own, with a stop before it.
+    const sources: [string, () => ScoredItem[]][] =
       scope === null
         ? [
-            ...trace.time('snippets', () => snippets.search(text)),
-            ...trace.time('pad', () => padRows.search(text)),
-            ...trace.time('scripts', () => scripts.search(text)),
-            ...trace.time('translate', () => translate.search(text)),
-            ...trace.time('windows', () => windows.search(text)),
-            ...trace.time('travel', () => travel.search(text)),
-            ...trace.time('agenda', () => agendaRows?.search(text) ?? []),
-            ...trace.time('recipes', () => recipeRows.search(text)),
-            ...trace.time('projects', () => projectRows.search(text)),
-            ...trace.time('account', () =>
-              accountRows(text, {
-                on: deps.accounts?.() ?? false,
-                learnt: { ...store.learnt(), aliases: bindings.aliases() },
-                pins: pins.state(),
-                now: Date.now(),
-              }),
-            ),
+            ['snippets', () => snippets.search(text)],
+            ['pad', () => padRows.search(text)],
+            ['scripts', () => scripts.search(text)],
+            ['translate', () => translate.search(text)],
+            ['windows', () => windows.search(text)],
+            ['travel', () => travel.search(text)],
+            ['agenda', () => agendaRows?.search(text) ?? []],
+            ['recipes', () => recipeRows.search(text)],
+            ['projects', () => projectRows.search(text)],
+            [
+              'account',
+              () =>
+                accountRows(text, {
+                  on: deps.accounts?.() ?? false,
+                  learnt: { ...store.learnt(), aliases: bindings.aliases() },
+                  pins: pins.state(),
+                  now: Date.now(),
+                }),
+            ],
           ]
         : [];
+    const more: ScoredItem[] = [];
+    for (const [name, source] of sources) {
+      yield;
+      more.push(...trace.time(name, source));
+    }
+    yield;
     // The folders everyone has, by name, ranked among the rest; with
     // nothing typed, only those pinned, for the Pinned section.
     const folders =
@@ -5824,6 +5860,7 @@ export function createLauncherService(
         : [];
     // The person's scripts that take whatever is typed, after the rest.
     const typed = scope === null && text.trim() ? scripts.fallbacks() : [];
+    yield;
     // Options inside System Settings' panes, from memory, in a section of
     // their own after the rest.
     const settingRows =
@@ -5855,6 +5892,7 @@ export function createLauncherService(
     // Back in the main search: no list of processes is seen any more, so
     // none reads the Mac again.
     stopLiveLists();
+    yield;
     // A phrase that names one of the Mac's commands: its rows, above the
     // rest. Only read, never run, as it is typed.
     const phrase =
@@ -5883,7 +5921,11 @@ export function createLauncherService(
       ...(preparing && { preparing }),
       ...(phrase && { phrase }),
     };
-  };
+  }
+
+  /** How many searches have begun as the launcher asks them, or been
+   *  cancelled: one under way that isn't the last is no longer wanted. */
+  let searchesBegun = 0;
 
   /** Told each time the panel has hidden (see onHidden). */
   const hiddenListeners = new Set<() => void>();
@@ -6115,14 +6157,48 @@ export function createLauncherService(
       const checked = checkSearch(request);
       const trace = given ?? tracer.start(checked.query, checked.traceId);
       try {
-        return mainSearch(checked, trace);
+        return runThrough(mainSearch(checked, trace, (begin) => begin()));
       } finally {
         // A search's own trace ends as it answers, or as it fails.
         if (!given) trace.sent();
       }
     },
+    // Main search as the launcher asks it, a new one for each key: the
+    // newest takes the place of any under way, which ends at its next stop
+    // and answers nothing.
+    searchLatest: async (request, answer, { trace: given, signal } = {}) => {
+      const checked = checkSearch(request);
+      const mine = ++searchesBegun;
+      // Files an earlier search is still looking for are for a query no
+      // longer typed.
+      files.cancel();
+      const trace = given ?? tracer.start(checked.query, checked.traceId);
+      // Files are looked for only once this search is the one answered,
+      // just before its answer: one superseded never begins.
+      let lookForFiles = () => {};
+      function* steps() {
+        const found = yield* mainSearch(checked, trace, (begin) => {
+          lookForFiles = begin;
+        });
+        yield;
+        lookForFiles();
+        return answer(found);
+      }
+      try {
+        return await runInTurns(
+          steps(),
+          () => mine !== searchesBegun || signal?.aborted === true,
+        );
+      } finally {
+        if (!given) trace.sent();
+      }
+    },
     traceSearch: (query, traceId) => tracer.start(query, traceId),
-    cancelSearch: () => files.cancel(),
+    cancelSearch: () => {
+      // A main search under way ends too, at its next stop.
+      searchesBegun += 1;
+      files.cancel();
+    },
     dropViews: () => {
       files.cancel();
       contents.clear();

@@ -240,6 +240,10 @@ export interface NativeSection {
  * come on `launcher:native-results`, each the whole answer again with a
  * higher `part`, the last with `done`. A part for an older `seq`, or a lower
  * part after a higher one, is to be dropped.
+ *
+ * A search a later one took the place of stops where it is and answers
+ * with `superseded`, no rows and `done`: that answer is to be dropped too,
+ * never drawn, and no part follows it.
  */
 export interface NativeSearchAnswer {
   seq: number;
@@ -282,6 +286,9 @@ export interface NativeSearchAnswer {
    *  and ↵ does nothing, until the person moves to a row or types. Never
    *  sent with `selected`. */
   none?: true;
+  /** A later search took this one's place before it was answered: see
+   *  above. */
+  superseded?: true;
 }
 
 /** Each method's params and result. A method with no params takes nothing
@@ -289,8 +296,10 @@ export interface NativeSearchAnswer {
 export interface LauncherMethods {
   // What the page asks each time it shows, and as it is used.
   'launcher.state': { params: undefined; result: LauncherState };
+  /** A new search for each key: a later one, or `launcher.cancel`, takes
+   *  this one's place, and it answers `superseded` with nothing found. */
   'launcher.search': { params: SearchRequest; result: SearchResponse };
-  /** Stops the file search under way. */
+  /** Stops the search under way, main search and files. */
   'launcher.cancel': { params: undefined; result: void };
   /** Something typed was searched and used, kept for ↑. */
   'launcher.searched': { params: { text: string }; result: void };

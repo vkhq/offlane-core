@@ -424,6 +424,9 @@ export interface SearchResponse {
    *  the look ends. Asked again on `launcher:settings`, told as its count
    *  changes. */
   preparing?: PreparingItem;
+  /** A later search took this one's place before it was done: it found
+   *  nothing, and is to be dropped, never drawn. */
+  superseded?: true;
 }
 
 /** Results that take main a while to find (files), sent as they come with

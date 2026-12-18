@@ -34,6 +34,7 @@ import type {
   SearchRequest,
 } from '../../../shared/launcher/types';
 import { stopChild } from '../../signal';
+import { nextTurn } from '../turns';
 import type { KeepsFile } from './ignore';
 
 /** At most this many files in an answer. */
@@ -300,6 +301,9 @@ export async function searchFiles(
   }
   const wanted = placeOf(parsed, home, filters);
   const keeps = await ignoreOf(options);
+  // The index is read a turn later, so the next key's search, if it has
+  // come, ends this one before it reads anything.
+  await nextTurn();
   if (signal.aborted) return;
   // It looks only where the search does, but everywhere it lists when that
   // is the whole home folder, as the folders the person added are searched
@@ -336,6 +340,7 @@ export async function newestListed(
     return;
   }
   const keeps = await ignoreOf(options);
+  await nextTurn();
   if (signal.aborted) return;
   const place = placeOf({ dir: home, library: false }, home, filters);
   const files = newestFiles(
