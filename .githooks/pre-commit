@@ -104,8 +104,12 @@ if [ ! -f "$archive" ]; then
 fi
 
 unpacked=$(mktemp -d "$dir/unpack.XXXXXX") || fail
-tar -xzf "$archive" -C "$unpacked" gitleaks || fail
-[ -f "$unpacked/gitleaks" ] && [ ! -L "$unpacked/gitleaks" ] || fail
+# The archive records its builder's user, which tar keeps when run as root:
+# the program must belong to whoever runs it, so nobody else can change it.
+tar -xzf "$archive" -C "$unpacked" --no-same-owner gitleaks || fail
+if [ ! -f "$unpacked/gitleaks" ] || [ -L "$unpacked/gitleaks" ]; then
+  fail
+fi
 chmod 755 "$unpacked/gitleaks" || fail
 mv -f "$unpacked/gitleaks" "$binary" || fail
 rm -rf "$unpacked"
