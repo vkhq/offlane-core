@@ -42,6 +42,7 @@ import {
   leadRows,
   macDim,
   namedFacts,
+  startRow,
   typedRunsFor,
 } from '../../shared/launcher/heldRows';
 import type { CantRun } from '../../shared/launcher/cantRun';
@@ -296,7 +297,7 @@ export class Held {
     if (!cantRun || !launchOf || !state || this.keeping) return;
     const rows = macDim(state.rows, this.factsKnown(), launchOf, cantRun);
     if (rows.every((row, at) => row === state.rows[at])) return;
-    this.current = { ...state, rows };
+    this.current = this.started({ ...state, rows });
     this.deps.push(this.current);
   }
 
@@ -393,7 +394,7 @@ export class Held {
     }, KEEP_MS);
     // Not told to a page that is cleared already: it learns of it again
     // when it shows.
-    this.current = { ...this.current, rows: [] };
+    this.current = this.started({ ...this.current, rows: [] });
   }
 
   /** The panel shows again within the minute: what was kept is held again,
@@ -698,7 +699,7 @@ export class Held {
     if (counting) this.deep = { scan: null, files: [] };
     this.current = this.link
       ? this.linkState(id, this.link)
-      : this.filesState(id);
+      : this.started(this.filesState(id));
     this.deps.push(this.current);
     if (this.files.length === 0) return;
     const looking = new AbortController();
@@ -714,21 +715,38 @@ export class Held {
         : this.current.rows;
       // Anything waiting for it, such as the length a setting needs.
       if (found.facts) for (const wake of this.waiters) wake();
+      // Where the page starts may change with what is learnt even when
+      // the rows don't: a scan's Extract Text may be first already.
+      const started = this.started({ ...this.current, rows });
       if (
         rows === this.current.rows &&
+        started.startAt === this.current.startAt &&
         found.details === undefined &&
         found.thumbnail === undefined
       ) {
         return;
       }
       this.current = {
-        ...this.current,
-        rows,
+        ...started,
         ...(found.details !== undefined && { details: found.details }),
         ...(found.thumbnail !== undefined && { thumbnail: found.thumbnail }),
       };
       this.deps.push(this.current);
     });
+  }
+
+  /** The state with the row the page starts on (startAt) as its rows and
+   *  what is known of the files now have it; the same state when that is
+   *  unchanged. */
+  private started(state: HeldState): HeldState {
+    const launchOf = this.deps.launchOf;
+    const at =
+      launchOf && state.what === 'files'
+        ? startRow(state.rows, this.factsKnown(), launchOf)
+        : undefined;
+    if (at === state.startAt) return state;
+    const { startAt: _startAt, ...rest } = state;
+    return at === undefined ? rest : { ...rest, startAt: at };
   }
 
   /** The folder held, if one is held on its own, as it was given. */

@@ -615,6 +615,40 @@ function dimEach(
   });
 }
 
+/** Whether a row is of a tool the files it is for need before anything
+ *  else (see Launch.firstFor), and can be done. */
+function leads(
+  row: HeldRow,
+  facts: readonly HeldFacts[],
+  launchOf: (toolId: string) => Launch | undefined,
+): boolean {
+  const check = row.toolId && launchOf(row.toolId)?.firstFor;
+  if (!check || row.blocked || row.setting) return false;
+  const kind = heldKindOf(row.id);
+  const these = kind ? facts.filter((one) => one.kind === kind) : facts;
+  return these.length > 0 && these.every(check);
+}
+
+/**
+ * The id of the row to select to begin with, when it isn't what was done
+ * last: the first one all the files held need before anything else (a
+ * scan's Extract Text), shown before typing, as leadRows puts it first.
+ * Until it is done nothing else can help, but what was done last stays
+ * marked, as ⌘R still repeats it. Undefined when no row leads so, or one
+ * leads only for the files of one kind among several, whose row done last
+ * still helps the rest.
+ */
+export function startRow(
+  rows: readonly HeldRow[],
+  facts: readonly HeldFacts[],
+  launchOf: (toolId: string) => Launch | undefined,
+): string | undefined {
+  return rows.find(
+    (row) =>
+      !row.typed && heldKindOf(row.id) === null && leads(row, facts, launchOf),
+  )?.id;
+}
+
 /**
  * The rows with those of a tool the files need before anything else (see
  * Launch.firstFor: Extract Text for a scan) moved to the top of their
@@ -624,35 +658,18 @@ function dimEach(
  *
  * The one move made to rows already shown: what tells it (a scan) is
  * learnt only after they are, and until it is done nothing else offered
- * for the files can help. So where one leads for all the files, no other
- * row is selected to begin with, even if it was done last: the first row
- * that can run is.
+ * for the files can help.
  */
 export function leadRows(
   rows: readonly HeldRow[],
   facts: readonly HeldFacts[],
   launchOf: (toolId: string) => Launch | undefined,
 ): readonly HeldRow[] {
-  const leads = (row: HeldRow) => {
-    const check = row.toolId && launchOf(row.toolId)?.firstFor;
-    if (!check || row.blocked || row.setting) return false;
-    const kind = heldKindOf(row.id);
-    const these = kind ? facts.filter((one) => one.kind === kind) : facts;
-    return these.length > 0 && these.every(check);
-  };
-  const leading = rows.filter(leads);
+  const leading = rows.filter((row) => leads(row, facts, launchOf));
   if (leading.length === 0) return rows;
   const shown = (row: HeldRow): HeldRow => {
     if (!row.typed) return row;
     const { typed: _typed, ...rest } = row;
-    return rest;
-  };
-  // One for the files of one kind, of several, leaves what was done last
-  // to them all where it was: it still helps the others.
-  const forAll = leading.some((row) => heldKindOf(row.id) === null);
-  const unmarked = (row: HeldRow): HeldRow => {
-    if (!forAll || !row.last) return row;
-    const { last: _last, ...rest } = row;
     return rest;
   };
   const placed = new Set<HeldRow['section']>();
@@ -664,7 +681,7 @@ export function leadRows(
         ...leading.filter(({ section }) => section === row.section).map(shown),
       );
     }
-    if (!leading.includes(row)) out.push(unmarked(row));
+    if (!leading.includes(row)) out.push(row);
   }
   return out.every((row, at) => row === rows[at]) ? rows : out;
 }

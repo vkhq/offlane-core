@@ -838,17 +838,82 @@ describe('the rows for a PDF held', () => {
       rows.filter((row) => row.last).map(({ toolId }) => toolId);
     // Before the scan is learnt, what was done last is selected.
     assert.deepEqual(marked(held.state()?.rows), ['compress-pdf']);
+    assert.equal(held.state()?.startAt, undefined);
     tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
-    const after = held.state()?.rows ?? [];
+    const state = held.state();
+    const after = state?.rows ?? [];
     assert.equal(after[0]?.toolId, 'extract-text');
-    assert.deepEqual(marked(after), []);
-    // Compress PDF is still offered, and still runs.
+    // The page starts on Extract Text, by its id.
+    assert.equal(state?.startAt, after[0]?.id);
+    // Compress PDF is still offered, still runs, and ⌘R still repeats it.
     const compress = after.find(({ toolId }) => toolId === 'compress-pdf');
     assert.equal(compress?.blocked, undefined);
-    // A PDF with text keeps what was done last selected.
+    assert.deepEqual(marked(after), ['compress-pdf']);
+    assert.equal(repeatRow(state ?? null)?.toolId, 'compress-pdf');
+    // Learnt again, nothing changes.
+    tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
+    assert.equal(held.state(), state);
+    // A PDF with text starts on what was done last, as before.
     held.hold(['/a/Text.pdf'], 'finder');
     tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: false })] });
     assert.deepEqual(marked(held.state()?.rows), ['compress-pdf']);
+    assert.equal(held.state()?.startAt, undefined);
+  });
+
+  test('held, a scan starts on Extract Text only while this Mac can run it', () => {
+    let tell: ((found: Described) => void) | undefined;
+    let runs = true;
+    const held = new Held({
+      toolsFor: (kinds) => toolsForKinds(kinds, ready, [], {}, 0),
+      launchOf,
+      lastFor: () => 'compress-pdf',
+      cantRun: (toolId) =>
+        toolId === 'extract-text' && !runs
+          ? {
+              words: 'Text recognition is getting ready.',
+              short: 'Getting ready',
+            }
+          : null,
+      push: () => {},
+      newId: () => 'h1',
+      look: (_files, _signal, told) => {
+        tell = told;
+      },
+    });
+    held.hold(['/a/Scan.pdf'], 'finder');
+    tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
+    assert.equal(held.state()?.startAt, held.state()?.rows[0]?.id);
+    runs = false;
+    held.redim();
+    assert.equal(held.state()?.startAt, undefined);
+    runs = true;
+    held.redim();
+    assert.equal(held.state()?.startAt, held.state()?.rows[0]?.id);
+  });
+
+  test('held, a scan whose Extract Text is first already starts on it', () => {
+    let tell: ((found: Described) => void) | undefined;
+    const pushed: (HeldState | null)[] = [];
+    const held = new Held({
+      toolsFor: (kinds) => toolsForKinds(kinds, ready, [], {}, 0),
+      launchOf,
+      // Used most, so first before the scan is learnt.
+      usedFor: () => ({ 'extract-text': 99 }),
+      push: (state) => pushed.push(state),
+      newId: () => 'h1',
+      look: (_files, _signal, told) => {
+        tell = told;
+      },
+    });
+    held.hold(['/a/Scan.pdf'], 'finder');
+    const before = held.state();
+    assert.equal(before?.rows[0]?.toolId, 'extract-text');
+    tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
+    const after = held.state();
+    // It stays first, and the page is told to start on it.
+    assert.equal(after?.rows[0]?.id, before?.rows[0]?.id);
+    assert.equal(after?.startAt, before?.rows[0]?.id);
+    assert.equal(pushed.at(-1), after);
   });
 
   test('of a PDF that opens are offered to run at once from a search', () => {

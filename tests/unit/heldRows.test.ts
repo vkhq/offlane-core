@@ -25,6 +25,7 @@ import {
   heldStep,
   kindTitle,
   leadRows,
+  startRow,
   MAX_ROWS,
   namedFacts,
 } from '../../shared/launcher/heldRows';
@@ -932,32 +933,27 @@ describe('what the files need first', () => {
     assert.equal(leadRows(blocked, [pdf], launchOf), blocked);
   });
 
-  test('takes the start from what was done last, which is left in place', () => {
+  test('leaves what was done last marked, for ⌘R', () => {
     const rows = [row('other', { last: true }), row('first')];
     const led = leadRows(rows, [pdf], launchOf);
-    assert.deepEqual(
-      led.map(({ id, last }) => [id, last]),
-      [
-        ['held:h1:first', undefined],
-        ['held:h1:other', undefined],
-      ],
-    );
-    // Already first, what was done last is still let go of.
-    const first = [row('first'), row('other', { last: true })];
-    assert.equal(leadRows(first, [pdf], launchOf)[1].last, undefined);
-    // Done last itself, it stays marked.
-    const again = [row('first', { last: true }), row('other')];
-    assert.equal(leadRows(again, [pdf], launchOf), again);
-    // With nothing leading, nothing changes.
-    const video = [row('other', { last: true }), row('first')];
-    const held = [file('b.mov', 'video')];
-    assert.equal(leadRows(video, held, launchOf), video);
+    assert.equal(led.find(({ id }) => id === 'held:h1:other')?.last, true);
   });
 
-  test('of several kinds, one for one kind leaves what was done last to all', () => {
-    const rows = [row('other', { last: true }), row('first@pdf')];
-    const led = leadRows(rows, [pdf, file('b.mov', 'video')], launchOf);
-    assert.equal(led.find(({ id }) => id === 'held:h1:other')?.last, true);
+  test('is where the page starts, in place of what was done last', () => {
+    const rows = [row('first'), row('other', { last: true })];
+    assert.equal(startRow(rows, [pdf], launchOf), 'held:h1:first');
+    // Not when nothing leads, it can't run, or it waits for typing.
+    assert.equal(startRow(rows, [file('b.mov', 'video')], launchOf), undefined);
+    assert.equal(startRow(rows, [], launchOf), undefined);
+    const blocked = [row('first', { blocked: { reason: 'No' } })];
+    assert.equal(startRow(blocked, [pdf], launchOf), undefined);
+    const typed = [row('first', { typed: true }), row('other')];
+    assert.equal(startRow(typed, [pdf], launchOf), undefined);
+    // Nor for the files of one kind among several: what was done last to
+    // them all still helps the rest.
+    const mixed = [row('other', { last: true }), row('first@pdf')];
+    const both = [pdf, file('b.mov', 'video')];
+    assert.equal(startRow(mixed, both, launchOf), undefined);
   });
 
   test('of several kinds, a row for one kind asks it of those files alone', () => {

@@ -52,6 +52,12 @@ export interface HeldState {
   details?: string;
   /** Why there is nothing to do: "Image tools aren't ready yet." */
   note?: string;
+  /** The row to select to begin with, by its id, in place of the one done
+   *  last (HeldRow.last), which ⌘R still repeats: the first row the files
+   *  need before anything else, a scan's Extract Text (see startRow). It
+   *  may come only once the files are looked at, after the rows are
+   *  shown. Absent, the row done last is selected, or else the first. */
+  startAt?: string;
 }
 
 /** Files given with the panel to be shown first: whether a screen showed
@@ -93,8 +99,8 @@ export interface HeldRow {
   /** Shown only once something is typed: there are more rows than fit. */
   typed?: true;
   /** What was done last to a file of this kind: selected to begin with.
-   *  Never on a row refused for these files, nor on any other once a row
-   *  the files need first leads (a scan's Extract Text, see leadRows). */
+   *  Never on a row refused for these files. ⌘R repeats it (repeatRow)
+   *  even where another row is selected first (HeldState.startAt). */
   last?: true;
   /** For a folder held: holds instead the files inside of this kind, or
    *  (`all`) every file inside it and its subfolders. */
