@@ -1017,6 +1017,33 @@ describe('a row refused for the files held', () => {
     const whole: Launch = { ...more, refuses: () => 'Not a PDF.' };
     const [, kept] = dimRows(rows.slice(0, 2), [scan], () => whole);
     assert.equal(kept.typed, true);
+    // Nor does one whose every choice is refused, nor one with choices
+    // that would only change nothing.
+    const none: Launch = {
+      ...more,
+      choices: (more.choices ?? []).map((choice) => ({
+        ...choice,
+        refuses: () => 'It has no text.',
+      })),
+    };
+    const [, alone] = dimRows(rows.slice(0, 2), [scan], () => none);
+    assert.equal(alone.typed, true);
+    const pointless: Launch = {
+      ...more,
+      choices: (more.choices ?? []).map((choice) =>
+        choice.id === 'text'
+          ? {
+              id: 'text',
+              title: 'Convert to Text',
+              values: {},
+              pointless: () => 'Already text',
+            }
+          : choice,
+      ),
+    };
+    const [same, after] = dimRows(rows.slice(0, 2), [scan], () => pointless);
+    assert.ok(same.blocked);
+    assert.equal(after.typed, true);
     const elsewhere = dimRows(rows, [{ ...scan, ext: 'pdf' }], () => more);
     assert.deepEqual(
       elsewhere.map((one) => one.typed),

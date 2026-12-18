@@ -532,9 +532,11 @@ export function rowProblem(
  * the files shows it can't help: never moved or taken away, as the person
  * may be about to press ↵ on one. A row blocked for another reason (a
  * toolkit to install) keeps that. Once the files refuse some of a tool's
- * choices (a scan's Word and Markdown), all its choices are shown, not
- * kept for typing: those refused say why where they are looked for, and
- * those left (a scan's PDF/A) are what the tool can still do.
+ * choices (a scan's Word and Markdown) while others are left (a scan's
+ * PDF/A), all its choices are shown, not kept for typing: those refused
+ * say why where they are looked for, and those left are what the tool
+ * can still do. They are shown in their place, among their tool's
+ * rows, so rows of other tools below them move down; none change order.
  */
 export function dimRows(
   rows: readonly HeldRow[],
@@ -542,21 +544,30 @@ export function dimRows(
   launchOf: (toolId: string) => Launch | undefined,
 ): HeldRow[] {
   const dimmed = dimEach(rows, facts, launchOf);
-  // A tool's choices for the files of one kind go together; one the files
-  // refuse whole (a video with no sound) has nothing left to show.
+  // A tool's choices for the files of one kind go together. Only what a
+  // choice itself refuses counts: one that would change nothing (already
+  // that size) is left out as rows are made, and a tool refused whole (a
+  // video with no sound) has nothing left to show.
   const group = (row: HeldRow) =>
     `${row.toolId ?? ''}\n${heldKindOf(row.id) ?? ''}`;
-  const refusing = new Set<string>();
+  const refused = new Set<string>();
+  const left = new Set<string>();
   for (const row of dimmed) {
-    if (!row.toolId || !row.choice || row.setting || !heldRefused(row)) {
+    if (!row.toolId || !row.choice || row.setting) continue;
+    if (!row.blocked) {
+      left.add(group(row));
       continue;
     }
+    if (!heldRefused(row)) continue;
+    const launch = launchOf(row.toolId);
+    const check = launch?.choices?.find(({ id }) => id === row.choice)?.refuses;
     const kind = heldKindOf(row.id);
     const these = kind ? facts.filter((one) => one.kind === kind) : facts;
-    const whole = launchOf(row.toolId)?.refuses;
-    if (whole && problemOf(whole, these)) continue;
-    refusing.add(group(row));
+    if (!check || !problemOf(check, these)) continue;
+    if (launch.refuses && problemOf(launch.refuses, these)) continue;
+    refused.add(group(row));
   }
+  const refusing = new Set([...refused].filter((one) => left.has(one)));
   if (refusing.size === 0) return dimmed;
   return dimmed.map((row) => {
     if (!row.typed || !row.choice || row.setting) return row;
