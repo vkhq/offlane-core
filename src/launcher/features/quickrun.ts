@@ -250,6 +250,8 @@ interface Batch {
   looking: Promise<void>[];
   /** It was undone, or is being: never twice. */
   undone: boolean;
+  /** Every file it made was found gone since: it is no longer a row. */
+  gone?: true;
   /** It is a run of two steps one after the other, by the recipe runner:
    *  its one job is that run, by the run's id. */
   chain?: true;
@@ -533,17 +535,23 @@ export class QuickRuns {
    * Whether a run that would be a row made files and none of them is where
    * it was saved any more: deleted, moved or put in the Trash since. It is
    * left out of the rows, as there is nothing left to open or show, and
-   * stays in History. Not forgotten: a file put back brings it back. Only
-   * runs that could be rows are looked at, and each stops at the first
-   * file still there, so this stays cheap.
+   * stays in History. One that can still try again what failed of it
+   * stays, for that. Only runs that could be rows are looked at, each
+   * stopping at the first file still there, and once found gone a run
+   * isn't looked at again, as after Undo, so this stays cheap.
    */
   private allGone(batch: Batch, now: number): boolean {
     const { there } = this.deps;
-    if (!there || !batch.ended || batch.carded) return false;
+    if (batch.gone) return true;
+    if (!there || !batch.ended || batch.carded || canRetry(batch)) {
+      return false;
+    }
     if (batch.endedAt === undefined || now - batch.endedAt > FINISHED_MS) {
       return false;
     }
-    return batch.outputs.length > 0 && !batch.outputs.some(there);
+    if (batch.outputs.length === 0 || batch.outputs.some(there)) return false;
+    batch.gone = true;
+    return true;
   }
 
   /** Whether a row of an ended run was handed to the page this show, and

@@ -4372,8 +4372,9 @@ export function createLauncherService(
     },
     // Whether a run's file is still where it was saved, as the launcher
     // lists its runs: one whose files are all gone isn't offered. Only a
-    // path that names nothing counts as gone; any other trouble looking
-    // leaves the run offered.
+    // path that names nothing (nothing there, or a file where a folder on
+    // the way was) counts as gone; any other trouble looking leaves the
+    // run offered.
     there: (file) => {
       try {
         return lstatSync(file, { throwIfNoEntry: false }) !== undefined;

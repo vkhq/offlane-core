@@ -65,16 +65,34 @@ describe('a run whose files are gone', () => {
     );
   });
 
-  test('one put back brings its row back', () => {
-    const { quick, files, run } = setup();
-    const id = run(['/in/a.mov'], 0);
+  test('once found gone, it isn’t looked at again', () => {
+    const { quick, files, run, looked } = setup();
+    run(['/in/a.mov', '/in/b.mov'], 0);
     files.clear();
     assert.deepEqual(quick.finished(), []);
+    looked.length = 0;
     files.add('/out/a-muted.mov');
-    assert.deepEqual(
-      quick.finished().map(({ id }) => id),
-      [runItemId(id)],
-    );
+    assert.deepEqual(quick.finished(), []);
+    assert.deepEqual([...quick.finishedFiles()], []);
+    assert.deepEqual(looked, []);
+  });
+
+  test('one that can try again what failed of it stays, for that', () => {
+    const { quick, end, files, state } = setup();
+    state.open = true;
+    const id = quick.start({
+      toolId: 'mute-video',
+      paths: ['/in/a.mov', '/in/b.mov'],
+    });
+    files.add('/out/a-muted.mov');
+    end('0', { status: 'done' });
+    end('1', { status: 'failed', error: 'No' });
+    quick.list();
+    quick.closed();
+    files.clear();
+    const [row] = quick.finished();
+    assert.equal(row?.id, runItemId(id));
+    assert.ok(row.actions.includes('try-again'));
   });
 
   test('a gone run makes room for an older one', () => {
