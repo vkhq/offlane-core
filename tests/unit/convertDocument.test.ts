@@ -55,14 +55,16 @@ import handler, {
   CANT_READ,
   LATEX_AS_TEXT,
   PAGE_DESIGN,
+  PICTURES_FAILED,
   PICTURES_NOT_LOOKED,
   PICTURES_ON_WEB,
+  PICTURES_TOO_MUCH,
   TEXT_ONLY,
   UNKNOWN_FORMAT,
   alreadyIn,
   disguisedAs,
   picturesBeside,
-  picturesMissing,
+  picturesLeftOut,
   lockedByPassword,
   reallyOldOffice,
   reallyPdf,
@@ -422,43 +424,81 @@ describe('a run', () => {
       request.links === 'find'
         ? {
             files: { 'document.json': '{}' },
-            targets: ['pic.png', 'gone.png', 'https://example.com/a.png'],
+            targets: [
+              'pic.png',
+              'gone.png',
+              '../far.png',
+              'raw.png',
+              'https://example.com/a.png',
+            ],
           }
         : makes()(request),
     );
     const { files, save, input } = setup(
       'Notes.md',
-      '![a](pic.png) ![b](gone.png) ![c](https://example.com/a.png)\n',
+      '![a](pic.png) ![b](gone.png) ![c](../far.png)\n\n<img src="raw.png">\n\n![d](https://example.com/a.png)\n',
     );
-    writeFileSync(
-      path.join(files, 'pic.png'),
-      Buffer.from('\x89PNG\r\n\x1a\n and the rest', 'latin1'),
-    );
+    const picture = Buffer.from('\x89PNG\r\n\x1a\n and the rest', 'latin1');
+    writeFileSync(path.join(files, 'pic.png'), picture);
+    writeFileSync(path.join(files, 'raw.png'), picture);
+    // Readable, but outside the document's folder.
+    writeFileSync(path.join(files, '..', 'far.png'), picture);
     const { job } = await runOn(input, save, 'Word');
     assert.equal(job.status, 'done', job.error ?? '');
     assert.deepEqual(workers.sent[1].links, [
       { target: 'pic.png', name: 'picture-1', type: 'image/png' },
+      { target: 'raw.png', name: 'picture-2', type: 'image/png' },
     ]);
     assert.equal(
       job.note,
-      `${picturesMissing(['gone.png'])} ${PICTURES_ON_WEB}`,
+      [
+        picturesLeftOut('unreadable', ['gone.png']),
+        picturesLeftOut('outside', ['far.png']),
+        PICTURES_ON_WEB,
+      ].join(' '),
     );
     assert.deepEqual(listed(save), ['Notes.docx']);
-    assert.deepEqual(listed(files), ['Notes.md', 'pic.png']);
+    assert.deepEqual(listed(files), ['Notes.md', 'pic.png', 'raw.png']);
   });
 
-  test('pictures left out are said plainly, a few by name', () => {
+  test('pictures that couldn’t be brought in: made without them, and said', async () => {
+    converterWith((request) =>
+      request.links === 'find' ? { failed: 'too-big' } : makes()(request),
+    );
+    const { save, input } = setup('Notes.md', '![a](pic.png)\n');
+    const { job } = await runOn(input, save, 'Word');
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(job.note, PICTURES_FAILED);
+    assert.deepEqual(listed(save), ['Notes.docx']);
+  });
+
+  test('pictures left out are said plainly, why, and a few by name', () => {
     assert.equal(
-      picturesMissing(['a.png']),
-      'The picture “a.png” couldn’t be read, so it’s left out.',
+      picturesLeftOut('outside', ['pic.png']),
+      '“pic.png” is outside the document’s folder, so it was left out.',
     );
     assert.equal(
-      picturesMissing(['a.png', 'b.png']),
-      'These pictures couldn’t be read, so they’re left out: “a.png” and “b.png”.',
+      picturesLeftOut('unreadable', ['a.png', 'b.png']),
+      '“a.png” and “b.png” couldn’t be read, so they were left out.',
     );
     assert.equal(
-      picturesMissing(['1.png', '2.png', '3.png', '4.png', '5.png', '6.png']),
-      'These pictures couldn’t be read, so they’re left out: “1.png”, “2.png”, “3.png”, “4.png”, “5.png” and 1 more.',
+      picturesLeftOut('not-picture', ['a.txt']),
+      '“a.txt” isn’t a picture, so it was left out.',
+    );
+    assert.equal(
+      picturesLeftOut('hidden', [
+        '1.png',
+        '2.png',
+        '3.png',
+        '4.png',
+        '5.png',
+        '6.png',
+      ]),
+      '“1.png”, “2.png”, “3.png”, “4.png”, “5.png” and 1 more are in hidden or Library folders, so they were left out.',
+    );
+    assert.equal(
+      PICTURES_TOO_MUCH,
+      'Some pictures were left out to keep the file small.',
     );
     assert.ok(!PICTURES_NOT_LOOKED.includes('\n'));
   });

@@ -439,6 +439,38 @@ export function scanHtml(html: string): PageScan {
   return { links, base };
 }
 
+/**
+ * The attributes of each `<img>` in a piece of HTML, in its order, read as
+ * scanHtml reads a page's tags: comments and the text of tags that hold no
+ * HTML are passed over.
+ */
+export function imgTags(html: string): ReadonlyMap<string, string>[] {
+  const found: ReadonlyMap<string, string>[] = [];
+  const length = html.length;
+  let at = 0;
+  for (;;) {
+    const lt = html.indexOf('<', at);
+    if (lt === -1) break;
+    if (html.startsWith('<!--', lt)) {
+      const close = html.indexOf('-->', lt + 4);
+      at = close === -1 ? length : close + 3;
+      continue;
+    }
+    TAG_NAME.lastIndex = lt + 1;
+    const named = TAG_NAME.exec(html);
+    if (!named) {
+      at = lt + 1;
+      continue;
+    }
+    const tag = named[0].toLowerCase();
+    const { attributes, end } = readAttributes(html, lt + 1 + named[0].length);
+    at = end;
+    if (tag === 'img') found.push(attributes);
+    if (RAW_TEXT.has(tag)) at = rawTextEnd(html, tag, at);
+  }
+  return found;
+}
+
 /** What became of the files a page names: of each kind, whether any were
  *  on the web, or not found beside the page; and how many bytes were
  *  copied. */

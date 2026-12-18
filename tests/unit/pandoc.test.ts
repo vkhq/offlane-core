@@ -40,8 +40,11 @@ import {
 import { Turns } from '../../src/engines/documents';
 import {
   type ConvertRequest,
+  MAX_LINKED_BYTES,
   PandocService,
+  findPictures,
   inputName,
+  putPictures,
   isConvertRequest,
   outputName,
   pandocOptions,
@@ -529,7 +532,7 @@ describe('converting a document, with a fake worker', () => {
   });
 
   test('HTML gets its pictures beside it, in a folder named after it', async () => {
-    const { engine, workers } = converter((raw) => ({
+    const { engine, workers } = converter((raw): Behaviour => ({
       answer: done,
       files: {
         'output.html': `<img src="${raw.pictures}/media/a.png">`,
@@ -600,7 +603,7 @@ describe('converting a document, with a fake worker', () => {
   });
 
   test('an older web page’s name and Markdown’s long one are read by kind', async () => {
-    const { engine, workers } = converter((raw) => ({
+    const { engine, workers } = converter((raw): Behaviour => ({
       answer: done,
       files: { [outputName(raw.to)]: ZIP },
     }));
@@ -648,7 +651,7 @@ describe('converting a document, with a fake worker', () => {
   });
 
   test('a pictures folder’s name never breaks its links', async () => {
-    const { engine, workers } = converter((raw) => ({
+    const { engine, workers } = converter((raw): Behaviour => ({
       answer: done,
       files: { 'output.html': `<img src="${raw.pictures}/a.png">` },
     }));
@@ -869,7 +872,7 @@ describe('converting a document, with a fake worker', () => {
   test('links among the pictures are left out', async () => {
     const outside = freshDir('pandoc-outside');
     writeFileSync(path.join(outside, 'secret.png'), 'secret');
-    const { engine } = converter((raw) => ({
+    const { engine } = converter((raw): Behaviour => ({
       answer: done,
       files: {
         'output.html': '<p>pictures</p>',
@@ -892,7 +895,7 @@ describe('converting a document, with a fake worker', () => {
   test('a pictures folder that is a link is none, and leaves no folder', async () => {
     const outside = freshDir('pandoc-outside');
     writeFileSync(path.join(outside, 'secret.png'), 'secret');
-    const { engine } = converter((raw) => ({
+    const { engine } = converter((raw): Behaviour => ({
       answer: done,
       files: { 'output.md': 'text' },
       links: { [raw.pictures!]: outside },
@@ -905,7 +908,7 @@ describe('converting a document, with a fake worker', () => {
   });
 
   test('a file of that name already there is never replaced', async () => {
-    const { engine } = converter((raw) => ({
+    const { engine } = converter((raw): Behaviour => ({
       answer: done,
       files: {
         'output.html': '<p>new</p>',
@@ -1004,6 +1007,33 @@ describe('converting a document, with a fake worker', () => {
 
 /** A PNG `size` pixels square, of one colour. */
 function png(size: number, red = 200): Buffer {
+  const row = Buffer.concat([
+    Buffer.from([0]),
+    Buffer.alloc(size * 3, Buffer.from([red, 40, 90])),
+  ]);
+  return pngOf(size, deflateSync(Buffer.concat(Array(size).fill(row))));
+}
+
+/** A PNG `size` pixels square whose pixels are noise, as a photo's are
+ *  to a compressor: about `size * size * 3` bytes. */
+function noisyPng(size: number): Buffer {
+  const rows: Buffer[] = [];
+  for (let row = 0; row < size; row += 1) {
+    rows.push(Buffer.from([0]));
+    for (let at = 0; at < size * 3; at += 64) {
+      rows.push(
+        createHash('sha512')
+          .update(`${row}:${at}`)
+          .digest()
+          .subarray(0, Math.min(64, size * 3 - at)),
+      );
+    }
+  }
+  return pngOf(size, deflateSync(Buffer.concat(rows), { level: 0 }));
+}
+
+/** A PNG `size` pixels square, in colour, from its compressed rows. */
+function pngOf(size: number, data: Buffer): Buffer {
   const chunk = (type: string, data: Buffer) => {
     const length = Buffer.alloc(4);
     length.writeUInt32BE(data.length);
@@ -1016,23 +1046,158 @@ function png(size: number, red = 200): Buffer {
   header.writeUInt32BE(size, 0);
   header.writeUInt32BE(size, 4);
   header.set([8, 2, 0, 0, 0], 8);
-  const row = Buffer.concat([
-    Buffer.from([0]),
-    Buffer.alloc(size * 3, Buffer.from([red, 40, 90])),
-  ]);
   return Buffer.concat([
     Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
     chunk('IHDR', header),
-    chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))),
+    chunk('IDAT', data),
     chunk('IEND', Buffer.alloc(0)),
   ]);
 }
+
+describe('the worker’s part in a document’s pictures', () => {
+  const image = (target: string) => ({
+    t: 'Image',
+    c: [['', [], []], [], [target, '']],
+  });
+  const raw = (t: 'RawInline' | 'RawBlock', html: string) => ({
+    t,
+    c: ['html', html],
+  });
+  /** A folder holding pandoc's reading of a document with `blocks`. */
+  function read(blocks: unknown[]) {
+    const folder = freshDir('pandoc-read');
+    writeFileSync(
+      path.join(folder, 'document.json'),
+      JSON.stringify({ 'pandoc-api-version': [1, 23, 1, 2], meta: {}, blocks }),
+    );
+    return folder;
+  }
+  const linked = (folder: string) =>
+    JSON.parse(readFileSync(path.join(folder, 'linked.json'), 'utf8'));
+
+  test('pictures, and those written as HTML, are found in order, once each', async () => {
+    const folder = read([
+      {
+        t: 'Para',
+        c: [image('a.png'), raw('RawInline', '<img src="b.png" alt="B">')],
+      },
+      raw(
+        'RawBlock',
+        '<p align="center"><!-- <img src="no.png"> --><IMG SRC = \'c.png\'><img alt="no source"></p>',
+      ),
+      {
+        t: 'Plain',
+        c: [
+          image('a.png'),
+          raw('RawInline', '<script><img src="no.png"></script>'),
+        ],
+      },
+      { t: 'RawBlock', c: ['latex', '<img src="no.png">'] },
+    ]);
+    assert.deepEqual(await findPictures(folder), ['a.png', 'b.png', 'c.png']);
+  });
+
+  test('one picture shown 80 times counts each time, against one budget', async () => {
+    const folder = read(
+      Array.from({ length: 80 }, (_, at) => ({
+        t: 'Para',
+        // Every spelling of the same file counts too.
+        c: [image(at % 2 === 0 ? 'pic.png' : './pic.png')],
+      })),
+    );
+    const bytes = Buffer.alloc(1024 * 1024);
+    png(1).copy(bytes);
+    writeFileSync(path.join(folder, 'picture-1'), bytes);
+    const answer = await putPictures(folder, [
+      { target: 'pic.png', name: 'picture-1', type: 'image/png' },
+      { target: './pic.png', name: 'picture-1', type: 'image/png' },
+    ]);
+    assert.deepEqual(answer, { trimmed: true });
+    const targets = linked(folder).blocks.map(
+      (block: { c: { c: [unknown, unknown, [string]] }[] }) =>
+        block.c[0].c[2][0],
+    );
+    const put = targets.filter((target: string) => target.startsWith('data:'));
+    assert.equal(put.length, MAX_LINKED_BYTES / bytes.length);
+    // The rest are left as they were linked, which pandoc leaves out.
+    assert.equal(targets.length - put.length, 80 - put.length);
+    assert.ok(
+      targets
+        .slice(put.length)
+        .every((target: string) => !target.startsWith('data:')),
+    );
+  });
+
+  test('HTML that names a picture becomes one, its size and words kept', async () => {
+    const folder = read([
+      {
+        t: 'Para',
+        c: [
+          raw(
+            'RawInline',
+            '<img src="b.png" width="200" height="50%" alt="A b" title="T">',
+          ),
+        ],
+      },
+      raw(
+        'RawBlock',
+        '<p align="center">\n<img src="b.png" width="x;evil">\n</p>',
+      ),
+      raw('RawBlock', '<div>Words <img src="b.png"></div>'),
+      raw('RawBlock', '<img src="gone.png">'),
+    ]);
+    writeFileSync(path.join(folder, 'picture-1'), png(1));
+    const answer = await putPictures(folder, [
+      { target: 'b.png', name: 'picture-1', type: 'image/png' },
+    ]);
+    assert.deepEqual(answer, { trimmed: false });
+    const data = `data:image/png;base64,${png(1).toString('base64')}`;
+    const [inline, block, words, gone] = linked(folder).blocks;
+    assert.deepEqual(inline.c[0], {
+      t: 'Span',
+      c: [
+        ['', [], []],
+        [
+          {
+            t: 'Image',
+            c: [
+              [
+                '',
+                [],
+                [
+                  ['width', '200'],
+                  ['height', '50%'],
+                ],
+              ],
+              [{ t: 'Str', c: 'A b' }],
+              [data, 'T'],
+            ],
+          },
+        ],
+      ],
+    });
+    // Only tags: the picture in its place. A size that isn't one is left.
+    assert.deepEqual(block, {
+      t: 'Plain',
+      c: [{ t: 'Image', c: [['', [], []], [], [data, '']] }],
+    });
+    // Words as well: kept, with the picture after them.
+    assert.equal(words.t, 'Div');
+    assert.deepEqual(
+      words.c[1][0],
+      raw('RawBlock', '<div>Words <img src="b.png"></div>'),
+    );
+    assert.equal(words.c[1][1].c[0].c[2][0], data);
+    // One not brought is left as it was.
+    assert.deepEqual(gone, raw('RawBlock', '<img src="gone.png">'));
+  });
+});
 
 describe('the pictures a text document links to, with a fake worker', () => {
   /** A converter whose worker finds `targets` in the document, then
    *  makes the Word document. */
   function finding(targets: unknown) {
-    return converter((raw) =>
+    return converter((raw): Behaviour =>
       raw.links === 'find'
         ? {
             answer: () => ({ type: 'links', id: raw.id, targets }),
@@ -1145,22 +1310,26 @@ describe('the pictures a text document links to, with a fake worker', () => {
     ]);
     const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
     assert.deepEqual(result.picturesLeftOut, {
-      missing: [
-        'gone.png',
-        'far.png',
-        'near.png',
-        'key.png',
-        'alias.png',
-        'app.png',
-        'words.png',
-        'pic.txt',
-        'twice.png',
-        'folder.png',
-        'empty.png',
-        'x.png',
+      left: [
+        { name: 'gone.png', why: 'unreadable' },
+        { name: 'far.png', why: 'outside' },
+        { name: 'near.png', why: 'outside' },
+        { name: 'key.png', why: 'hidden' },
+        { name: 'alias.png', why: 'hidden' },
+        { name: 'app.png', why: 'outside' },
+        { name: 'words.png', why: 'not-picture' },
+        { name: 'pic.txt', why: 'not-picture' },
+        // With another name outside the folder.
+        { name: 'twice.png', why: 'outside' },
+        { name: 'folder.png', why: 'unreadable' },
+        { name: 'empty.png', why: 'unreadable' },
+        // On another machine.
+        { name: 'x.png', why: 'outside' },
       ],
       web: true,
+      tooMuch: false,
       notLooked: false,
+      failed: false,
     });
     // None was brought, so the document is converted as it is.
     const [, convert] = workers.started[0].sent;
@@ -1176,7 +1345,9 @@ describe('the pictures a text document links to, with a fake worker', () => {
     const { dir, input } = job('Notes.md', '![a](x.png)\n');
     const { engine } = finding(['gone\u202Egnp.exe\u2028.png']);
     const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
-    assert.deepEqual(result.picturesLeftOut?.missing, ['gonegnp.exe.png']);
+    assert.deepEqual(result.picturesLeftOut?.left, [
+      { name: 'gonegnp.exe.png', why: 'unreadable' },
+    ]);
     engine.stop();
   });
 
@@ -1205,6 +1376,8 @@ describe('the pictures a text document links to, with a fake worker', () => {
       ['Notes.rst', '.. image:: pic.png\n', 'odt'],
       ['Notes.org', '[[./pic.png]]\n', 'rtf'],
       ['Notes.tex', '\\includegraphics{pic.png}\n', 'epub'],
+      // A picture written as HTML in Markdown.
+      ['Readme.md', '<img src="pic.png" width="200">\n', 'docx'],
     ]) {
       const { dir, input } = job(name, data);
       writeFileSync(path.join(dir, 'pic.png'), png(1));
@@ -1221,15 +1394,17 @@ describe('the pictures a text document links to, with a fake worker', () => {
     const { engine, workers } = finding(null);
     const result = await engine.convert(input, path.join(dir, 'Long.docx'));
     assert.deepEqual(result.picturesLeftOut, {
-      missing: [],
+      left: [],
       web: false,
+      tooMuch: false,
       notLooked: true,
+      failed: false,
     });
     assert.equal(workers.started[0].sent[1].links, null);
     engine.stop();
   });
 
-  test('an answer to a look that isn’t one stops the worker', async () => {
+  test('an answer to a look that isn’t one stops the worker, and it is made without them', async () => {
     for (const targets of [
       'pic.png',
       [7],
@@ -1240,19 +1415,160 @@ describe('the pictures a text document links to, with a fake worker', () => {
     ]) {
       const { dir, input } = job('Notes.md', '![a](pic.png)\n');
       const { engine, workers } = finding(targets);
-      const refused = await refusal(
-        engine.convert(input, path.join(dir, 'Notes.docx')),
+      const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
+      assert.equal(
+        result.picturesLeftOut?.failed,
+        true,
+        JSON.stringify(targets),
       );
-      assert.equal(refused.code, 'failed', JSON.stringify(targets));
       assert.equal(workers.started[0].killed, true);
-      assert.deepEqual(leftIn(dir), ['Notes.md']);
+      // A new worker, for the document as it is.
+      assert.equal(workers.started[1].sent[0].links, null);
+      assert.deepEqual(leftIn(dir), ['Notes.docx', 'Notes.md']);
       engine.stop();
     }
   });
 
+  test('a look that fails: made without them, and said', async () => {
+    const { dir, input } = job('Notes.md', '![a](pic.png)\n');
+    writeFileSync(path.join(dir, 'pic.png'), png(1));
+    const { engine, workers } = converter((raw): Behaviour =>
+      raw.links === 'find'
+        ? { answer: failed('too-big') }
+        : { answer: done, files: { [outputName(raw.to)]: ZIP } },
+    );
+    const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
+    assert.deepEqual(result.picturesLeftOut, {
+      left: [],
+      web: false,
+      tooMuch: false,
+      notLooked: false,
+      failed: true,
+    });
+    const sent = workers.started.flatMap((one) => one.sent);
+    assert.deepEqual(
+      sent.map((one) => one.links),
+      ['find', null],
+    );
+    assert.deepEqual(leftIn(dir), ['Notes.docx', 'Notes.md', 'pic.png']);
+    engine.stop();
+  });
+
+  test('a run with pictures that fails is made again without them', async () => {
+    for (const code of ['too-big', 'unreadable', 'failed']) {
+      const { dir, input } = job('Notes.md', '![a](pic.png)\n');
+      writeFileSync(path.join(dir, 'pic.png'), png(1));
+      const { engine, workers } = converter((raw): Behaviour =>
+        raw.links === 'find'
+          ? {
+              answer: () => ({
+                type: 'links',
+                id: raw.id,
+                targets: ['pic.png'],
+              }),
+              files: { 'document.json': '{}' },
+            }
+          : Array.isArray(raw.links)
+            ? // What a failed run leaves is never taken for the next's.
+              { answer: failed(code), files: { 'output.docx': 'part' } }
+            : { answer: done, files: { 'output.docx': ZIP } },
+      );
+      const out = path.join(dir, 'Notes.docx');
+      const result = await engine.convert(input, out);
+      assert.equal(result.picturesLeftOut?.failed, true, code);
+      assert.equal(readFileSync(out, 'utf8'), ZIP);
+      const sent = workers.started.flatMap((one) => one.sent);
+      assert.equal(sent.length, 3);
+      assert.equal(sent[2].links, null);
+      engine.stop();
+    }
+  });
+
+  test('a program not as downloaded, a cancel or a slow run is never tried again', async () => {
+    const { dir, input } = job('Notes.md', '![a](pic.png)\n');
+    writeFileSync(path.join(dir, 'pic.png'), png(1));
+    const { engine, workers } = converter((raw): Behaviour =>
+      raw.links === 'find'
+        ? {
+            answer: () => ({ type: 'links', id: raw.id, targets: ['pic.png'] }),
+            files: { 'document.json': '{}' },
+          }
+        : { answer: failed('damaged') },
+    );
+    const refused = await refusal(
+      engine.convert(input, path.join(dir, 'Notes.docx')),
+    );
+    assert.match(refused.message, /isn’t as it was downloaded/);
+    assert.equal(workers.started.flatMap((one) => one.sent).length, 2);
+    engine.stop();
+    const slow = converter(
+      (raw): Behaviour => (raw.links === 'find' ? 'hang' : 'crash'),
+      {
+        timeoutMs: 30,
+      },
+    );
+    const timed = await refusal(
+      slow.engine.convert(input, path.join(dir, 'Notes.docx')),
+    );
+    assert.equal(timed.code, 'too-long');
+    slow.engine.stop();
+  });
+
+  test('pictures left out to keep it small are said', async () => {
+    const { dir, input } = job('Notes.md', '![a](big.png) ![b](pic.png)\n');
+    // Bigger than one picture may be: never read whole.
+    const big = Buffer.alloc(33 * 1024 * 1024);
+    png(1).copy(big);
+    writeFileSync(path.join(dir, 'big.png'), big);
+    writeFileSync(path.join(dir, 'pic.png'), png(1));
+    const { engine, workers } = converter((raw): Behaviour =>
+      raw.links === 'find'
+        ? {
+            answer: () => ({
+              type: 'links',
+              id: raw.id,
+              targets: ['big.png', 'pic.png'],
+            }),
+            files: { 'document.json': '{}' },
+          }
+        : // The worker left some out for its own budget too.
+          {
+            answer: () => ({ type: 'done', id: raw.id, trimmed: true }),
+            files: { 'output.docx': ZIP },
+          },
+    );
+    const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
+    assert.deepEqual(result.picturesLeftOut, {
+      left: [],
+      web: false,
+      tooMuch: true,
+      notLooked: false,
+      failed: false,
+    });
+    const [, convert] = workers.started[0].sent;
+    assert.deepEqual(convert.links, [
+      { target: 'pic.png', name: 'picture-1', type: 'image/png' },
+    ]);
+    engine.stop();
+  });
+
+  test('a run without pictures put in never says it left some out', async () => {
+    const { dir, input } = job('Report.docx');
+    const { engine, workers } = converter((raw): Behaviour => ({
+      answer: () => ({ type: 'done', id: raw.id, trimmed: true }),
+      files: { 'output.odt': ZIP },
+    }));
+    const refused = await refusal(
+      engine.convert(input, path.join(dir, 'Report.odt')),
+    );
+    assert.equal(refused.code, 'failed');
+    assert.equal(workers.started[0].killed, true);
+    engine.stop();
+  });
+
   test('cancelled while the pictures are looked for: nothing left', async () => {
     const { dir, input } = job('Notes.md', '![a](pic.png)\n');
-    const { engine } = converter((raw) =>
+    const { engine } = converter((raw): Behaviour =>
       raw.links === 'find' ? 'hang' : 'crash',
     );
     const stop = new AbortController();
@@ -1529,9 +1845,14 @@ describe('the real document converter', { skip: realSkip }, () => {
     assert.deepEqual(result, {
       pictures: null,
       picturesLeftOut: {
-        missing: ['gone.png', 'far.png'],
+        left: [
+          { name: 'gone.png', why: 'unreadable' },
+          { name: 'far.png', why: 'outside' },
+        ],
         web: false,
+        tooMuch: false,
         notLooked: false,
+        failed: false,
       },
     });
     sameBytes(await zipped(out, 'word/media/'), [small, big, other]);
@@ -1576,9 +1897,11 @@ describe('the real document converter', { skip: realSkip }, () => {
     const out = path.join(dir, 'Page.docx');
     const result = await engine.convert(input, out);
     assert.deepEqual(result.picturesLeftOut, {
-      missing: ['far.png'],
+      left: [{ name: 'far.png', why: 'outside' }],
       web: true,
+      tooMuch: false,
       notLooked: false,
+      failed: false,
     });
     sameBytes(await zipped(out, 'word/media/'), [small, big]);
     assert.deepEqual(leftIn(dir), [
@@ -1587,6 +1910,54 @@ describe('the real document converter', { skip: realSkip }, () => {
       'images',
       'pic.png',
     ]);
+  });
+
+  test('pictures written as HTML in Markdown go into Word', async () => {
+    const engine = inProcess();
+    const small = png(1, 70);
+    const big = png(64, 90);
+    const { dir, input } = job(
+      'Readme.md',
+      [
+        '# Readme',
+        '',
+        'Inline <img src="pic.png" width="20" alt="one"> here.',
+        '',
+        '<p align="center">',
+        '  <img src="logo.png">',
+        '</p>',
+        '',
+        '<img src="gone.png">',
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(path.join(dir, 'pic.png'), small);
+    writeFileSync(path.join(dir, 'logo.png'), big);
+    const out = path.join(dir, 'Readme.docx');
+    const result = await engine.convert(input, out);
+    assert.deepEqual(result.picturesLeftOut?.left, [
+      { name: 'gone.png', why: 'unreadable' },
+    ]);
+    sameBytes(await zipped(out, 'word/media/'), [small, big]);
+  });
+
+  test('one picture shown 80 times: as many as fit, and said', async () => {
+    const engine = inProcess();
+    // About a megabyte that doesn't compress, so 80 are past the budget.
+    const noisy = noisyPng(600);
+    assert.ok(noisy.length > 1024 * 1024 && noisy.length < 2 * 1024 * 1024);
+    const { dir, input } = job(
+      'Many.md',
+      Array.from({ length: 80 }, (_, n) =>
+        n % 2 === 0 ? '![i](pic.png)\n' : '![i](./pic.png)\n',
+      ).join('\n'),
+    );
+    writeFileSync(path.join(dir, 'pic.png'), noisy);
+    const out = path.join(dir, 'Many.docx');
+    const result = await engine.convert(input, out);
+    assert.equal(result.picturesLeftOut?.tooMuch, true);
+    assert.equal(result.picturesLeftOut?.failed, false);
+    sameBytes(await zipped(out, 'word/media/'), [noisy]);
   });
 
   test('a damaged Word document, said plainly', async () => {

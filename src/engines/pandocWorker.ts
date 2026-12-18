@@ -13,10 +13,11 @@
 //   own sandbox, so it reads nothing but its input and fetches nothing.
 // - The pictures a text document links to are never read by pandoc. Asked
 //   to find them, it reads the document into its own format, and this file
-//   answers the names of the pictures in it. main reads and checks those it
-//   may, and copies them into the folder; this file then puts each into the
-//   document as data, so pandoc, still in its sandbox, writes them into a
-//   kind that holds its pictures.
+//   answers the names of the pictures in it, those of `<img>` tags written
+//   into it as HTML included. main reads and checks those it may, and
+//   copies them into the folder; this file then puts each into the
+//   document as data, as many times as one budget allows, so pandoc,
+//   still in its sandbox, writes them into a kind that holds them.
 // - It sees one folder, the job's, as "/": WebAssembly reaches no other
 //   file, and has no network at all.
 // - Its memory has a ceiling, written into the module itself, and its
@@ -44,6 +45,7 @@ import {
   isDocumentConvertFrom,
   isDocumentConvertTo,
 } from '../../shared/documentFormats';
+import { imgTags } from '../pdf/worker/linked';
 
 /** A picture main put in the conversion's folder for pandoc to write in:
  *  the name the document links it by, the name of its copy, and its
@@ -133,7 +135,8 @@ export type ConvertFailure = 'unreadable' | 'too-big' | 'damaged' | 'failed';
  *  linked by, as written; null if the document was too long to look
  *  through. */
 export type ConvertAnswer =
-  | { type: 'done'; id: number }
+  /** Done; `trimmed` when pictures put in were left out to keep it small. */
+  | { type: 'done'; id: number; trimmed?: true }
   | { type: 'links'; id: number; targets: string[] | null }
   | { type: 'failed'; id: number; code: ConvertFailure };
 
@@ -359,8 +362,9 @@ export class PandocService {
   /** Answers `request`; never throws. */
   async handle(request: ConvertRequest): Promise<ConvertAnswer> {
     try {
+      let trimmed = false;
       if (request.links !== null && request.links !== 'find') {
-        await putPictures(request.folder, request.links);
+        ({ trimmed } = await putPictures(request.folder, request.links));
       }
       await this.convert(request);
       if (request.links === 'find') {
@@ -370,7 +374,7 @@ export class PandocService {
           targets: await findPictures(request.folder),
         };
       }
-      return { type: 'done', id: request.id };
+      return { type: 'done', id: request.id, ...(trimmed && { trimmed }) };
     } catch (error) {
       return {
         type: 'failed',
@@ -513,21 +517,79 @@ const isImage = (node: unknown): node is ImageNode => {
   );
 };
 
-/** Calls `visit` with each Image in `document`, in its order, however
- *  deeply nested: from a list of its own rather than by calling itself,
- *  so a deep document never runs out of stack, and a child at a time, as
- *  a long one's lists have more than a call can be given at once. */
-function eachImage(document: unknown, visit: (image: ImageNode) => void) {
-  const stack: unknown[] = [document];
+/** HTML written as it is into the document, as Markdown keeps an `<img>`
+ *  tag: `{"t":"RawInline","c":["html", text]}`, or a RawBlock. */
+type RawHtml = { t: 'RawInline' | 'RawBlock'; c: [string, string] };
+
+const isRawHtml = (node: unknown): node is RawHtml => {
+  const raw = node as RawHtml;
+  return (
+    (raw.t === 'RawInline' || raw.t === 'RawBlock') &&
+    Array.isArray(raw.c) &&
+    raw.c.length === 2 &&
+    typeof raw.c[0] === 'string' &&
+    /^html/i.test(raw.c[0]) &&
+    typeof raw.c[1] === 'string'
+  );
+};
+
+/** What a picture is linked by, kept within what is answered. */
+const usableTarget = (target: string | undefined): target is string =>
+  target !== undefined &&
+  target.length > 0 &&
+  target.length <= MAX_TARGET_LENGTH &&
+  !target.includes('\0');
+
+/** The `<img>` tags in raw HTML that name a picture, with its name. */
+const rawPictures = (raw: RawHtml) =>
+  imgTags(raw.c[1])
+    .map((attributes) => ({ attributes, src: attributes.get('src')?.trim() }))
+    .filter(
+      (tag): tag is { attributes: ReadonlyMap<string, string>; src: string } =>
+        usableTarget(tag.src),
+    );
+
+/** Calls `visit` with each Image and piece of raw HTML in `document`, in
+ *  its order, however deeply nested, with the list or object holding it
+ *  and its place there, so it can be replaced. Walked from a list of its
+ *  own rather than by calling itself, so a deep document never runs out
+ *  of stack, and a child at a time, as a long one's lists have more than a
+ *  call can be given at once. */
+function eachPicture(
+  document: unknown,
+  visit: (
+    node: ImageNode | RawHtml,
+    holder: Record<string, unknown> | unknown[],
+    key: string | number,
+  ) => void,
+) {
+  const stack: {
+    node: unknown;
+    holder: Record<string, unknown> | unknown[] | null;
+    key: string | number;
+  }[] = [{ node: document, holder: null, key: 0 }];
   while (stack.length > 0) {
-    const node = stack.pop();
+    const { node, holder, key } = stack.pop()!;
     if (typeof node !== 'object' || node === null) continue;
-    if (isImage(node)) visit(node);
+    if (holder && (isImage(node) || isRawHtml(node))) {
+      visit(node, holder, key);
+      if (isRawHtml(node)) continue;
+    }
     // Last first, so they are taken from the list in the document's order.
-    const children = Array.isArray(node) ? node : Object.values(node);
-    for (let at = children.length - 1; at >= 0; at -= 1) {
-      const child: unknown = children[at];
-      if (typeof child === 'object' && child !== null) stack.push(child);
+    if (Array.isArray(node)) {
+      for (let at = node.length - 1; at >= 0; at -= 1) {
+        stack.push({ node: node[at], holder: node, key: at });
+      }
+    } else {
+      const fields = Object.entries(node);
+      for (let at = fields.length - 1; at >= 0; at -= 1) {
+        const [name, child] = fields[at];
+        stack.push({
+          node: child,
+          holder: node as Record<string, unknown>,
+          key: name,
+        });
+      }
     }
   }
 }
@@ -549,23 +611,22 @@ async function readDocument(folder: string): Promise<unknown> {
 }
 
 /** The names the pictures in pandoc's reading of the document are linked
- *  by, as written, each once: at most MAX_LINKED_PICTURES of them, and
- *  none longer than MAX_TARGET_LENGTH. Null if it is too long to look
- *  through. */
-async function findPictures(folder: string): Promise<string[] | null> {
+ *  by, as written, each once, in its order: its pictures', and those of
+ *  the `<img>` tags written into it as HTML. At most MAX_LINKED_PICTURES
+ *  of them, and none longer than MAX_TARGET_LENGTH. Null if it is too
+ *  long to look through. */
+export async function findPictures(folder: string): Promise<string[] | null> {
   const document = await readDocument(folder);
   if (document === null) return null;
   const targets = new Set<string>();
-  eachImage(document, (image) => {
-    const target = image.c[2][0];
-    if (
-      targets.size < MAX_LINKED_PICTURES &&
-      target.length > 0 &&
-      target.length <= MAX_TARGET_LENGTH &&
-      !target.includes('\0')
-    ) {
+  const add = (target: string | undefined) => {
+    if (targets.size < MAX_LINKED_PICTURES && usableTarget(target)) {
       targets.add(target);
     }
+  };
+  eachPicture(document, (node) => {
+    if (isImage(node)) add(node.c[2][0]);
+    else for (const { src } of rawPictures(node)) add(src);
   });
   return [...targets];
 }
@@ -573,16 +634,49 @@ async function findPictures(folder: string): Promise<string[] | null> {
 /** The most bytes one picture put into a document may have. */
 export const MAX_LINKED_PICTURE_BYTES = 32 * 1024 * 1024;
 
+/** The most bytes of pictures put into one document, counted each time a
+ *  picture is shown: each is put in as text, a third bigger, and the
+ *  converter's memory has a ceiling. */
+export const MAX_LINKED_BYTES = 64 * 1024 * 1024;
+
+/** An `<img>` tag as a picture of pandoc's own: its size, words and title
+ *  kept, its target the data put in. */
+function imageOf(attributes: ReadonlyMap<string, string>, target: string) {
+  const sizes: [string, string][] = [];
+  for (const name of ['width', 'height']) {
+    const value = attributes.get(name)?.trim();
+    if (value && /^[0-9.]+(px|%|cm|mm|in|pt|em)?$/i.test(value)) {
+      sizes.push([name, value]);
+    }
+  }
+  const alt = attributes.get('alt')?.trim() ?? '';
+  return {
+    t: 'Image',
+    c: [
+      ['', [], sizes],
+      alt ? [{ t: 'Str', c: alt }] : [],
+      [target, attributes.get('title') ?? ''],
+    ],
+  };
+}
+
 /**
  * Writes pandoc's reading of the document in `folder` again, as the file
  * it then converts, with each picture `linked` names put in as data in
- * place of its link. A picture's copy that is gone, or isn't a file, is
- * left as it was linked, which pandoc leaves out.
+ * place of its link, and each `<img>` written as HTML that names one made
+ * a picture of pandoc's own, as HTML is left out of the kinds that hold
+ * their pictures. Every time a picture is shown counts against one
+ * budget of MAX_LINKED_BYTES; past it, the rest are left linked, which
+ * pandoc leaves out, as is a picture whose copy is gone or isn't a file.
+ * Says whether any were left out for the budget.
  */
-async function putPictures(folder: string, linked: LinkedPicture[]) {
+export async function putPictures(
+  folder: string,
+  linked: LinkedPicture[],
+): Promise<{ trimmed: boolean }> {
   const document = await readDocument(folder);
   if (document === null) throw new Failure('failed');
-  const data = new Map<string, string>();
+  const data = new Map<string, { uri: string; bytes: number }>();
   for (const picture of linked) {
     const bytes = await readInFolder(
       folder,
@@ -590,23 +684,60 @@ async function putPictures(folder: string, linked: LinkedPicture[]) {
       MAX_LINKED_PICTURE_BYTES,
     );
     if (bytes) {
-      data.set(
-        picture.target,
-        `data:${picture.type};base64,${bytes.toString('base64')}`,
-      );
+      data.set(picture.target, {
+        uri: `data:${picture.type};base64,${bytes.toString('base64')}`,
+        bytes: bytes.length,
+      });
     }
   }
-  eachImage(document, (image) => {
-    const put = data.get(image.c[2][0]);
-    if (put !== undefined) image.c[2][0] = put;
+  let room = MAX_LINKED_BYTES;
+  let trimmed = false;
+  /** The data for `target`, if it was brought and there is room. */
+  const take = (target: string) => {
+    const put = data.get(target);
+    if (!put) return null;
+    if (put.bytes > room) {
+      trimmed = true;
+      return null;
+    }
+    room -= put.bytes;
+    return put.uri;
+  };
+  eachPicture(document, (node, holder, key) => {
+    if (isImage(node)) {
+      const uri = take(node.c[2][0]);
+      if (uri !== null) node.c[2][0] = uri;
+      return;
+    }
+    const images = rawPictures(node).flatMap(({ attributes, src }) => {
+      const uri = take(src);
+      return uri === null ? [] : [imageOf(attributes, uri)];
+    });
+    if (images.length === 0) return;
+    // In place of the HTML, which Word and the others leave out: whole
+    // when it is only tags, as `<p align="center"><img …></p>` is; after
+    // it, kept, when it holds words too, which EPUB keeps.
+    const pictures = { t: 'Plain', c: images };
+    const put =
+      node.t === 'RawInline'
+        ? { t: 'Span', c: [['', [], []], images] }
+        : node.c[1].replace(/<[^>]*>/g, '').trim() === ''
+          ? pictures
+          : {
+              t: 'Div',
+              c: [
+                ['', [], []],
+                [node, pictures],
+              ],
+            };
+    (holder as Record<string | number, unknown>)[key] = put;
   });
   await writeFile(
     path.join(folder, LINKED_DOCUMENT),
     JSON.stringify(document),
-    {
-      flag: 'wx',
-    },
+    { flag: 'wx' },
   );
+  return { trimmed };
 }
 
 /** A failure of a known kind. */

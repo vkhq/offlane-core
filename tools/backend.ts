@@ -973,6 +973,7 @@ export {
   type ConvertDocumentResult,
   convertDocument,
 } from '../src/engines/pandoc';
+export type { LeftOutWhy } from '../src/engines/linkedPictures';
 export {
   type DocumentConvertFrom,
   documentConvertKind,

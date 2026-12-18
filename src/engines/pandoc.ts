@@ -21,8 +21,10 @@
 // links to (Markdown's, a web page's) are brought in first for a kind that
 // holds its pictures, such as Word: pandoc reads the document and says
 // which it links to, those that may be are copied into the folder (see
-// linkedPictures.ts), and the worker puts them in as it converts. Those
-// that couldn't be are named, for the person to be told.
+// linkedPictures.ts), and the worker puts them in as it converts, as
+// many as one budget allows. Those that couldn't be are named, for the
+// person to be told; and if either step fails, the document is made
+// without them, and that is said, rather than not made at all.
 //
 // One conversion runs at a time in the whole core, in the same line as
 // the Office document converter's (documents.ts): each can take gigabytes.
@@ -60,7 +62,11 @@ import { decodeDocument } from '../../shared/text/detect';
 import { inside } from '../toolkits/installer';
 import { Turns, sharedTurns } from './documents';
 import { EngineError } from './index';
-import { bringPictures, mayLinkPictures } from './linkedPictures';
+import {
+  type LeftOutPicture,
+  bringPictures,
+  mayLinkPictures,
+} from './linkedPictures';
 import {
   type ConvertAnswer,
   type ConvertRequest,
@@ -203,13 +209,17 @@ export type ConvertDocumentOptions = {
 /** The pictures a document links to that weren't put into what it was
  *  made into. */
 export type PicturesLeftOut = {
-  /** The names of the files of those that couldn't be read, or weren't
-   *  to be. */
-  missing: string[];
+  /** Those that couldn't be brought in, by their files' names, and why,
+   *  in the document's order. */
+  left: LeftOutPicture[];
   /** Whether any were on the web, which is never reached. */
   web: boolean;
+  /** Whether any were left out to keep the document small. */
+  tooMuch: boolean;
   /** Whether the document was too long for them to be looked for. */
   notLooked: boolean;
+  /** Whether bringing them in failed, so it was made without them. */
+  failed: boolean;
 };
 
 /** What a conversion made besides its file. */
@@ -561,8 +571,17 @@ export class PandocConverter {
 
       const memoryMiB = this.deps.memoryMiB ?? MEMORY_MIB;
       let links: ConvertRequest['links'] = null;
-      let leftOut: PicturesLeftOut | undefined;
+      const leftOut: PicturesLeftOut = {
+        left: [],
+        web: false,
+        tooMuch: false,
+        notLooked: false,
+        failed: false,
+      };
       if (linksPictures) {
+        // A look that fails (a document whose reading takes more memory
+        // than the document made would) leaves its pictures out, said, and
+        // the document is converted as it is.
         const answer = await this.send(
           {
             type: 'convert',
@@ -578,23 +597,23 @@ export class PandocConverter {
           },
           size,
           signal,
-        );
+        ).catch((error: unknown) => {
+          if (!this.withoutPictures(error, signal)) throw error;
+          leftOut.failed = true;
+          return null;
+        });
         if (signal?.aborted) throw cancelled();
-        const targets = answer.type === 'links' ? answer.targets : null;
-        if (targets === null) {
-          leftOut = { missing: [], web: false, notLooked: true };
-        } else if (targets.length > 0) {
+        const targets = answer?.type === 'links' ? answer.targets : null;
+        if (answer && targets === null) {
+          leftOut.notLooked = true;
+        } else if (targets && targets.length > 0) {
           // Resolved from where the document is, as the person gave it.
           const brought = await bringPictures(targets, input, work, signal);
           if (signal?.aborted) throw cancelled();
           if (brought.linked.length > 0) links = brought.linked;
-          if (brought.missing.length > 0 || brought.web) {
-            leftOut = {
-              missing: brought.missing,
-              web: brought.web,
-              notLooked: false,
-            };
-          }
+          leftOut.left = brought.left;
+          leftOut.web = brought.web;
+          leftOut.tooMuch = brought.tooMuch;
         }
       }
 
@@ -611,23 +630,40 @@ export class PandocConverter {
         to === 'html'
           ? Array.from(path.parse(out).name).slice(0, 200).join('')
           : null;
-      await this.send(
-        {
-          type: 'convert',
-          id: this.nextId++,
-          wasm,
-          folder: work,
-          from,
-          to,
-          pictures,
-          title: title || null,
-          memoryMiB,
-          links,
-        },
-        size,
-        signal,
-      );
+      const folder = work;
+      const convert = (put: ConvertRequest['links']) =>
+        this.send(
+          {
+            type: 'convert',
+            id: this.nextId++,
+            wasm,
+            folder,
+            from,
+            to,
+            pictures,
+            title: title || null,
+            memoryMiB,
+            links: put,
+          },
+          size,
+          signal,
+        );
+      const done = await convert(links).catch(async (error: unknown) => {
+        // With its pictures it failed: made again without them, and said,
+        // rather than not made at all. What the first run left is taken
+        // away first, so none of it is taken for the second's.
+        if (links === null || !this.withoutPictures(error, signal)) {
+          throw error;
+        }
+        leftOut.failed = true;
+        await rm(path.join(folder, outputName(to)), {
+          recursive: true,
+          force: true,
+        });
+        return convert(null);
+      });
       if (signal?.aborted) throw cancelled();
+      if (done.type === 'done' && done.trimmed) leftOut.tooMuch = true;
 
       const made = path.join(work, outputName(to));
       // Opened once, without following a link: what is checked is what is
@@ -682,9 +718,15 @@ export class PandocConverter {
       } finally {
         await output.close().catch(() => {});
       }
+      const anyLeftOut =
+        leftOut.left.length > 0 ||
+        leftOut.web ||
+        leftOut.tooMuch ||
+        leftOut.notLooked ||
+        leftOut.failed;
       return {
         pictures: picturesPlaced,
-        ...(leftOut && { picturesLeftOut: leftOut }),
+        ...(anyLeftOut && { picturesLeftOut: leftOut }),
       };
     } catch (error) {
       for (const one of placed) {
@@ -700,6 +742,21 @@ export class PandocConverter {
         await rm(work, { recursive: true, force: true }).catch(() => {});
       done();
     }
+  }
+
+  /** Whether a run that bringing pictures in added, or that put them in,
+   *  failed so that the document may still be made without them: it
+   *  couldn't be read, needed too much memory, or failed or stopped part
+   *  way. Not one cancelled, too slow, or of a program not as
+   *  downloaded. */
+  private withoutPictures(error: unknown, signal?: AbortSignal): boolean {
+    return (
+      !signal?.aborted &&
+      error instanceof ConvertDocumentError &&
+      (error.code === 'unreadable' ||
+        error.code === 'too-big' ||
+        (error.code === 'failed' && error.message !== WORDS.damaged))
+    );
   }
 
   /** Has the worker do `request`; settles once it has answered, or has
@@ -903,7 +960,13 @@ function checkAnswer(
       ? { type: 'links', id: answer.id, targets }
       : null;
   }
-  if (answer.type === 'done') return answer;
+  if (answer.type === 'done') {
+    // Only a run with pictures put in may have left some out.
+    if (answer.trimmed === undefined) return { type: 'done', id: answer.id };
+    return answer.trimmed === true && Array.isArray(request.links)
+      ? { type: 'done', id: answer.id, trimmed: true }
+      : null;
+  }
   return failure(answer);
 }
 

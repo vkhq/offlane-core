@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   type ConvertDocumentResult,
   type DocumentConvertFrom,
+  type LeftOutWhy,
   convertDocument,
   defineHandler,
   documentConvertKind,
@@ -78,20 +79,47 @@ export const picturesBeside = (folder: string) =>
 /** The most pictures named in a note; the rest are counted. */
 const NAMED_PICTURES = 5;
 
-/** Said of the pictures a document links to that couldn't be read, by
- *  their files' names. */
-export function picturesMissing(names: readonly string[]): string {
+/** What is said of pictures left out for each reason: of one, and of
+ *  several. */
+const LEFT_OUT: Record<LeftOutWhy, [string, string]> = {
+  unreadable: ['couldn’t be read', 'couldn’t be read'],
+  'not-picture': ['isn’t a picture', 'aren’t pictures'],
+  outside: [
+    'is outside the document’s folder',
+    'are outside the document’s folder',
+  ],
+  hidden: [
+    'is in a hidden or Library folder',
+    'are in hidden or Library folders',
+  ],
+};
+
+/** Said of the pictures a document links to that were left out for
+ *  `why`, by their files' names: a few named, the rest counted. */
+export function picturesLeftOut(
+  why: LeftOutWhy,
+  names: readonly string[],
+): string {
   const quoted = names.slice(0, NAMED_PICTURES).map((name) => `“${name}”`);
   const more = names.length - quoted.length;
-  if (names.length === 1) {
-    return `The picture ${quoted[0]} couldn’t be read, so it’s left out.`;
-  }
+  const [one, several] = LEFT_OUT[why];
+  if (names.length === 1) return `${quoted[0]} ${one}, so it was left out.`;
   const list =
     more > 0
       ? `${quoted.join(', ')} and ${more} more`
       : `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}`;
-  return `These pictures couldn’t be read, so they’re left out: ${list}.`;
+  return `${list} ${several}, so they were left out.`;
 }
+
+/** Said of a document with more pictures, or bigger ones, than are put
+ *  into one. */
+export const PICTURES_TOO_MUCH =
+  'Some pictures were left out to keep the file small.';
+
+/** Said of a document whose pictures couldn't be brought in, so it was
+ *  made without them. */
+export const PICTURES_FAILED =
+  'Its pictures couldn’t be brought in, so they were left out.';
 
 /** Said of a document that links to pictures on the web. */
 export const PICTURES_ON_WEB =
@@ -193,10 +221,15 @@ function notesFor(
   else if (LAID_OUT.includes(from)) notes.push(PAGE_DESIGN);
   if (from === 'tex') notes.push(LATEX_AS_TEXT);
   if (pictures) notes.push(picturesBeside(path.basename(pictures)));
+  if (leftOut?.failed) notes.push(PICTURES_FAILED);
   if (leftOut?.notLooked) notes.push(PICTURES_NOT_LOOKED);
-  if (leftOut && leftOut.missing.length > 0) {
-    notes.push(picturesMissing(leftOut.missing));
+  for (const why of Object.keys(LEFT_OUT) as LeftOutWhy[]) {
+    const names = (leftOut?.left ?? [])
+      .filter((picture) => picture.why === why)
+      .map((picture) => picture.name);
+    if (names.length > 0) notes.push(picturesLeftOut(why, names));
   }
+  if (leftOut?.tooMuch) notes.push(PICTURES_TOO_MUCH);
   if (leftOut?.web) notes.push(PICTURES_ON_WEB);
   return notes;
 }
@@ -208,8 +241,8 @@ function notesFor(
  * text, notebooks, reStructuredText, Org and LaTeX are read; the first
  * seven are made. Pictures stay inside the formats that hold them, and go
  * in a folder beside HTML and Markdown; those a text document links to
- * are brought into the formats that hold them, and any that couldn't be
- * read are named in its note. What can't come with it (a page's
+ * are brought into the formats that hold them, from the document's own
+ * folder, and any left out are named in its note, with why. What can't come with it (a page's
  * design, LaTeX typeset) is said in its note. A file named as a document
  * that is really a PDF, a picture or an older Office document, one locked
  * with a password, or an empty one, is told so plainly before any work.
