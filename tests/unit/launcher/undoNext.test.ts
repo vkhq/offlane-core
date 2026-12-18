@@ -222,7 +222,7 @@ describe('what ⌘Z would undo now', () => {
     assert.deepEqual(next(), NOTHING);
   });
 
-  test('a run whose files changed since is said, and ⌘Z then says nothing could be undone', async () => {
+  test('a run whose files changed since is said, and ⌘Z then says what it left', async () => {
     const { next, undo, run, clock, files, trashed } = setUp();
     const ended = clock.now;
     const runId = run('/in/a.mov');
@@ -234,10 +234,7 @@ describe('what ⌘Z would undo now', () => {
     });
     const said = { what: 'run', runId, until: ended + UNDO_KEY_MS };
     assert.deepEqual(next(), said);
-    assert.equal(
-      await undo(),
-      'Nothing could be undone. It was changed since, or not the run’s',
-    );
+    assert.equal(await undo(), 'Left 1 file: changed since, or not the run’s');
     assert.deepEqual(trashed, []);
     // Left as it was: ⌘Z still means it, for the rest of its window.
     assert.deepEqual(next(), said);

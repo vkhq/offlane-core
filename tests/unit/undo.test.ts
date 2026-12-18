@@ -63,7 +63,7 @@ describe('what Undo may move to the Trash', () => {
     assert.equal(undoNote(0, 0), 'Nothing to undo');
     assert.equal(
       undoNote(0, 2),
-      'Nothing could be undone. They were changed since, or not the run’s',
+      'Left 2 files: changed since, or not the run’s',
     );
   });
 });
@@ -260,7 +260,7 @@ describe('Undo', () => {
     run(['/elsewhere/a.mov'], 1);
     assert.equal(
       await quick.undoLatest(),
-      'Nothing could be undone. It was changed since, or not the run’s',
+      'Left 1 file: changed since, or not the run’s',
     );
     assert.deepEqual(trashed, []);
   });
@@ -275,7 +275,7 @@ describe('Undo', () => {
     run(['/out/a-muted.mov'], 1);
     assert.equal(
       await quick.undoRow(`run:${first}`),
-      'Nothing could be undone. It was changed since, or not the run’s',
+      'Left 1 file: changed since, or not the run’s',
     );
     assert.deepEqual(trashed, []);
   });

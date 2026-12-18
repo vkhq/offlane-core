@@ -83,15 +83,12 @@ export function undoPlan({
   return { trash, left };
 }
 
-/** What Undo says it did: "Moved 5 files to the Trash", and what it left;
- *  plainly that nothing was undone where nothing could be moved. */
+/** What Undo says it did: "Moved 5 files to the Trash", and what it left. */
 export function undoNote(moved: number, left: number): string {
   const files = (count: number) => (count === 1 ? '1 file' : `${count} files`);
   if (moved === 0 && left === 0) return 'Nothing to undo';
-  if (moved === 0) {
-    const what = left === 1 ? 'It was' : 'They were';
-    return `Nothing could be undone. ${what} changed since, or not the run’s`;
-  }
+  if (moved === 0)
+    return `Left ${files(left)}: changed since, or not the run’s`;
   const said = `Moved ${files(moved)} to the Trash`;
   return left > 0 ? `${said}. Left ${files(left)} changed since` : said;
 }
