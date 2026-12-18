@@ -36,8 +36,12 @@ export type Effect =
   | { kind: 'keepOpen' }
   /** A short note in the panel, if it shows. */
   | { kind: 'toast'; text: string }
-  /** Shows the panel with a view in it, for a hotkey's item. */
-  | { kind: 'pushView'; viewId: string; view: LauncherView }
+  /** Shows the panel with a view in it, for a hotkey's item or one shown
+   *  by its id. With `press`, a form's button is pressed as it shows, as
+   *  the person would press it (`launcher.formTool`): a quicklink's folder
+   *  button, for a folder to be chosen at once. A face that doesn't know
+   *  the button shows the form as it is. */
+  | { kind: 'pushView'; viewId: string; view: LauncherView; press?: string }
   /** Opens a web link (or another app's), or a file or folder; with `app`,
    *  in that app. A file that can't be opened fails the effect. */
   | { kind: 'open'; url: string; app?: string }

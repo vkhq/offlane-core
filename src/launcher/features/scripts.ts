@@ -627,6 +627,17 @@ export class ScriptCommands {
     return this.handed.has(itemId) && this.byItem(itemId) !== undefined;
   }
 
+  /** A script's own row, by its item id, handed out so it can be acted on
+   *  as one found is; null if no script listed has that id. A row offered
+   *  for what was typed is never one: it needs something typed. */
+  row(itemId: string): LauncherItem | null {
+    const id = scriptIdOf(itemId);
+    const script = id === null ? undefined : this.scripts.get(id);
+    if (!script) return null;
+    this.handed.add(itemId);
+    return this.item(script);
+  }
+
   /** Lets a script's hotkey act on it as on one handed out. */
   admit(itemId: string): void {
     if (this.byItem(itemId)) this.handed.add(itemId);

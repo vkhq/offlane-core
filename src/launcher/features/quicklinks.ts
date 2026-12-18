@@ -118,6 +118,9 @@ export interface QuicklinkDeps {
 /** Where a run came from: a press in the panel, a hotkey or a link. */
 export type RunFrom = 'panel' | 'hotkey' | 'link';
 
+/** The form's button that has a file or folder chosen for the link. */
+export const FOLDER_BUTTON = 'file';
+
 /** The choice that keeps an app that isn't installed any more. */
 const KEEP = 'keep';
 
@@ -397,7 +400,10 @@ export class Quicklinks {
 
   /** The form that makes one, starting from `start` if given, or changes
    *  the one with `id`. */
-  form(id?: string, start?: { template: string; alias: string }): RunResult {
+  form(
+    id?: string,
+    start?: { template: string; alias: string },
+  ): Extract<RunResult, { kind: 'push' }> {
     const link = id === undefined ? undefined : this.need(id);
     const { views, store } = this.deps;
     if (!link && store.quicklinks().length >= MAX_QUICKLINKS) {
@@ -484,7 +490,7 @@ export class Quicklinks {
               title: 'Quicklinks Guide',
               markdown: GUIDE,
             }),
-          file: async () => {
+          [FOLDER_BUTTON]: async () => {
             const file = await this.deps.chooseFile();
             // As a link, whose own braces can't be taken for placeholders.
             return file
