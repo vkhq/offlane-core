@@ -234,6 +234,12 @@ export interface NativeSection {
   items: LauncherItem[];
 }
 
+/** The `seq` (or, for `launcher.search`, the `requestId`) of an answer to
+ *  a search that was superseded: below 0, so lower than any `seq` a face
+ *  can send (a negative one is refused) and any id of a page that counts
+ *  its requests up from 0. */
+export const SUPERSEDED_ID = -1;
+
 /**
  * The launcher's search answered as a face draws it, deciding nothing
  * itself. Part 0 answers `launcher.native.search`; later parts (files found)
@@ -241,9 +247,12 @@ export interface NativeSection {
  * higher `part`, the last with `done`. A part for an older `seq`, or a lower
  * part after a higher one, is to be dropped.
  *
- * A search a later one took the place of stops where it is and answers
- * with `superseded`, no rows and `done`: that answer is to be dropped too,
- * never drawn, and no part follows it.
+ * A search a later one of the same connection took the place of (or that
+ * connection's `launcher.cancel`) stops where it is and answers with
+ * `superseded`, no rows, `done` and `seq` SUPERSEDED_ID: that answer is to
+ * be dropped too, never drawn, and no part follows it. Its `seq` is lower
+ * than any a face sends, so a face that drops older seqs drops it even
+ * without knowing `superseded`.
  */
 export interface NativeSearchAnswer {
   seq: number;
@@ -296,10 +305,11 @@ export interface NativeSearchAnswer {
 export interface LauncherMethods {
   // What the page asks each time it shows, and as it is used.
   'launcher.state': { params: undefined; result: LauncherState };
-  /** A new search for each key: a later one, or `launcher.cancel`, takes
-   *  this one's place, and it answers `superseded` with nothing found. */
+  /** A new search for each key: a later one on the same connection, or
+   *  its `launcher.cancel`, takes this one's place, and it answers
+   *  `superseded`, with nothing found and `requestId` SUPERSEDED_ID. */
   'launcher.search': { params: SearchRequest; result: SearchResponse };
-  /** Stops the search under way, main search and files. */
+  /** Stops this connection's search under way, main search and files. */
   'launcher.cancel': { params: undefined; result: void };
   /** Something typed was searched and used, kept for ↑. */
   'launcher.searched': { params: { text: string }; result: void };

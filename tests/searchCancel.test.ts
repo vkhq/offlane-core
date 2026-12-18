@@ -16,7 +16,10 @@ import {
   type BenchCore,
   startBenchCore,
 } from '../scripts/core-bench';
-import type { NativeSearchAnswer } from '../shared/core/launcherApi';
+import {
+  type NativeSearchAnswer,
+  SUPERSEDED_ID,
+} from '../shared/core/launcherApi';
 import type { SearchResponse } from '../shared/launcher/types';
 import type { CoreClient } from '../src/client/client';
 
@@ -92,6 +95,9 @@ describe('a search that a later one takes the place of', () => {
       // the same as when it came alone.
       assert.equal(dropped.superseded, true);
       assert.equal(dropped.done, true);
+      // Lower than any seq a face sends, so a face that doesn't know
+      // `superseded` drops it as older all the same.
+      assert.equal(dropped.seq, SUPERSEDED_ID);
       assert.deepEqual(dropped.sections, []);
       assert.equal(kept.superseded, undefined);
       assert.deepEqual(rowsOf(kept), rowsOf(lone));
@@ -143,18 +149,55 @@ describe('a search that a later one takes the place of', () => {
       query: 'bx',
     });
     const dropped = await first;
-    assert.deepEqual(dropped, { requestId: 101, items: [], superseded: true });
+    assert.deepEqual(dropped, {
+      requestId: SUPERSEDED_ID,
+      items: [],
+      superseded: true,
+    });
     assert.equal(next.superseded, undefined);
     assert.ok(next.items.length > 0);
   });
 
-  test('cancelling stops the search under way', async () => {
-    const first = client.call<SearchResponse>('launcher.search', {
-      requestId: 201,
-      query: 'studio',
-    });
+  test('cancelling stops the search under way, with a seq no face sent', async () => {
+    const first = ask('studio');
     await sleep(1);
     await client.call('launcher.cancel');
-    assert.equal((await first).superseded, true);
+    const dropped = await first;
+    assert.equal(dropped.superseded, true);
+    // The face's newest seq was this search's own: an answer carrying it
+    // would be drawn, empty, by a face that doesn't know `superseded`.
+    assert.ok(dropped.seq < 0);
+  });
+
+  test('one connection’s search never takes the place of another’s', async () => {
+    const other = await appClient(bench.socket, bench.dev);
+    try {
+      const mine = ask('studio');
+      await sleep(1);
+      const theirs = other.call<NativeSearchAnswer>('launcher.native.search', {
+        text: 'bx',
+        seq: 1,
+      });
+      const [kept, also] = await Promise.all([mine, theirs]);
+      assert.equal(kept.superseded, undefined);
+      assert.ok(kept.sections.length > 0);
+      assert.equal(also.superseded, undefined);
+    } finally {
+      other.close();
+    }
+  });
+
+  test('one connection’s cancel never ends another’s search', async () => {
+    const other = await appClient(bench.socket, bench.dev);
+    try {
+      const mine = ask('studio');
+      await sleep(1);
+      await other.call('launcher.cancel');
+      const kept = await mine;
+      assert.equal(kept.superseded, undefined);
+      assert.ok(kept.sections.length > 0);
+    } finally {
+      other.close();
+    }
   });
 });

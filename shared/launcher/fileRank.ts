@@ -150,11 +150,33 @@ export function rankFiles<File extends FileCandidate>(
   candidates: readonly File[],
   options: RankOptions = {},
 ): File[] {
+  const steps = rankFilesSteps(text, candidates, options);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** How many candidates rankFilesSteps looks at between two of its stops. */
+export const FILE_RANK_STEP = 256;
+
+/**
+ * rankFiles() in steps: it stops (yields) after each FILE_RANK_STEP
+ * candidates, so a search no longer wanted can be left part way. Run to
+ * its end, it gives what rankFiles() gives.
+ */
+export function* rankFilesSteps<File extends FileCandidate>(
+  text: string,
+  candidates: readonly File[],
+  options: RankOptions = {},
+): Generator<void, File[], void> {
   const words = queryWords(text);
   const phrase = words.join(' ');
   const seen = new Set<string>();
   const scored: { file: File; tier: number; opened: number }[] = [];
-  for (const file of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    if (i > 0 && i % FILE_RANK_STEP === 0) yield;
+    const file = candidates[i];
     if (seen.has(file.path)) continue;
     seen.add(file.path);
     const tier = tierOf(

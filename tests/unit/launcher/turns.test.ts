@@ -12,6 +12,13 @@ import {
   rankScored,
   rankScoredSteps,
 } from '../../../shared/launcher/rank';
+import {
+  FILE_RANK_STEP,
+  type FileCandidate,
+  foldName,
+  rankFiles,
+  rankFilesSteps,
+} from '../../../shared/launcher/fileRank';
 import type { LauncherItem } from '../../../shared/launcher/types';
 import {
   nextTurn,
@@ -148,5 +155,37 @@ describe('ranking in steps', () => {
     let stops = 0;
     while (!steps.next().done) stops += 1;
     assert.equal(stops, Math.ceil(items.length / RANK_STEP) - 1);
+  });
+});
+
+describe('ranking files in steps', () => {
+  const files: FileCandidate[] = Array.from({ length: 1500 }, (_, i) => {
+    const name = `${['report', 'plan', 'notes'][i % 3]} ${i % 40}.txt`;
+    return {
+      path: `/Users/me/${i % 7}/${name}`,
+      name,
+      key: foldName(name),
+      dir: `/Users/me/${i % 7}`,
+      folder: false,
+      mtime: (i * 7919) % 1000,
+    };
+  });
+
+  test('gives what ranking at once gives, and stops once each FILE_RANK_STEP', () => {
+    for (const query of ['report', 'plan 3', 'notes 1', 'zz']) {
+      const options = {
+        base: '/Users/me',
+        opened: (p: string) => p.length % 3,
+      };
+      const steps = rankFilesSteps(query, files, options);
+      let stops = 0;
+      let step = steps.next();
+      while (!step.done) {
+        stops += 1;
+        step = steps.next();
+      }
+      assert.deepEqual(step.value, rankFiles(query, files, options), query);
+      assert.equal(stops, Math.ceil(files.length / FILE_RANK_STEP) - 1);
+    }
   });
 });

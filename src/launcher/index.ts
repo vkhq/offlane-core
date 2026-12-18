@@ -1125,19 +1125,27 @@ export interface LauncherService {
   /**
    * Searches as `search` does, then gives what it found to `answer`, but
    * gives way: the process reads what comes in between the search's
-   * sources, and once a later `searchLatest` or `cancelSearch` has begun,
-   * or `signal` aborts, it stops there and resolves to null, with nothing
+   * sources, and once a later `searchLatest` or `cancelSearch` of the same
+   * connection has begun, or `signal` aborts, it stops there and resolves to null, with nothing
    * more done. For the last search, the answer is the one `search` gives.
    */
   searchLatest<T>(
     request: unknown,
     answer: (found: SearchResponse) => T,
-    options?: { trace?: SearchTrace; signal?: AbortSignal },
+    options?: {
+      trace?: SearchTrace;
+      signal?: AbortSignal;
+      /** Whose search this is: only that connection's next search, or
+       *  its cancel, takes its place. */
+      connection?: string;
+    },
   ): Promise<T | null>;
   /** A trace for a search of `query`, beginning now (see trace.ts): one
    *  that times nothing unless the trace is turned on. */
   traceSearch(query: string, traceId?: string): SearchTrace;
-  cancelSearch(): void;
+  /** Stops the search under way of `connection`, main search and files;
+   *  without one named, every search. */
+  cancelSearch(connection?: string): void;
   /** Forgets the views open and stops the search under way, for a client
    *  that used them and went; nothing else it keeps is touched. */
   dropViews(): void;
@@ -5721,20 +5729,26 @@ export function createLauncherService(
    * tools; each is kept in the item cache. In the files view, files take
    * longer, and follow with `launcher:results`. Each part is timed by
    * `trace`. Its steps stop between sources (see turns.ts), so a search
-   * that a later one took the place of ends there. A files search is
-   * begun by `lookForFiles`, at once or with the answer, so that what it
-   * finds always follows the answer, as it did when nothing stopped.
+   * that a later one took the place of ends there. What it does to files
+   * (a files search begun, or the one under way ended) is done by
+   * `lookForFiles`, at once or with the answer: a search that never
+   * answers touches no files search, and what one finds always follows
+   * the answer, as it did when nothing stopped. `owner` is the connection
+   * that asked, if any, whose files search it begins.
    */
   function* mainSearch(
     { requestId, query, kinds }: SearchRequest,
     trace: SearchTrace,
     lookForFiles: (begin: () => void) => void,
+    owner?: string,
   ): Steps<SearchResponse> {
     // For a tool picked first: its files only, those Offlane made lately
     // first, and no apps.
     if (kinds) {
       lookForFiles(() =>
-        trace.time('files', () => files.search({ requestId, query, kinds })),
+        trace.time('files', () =>
+          files.search({ requestId, query, kinds }, false, owner),
+        ),
       );
       return {
         requestId,
@@ -5753,33 +5767,33 @@ export function createLauncherService(
     // waits for files before offering the rows for what was typed offers
     // them with the first answer.
     const access = scope === 'files' ? fileAccess.view() : null;
-    if (access) {
-      // Until the person has said whether Offlane may list their files,
-      // the view that asks is shown in place of the files view, and
-      // nothing is looked for.
-      files.cancel();
-      publish(LAUNCHER_IPC.results, {
-        requestId,
-        source: 'file',
-        items: [],
-        done: true,
-        access,
-      } satisfies ResultsChunk);
-    } else if (scope === 'files') {
-      lookForFiles(() =>
+    lookForFiles(() => {
+      if (access) {
+        // Until the person has said whether Offlane may list their files,
+        // the view that asks is shown in place of the files view, and
+        // nothing is looked for.
+        files.cancel();
+        publish(LAUNCHER_IPC.results, {
+          requestId,
+          source: 'file',
+          items: [],
+          done: true,
+          access,
+        } satisfies ResultsChunk);
+      } else if (scope === 'files') {
         trace.time('files', () =>
-          files.search({ requestId, query: text }, true),
-        ),
-      );
-    } else {
-      files.cancel();
-      publish(LAUNCHER_IPC.results, {
-        requestId,
-        source: 'file',
-        items: [],
-        done: true,
-      } satisfies ResultsChunk);
-    }
+          files.search({ requestId, query: text }, true, owner),
+        );
+      } else {
+        files.cancel();
+        publish(LAUNCHER_IPC.results, {
+          requestId,
+          source: 'file',
+          items: [],
+          done: true,
+        } satisfies ResultsChunk);
+      }
+    });
     // Not those a run that ended lately made: its own row offers them.
     const madeFiles = query.trim()
       ? new Set<string>()
@@ -5923,9 +5937,13 @@ export function createLauncherService(
     };
   }
 
-  /** How many searches have begun as the launcher asks them, or been
-   *  cancelled: one under way that isn't the last is no longer wanted. */
+  /** How many searches have begun as the launcher asks them: each one's
+   *  number, never used again. */
   let searchesBegun = 0;
+  /** The number of the last search each connection began, while it is
+   *  under way: one of that connection's that isn't it is no longer
+   *  wanted. Another connection's searches are never touched. */
+  const latestSearch = new Map<string, number>();
 
   /** Told each time the panel has hidden (see onHidden). */
   const hiddenListeners = new Set<() => void>();
@@ -6166,20 +6184,30 @@ export function createLauncherService(
     // Main search as the launcher asks it, a new one for each key: the
     // newest takes the place of any under way, which ends at its next stop
     // and answers nothing.
-    searchLatest: async (request, answer, { trace: given, signal } = {}) => {
+    searchLatest: async (
+      request,
+      answer,
+      { trace: given, signal, connection = '' } = {},
+    ) => {
       const checked = checkSearch(request);
       const mine = ++searchesBegun;
-      // Files an earlier search is still looking for are for a query no
-      // longer typed.
-      files.cancel();
+      latestSearch.set(connection, mine);
+      // Files this connection's earlier search is still looking for are
+      // for a query no longer typed; another connection's go on.
+      files.cancel(connection);
       const trace = given ?? tracer.start(checked.query, checked.traceId);
-      // Files are looked for only once this search is the one answered,
-      // just before its answer: one superseded never begins.
+      // Files are looked for, or a files search ended, only once this
+      // search is the one answered, just before its answer.
       let lookForFiles = () => {};
       function* steps() {
-        const found = yield* mainSearch(checked, trace, (begin) => {
-          lookForFiles = begin;
-        });
+        const found = yield* mainSearch(
+          checked,
+          trace,
+          (begin) => {
+            lookForFiles = begin;
+          },
+          connection,
+        );
         yield;
         lookForFiles();
         return answer(found);
@@ -6187,17 +6215,23 @@ export function createLauncherService(
       try {
         return await runInTurns(
           steps(),
-          () => mine !== searchesBegun || signal?.aborted === true,
+          () =>
+            latestSearch.get(connection) !== mine || signal?.aborted === true,
         );
       } finally {
+        if (latestSearch.get(connection) === mine) {
+          latestSearch.delete(connection);
+        }
         if (!given) trace.sent();
       }
     },
     traceSearch: (query, traceId) => tracer.start(query, traceId),
-    cancelSearch: () => {
-      // A main search under way ends too, at its next stop.
-      searchesBegun += 1;
-      files.cancel();
+    cancelSearch: (connection) => {
+      // This connection's main search under way ends too, at its next
+      // stop; without one named, every search does.
+      if (connection === undefined) latestSearch.clear();
+      else latestSearch.delete(connection);
+      files.cancel(connection);
     },
     dropViews: () => {
       files.cancel();

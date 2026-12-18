@@ -24,7 +24,7 @@ import {
 import {
   type FileCandidate,
   newestFiles,
-  rankFiles,
+  rankFilesSteps,
 } from '../../../shared/launcher/fileRank';
 import { kindOf } from '../../../shared/launcher/held';
 import type {
@@ -34,7 +34,7 @@ import type {
   SearchRequest,
 } from '../../../shared/launcher/types';
 import { stopChild } from '../../signal';
-import { nextTurn } from '../turns';
+import { nextTurn, runInTurns } from '../turns';
 import type { KeepsFile } from './ignore';
 
 /** At most this many files in an answer. */
@@ -42,6 +42,9 @@ export const MAX_FILES = 50;
 /** How many of the index's newest are read for the files view with
  *  nothing typed: enough that filters and the ignore file leave plenty. */
 const NEWEST_READ = 500;
+
+/** How many ranked files are filtered between two turns. */
+const FILTER_STEP = 256;
 
 /** mdfind gives files in no useful order, so at most this many are read
  *  of what it finds; then it is stopped. */
@@ -310,16 +313,27 @@ export async function searchFiles(
   // too.
   const within = filters.folder || wanted.library ? wanted.dir : null;
   const { found, capped } = index.search(parsed.name, within);
+  // The index can give thousands: they are ranked and filtered a few
+  // hundred at a time, a turn between, so the next key ends this search
+  // wherever it has got to.
+  const ranked = await runInTurns(
+    rankFilesSteps(parsed.name, found, { opened: options.opened, base: home }),
+    () => signal.aborted,
+  );
+  if (!ranked) return;
   const files: FoundFile[] = [];
-  for (const file of rankFiles(parsed.name, found, {
-    opened: options.opened,
-    base: home,
-  })) {
+  for (let i = 0; i < ranked.length; i++) {
+    if (i > 0 && i % FILTER_STEP === 0) {
+      await nextTurn();
+      if (signal.aborted) return;
+    }
+    const file = ranked[i];
     if (!isListed(file.path, home, wanted.library)) continue;
     if (!keepsFile(file, filters, now()) || !keeps(file)) continue;
     files.push(foundOf(file));
     if (files.length === MAX_FILES) break;
   }
+  if (signal.aborted) return;
   emit(inOrder(files, home), true, index.note(capped));
 }
 
@@ -364,6 +378,8 @@ export async function newestListed(
  */
 export class FileSearch {
   private running: AbortController | null = null;
+  /** The connection whose search is under way, if one was named. */
+  private owner: string | undefined;
   private readonly returned = new Map<string, FoundFile>();
   /** Files moved to the Trash this show: the index may still list them,
    *  until it hears of the move. */
@@ -379,10 +395,15 @@ export class FileSearch {
    *  view (`view`), filters typed among the words narrow it, with no words
    *  left the index's newest files are listed, and the index's line (how
    *  far its first look is) goes with them. */
-  search({ requestId, query, kinds }: SearchRequest, view = false): void {
+  search(
+    { requestId, query, kinds }: SearchRequest,
+    view = false,
+    owner?: string,
+  ): void {
     this.cancel();
     const running = new AbortController();
     this.running = running;
+    this.owner = owner;
     const fits = (item: LauncherItem) =>
       !kinds ||
       (!item.folder && item.kind !== undefined && kinds.includes(item.kind));
@@ -417,9 +438,13 @@ export class FileSearch {
   }
 
   /** Stops the search under way. */
-  cancel(): void {
+  /** Stops the search under way; with `owner`, only if it is that
+   *  connection's: one connection's search never ends another's. */
+  cancel(owner?: string): void {
+    if (owner !== undefined && this.owner !== owner) return;
     this.running?.abort();
     this.running = null;
+    this.owner = undefined;
   }
 
   /** Whether main handed this file to the page since the panel last hid. */

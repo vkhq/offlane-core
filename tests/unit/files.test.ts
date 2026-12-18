@@ -350,6 +350,102 @@ describe('searchFiles, from the index only', () => {
     assert.equal(sent, 0);
   });
 
+  test('ended after the index is read, it ranks nothing', async () => {
+    const controller = new AbortController();
+    const files = Array.from({ length: 2000 }, (_, i) =>
+      listed(`/Users/me/report ${i}.txt`),
+    );
+    const { index } = fakeIndex(files);
+    let ranked = 0;
+    const counting: FileIndexSource = {
+      ...index,
+      search: (text, within) => {
+        const found = index.search(text, within);
+        // Ended as the next key comes, in the turn after the read.
+        setImmediate(() => controller.abort());
+        return {
+          ...found,
+          found: found.found.map((file) => ({
+            ...file,
+            get key() {
+              ranked += 1;
+              return file.key;
+            },
+          })),
+        };
+      },
+    };
+    let sent = 0;
+    await searchFiles(
+      'report',
+      controller.signal,
+      () => (sent += 1),
+      options(files, { index: counting }),
+    );
+    assert.equal(sent, 0);
+    assert.equal(ranked, 0);
+  });
+
+  test('ended part way through ranking, it stops there and sends nothing', async () => {
+    const controller = new AbortController();
+    const files = Array.from({ length: 4000 }, (_, i) =>
+      listed(`/Users/me/report ${i}.txt`),
+    );
+    let ranked = 0;
+    const counting: FileIndexSource = {
+      ...fakeIndex(files).index,
+      search: () => ({
+        found: files.map((file) => ({
+          ...file,
+          get key() {
+            ranked += 1;
+            // Ended as the next key comes, while the first few hundred
+            // are ranked.
+            if (ranked === 10) setImmediate(() => controller.abort());
+            return file.key;
+          },
+        })),
+        capped: false,
+      }),
+    };
+    let sent = 0;
+    await searchFiles(
+      'report',
+      controller.signal,
+      () => (sent += 1),
+      options(files, { index: counting }),
+    );
+    assert.equal(sent, 0);
+    assert.ok(ranked > 0 && ranked < files.length, `${ranked} ranked`);
+  });
+
+  test('ended part way through the filters, it stops there and sends nothing', async () => {
+    const controller = new AbortController();
+    // Every one is ranked, and every one is then filtered out (only
+    // folders were asked for), so the filters see them all unless stopped.
+    const files = Array.from({ length: 3000 }, (_, i) =>
+      listed(`/Users/me/report ${i}.txt`),
+    );
+    let filtered = 0;
+    let sent = 0;
+    await searchFiles(
+      'report',
+      controller.signal,
+      () => (sent += 1),
+      options(files, {
+        filters: { kind: 'folder' },
+        // Asked once for each file the filters look at.
+        now: () => {
+          filtered += 1;
+          if (filtered === 10) setImmediate(() => controller.abort());
+          return now;
+        },
+      }),
+    );
+    assert.equal(sent, 0);
+    assert.ok(filtered < files.length, `${filtered} filtered`);
+  });
+
   test('it is asked inside a folder only where the search is', async () => {
     const { index, asked } = fakeIndex([]);
     await collect('plan', options([], { index }));
@@ -412,6 +508,27 @@ describe('FileSearch', () => {
       search.search({ requestId: 2, query: 'report' });
     });
     assert.deepEqual([...ids], [2]);
+  });
+
+  test('one connection’s cancel never ends another connection’s search', async () => {
+    const done = await new Promise<ResultsChunk>((resolve) => {
+      const search = new FileSearch(
+        (chunk) => chunk.done && resolve(chunk),
+        options([listed('/Users/me/report.txt')]),
+      );
+      search.search({ requestId: 7, query: 'report' }, false, 'one');
+      search.cancel('two');
+    });
+    assert.equal(done.requestId, 7);
+    const sent: ResultsChunk[] = [];
+    const search = new FileSearch(
+      (chunk) => void sent.push(chunk),
+      options([listed('/Users/me/report.txt')]),
+    );
+    search.search({ requestId: 8, query: 'report' }, false, 'one');
+    search.cancel('one');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(sent, []);
   });
 
   test('the index’s line is shown only in the files view', async () => {

@@ -26,12 +26,14 @@ import {
   type LauncherMethods,
   type LauncherScreenContext,
   type NativeSearchAnswer,
+  SUPERSEDED_ID,
 } from '../../shared/core/launcherApi';
 import { connectionOf, LOCAL_CONNECTION } from '../../shared/core/owner';
 import type {
   ActionDescriptor,
   LauncherSettingsState,
   RunResult,
+  SearchResponse,
 } from '../../shared/launcher/types';
 import { foldActions } from '../../shared/launcher/actionMenu';
 import { checkFileAccessChoice } from '../../shared/launcher/fileAccess';
@@ -669,20 +671,29 @@ function checkNativeSearch(raw: unknown): Params<'launcher.native.search'> {
   return { text: query, seq, ...(traceId !== undefined && { traceId }) };
 }
 
-/** The answer to a search a later one took the place of: nothing, done. */
-function supersededAnswer(seq: number): NativeSearchAnswer {
-  return {
-    seq,
-    part: 0,
-    done: true,
-    sections: [],
-    notes: [],
-    aliases: {},
-    footers: {},
-    secondary: {},
-    superseded: true,
-  };
-}
+/** The answer to a search a later one took the place of: nothing, done,
+ *  with a `seq` lower than any a face sends, so that a face that doesn't
+ *  know `superseded` drops it as older than what it asked last, even when
+ *  it was the face's own `launcher.cancel` that ended it. */
+const SUPERSEDED_ANSWER: NativeSearchAnswer = {
+  seq: SUPERSEDED_ID,
+  part: 0,
+  done: true,
+  sections: [],
+  notes: [],
+  aliases: {},
+  footers: {},
+  secondary: {},
+  superseded: true,
+};
+
+/** The page's answer to a search a later one took the place of: nothing,
+ *  with a `requestId` none of its requests has, for the same reason. */
+const SUPERSEDED_SEARCH: SearchResponse = {
+  requestId: SUPERSEDED_ID,
+  items: [],
+  superseded: true,
+};
 
 /** What comes of a run, with what ⌘↵ runs on a pushed list's rows and what
  *  their footers say. */
@@ -804,10 +815,9 @@ export function launcherMethods({
       views(ctx);
       const found = await service.searchLatest(request, (main) => main, {
         signal: ctx.signal,
+        connection: connection(ctx),
       });
-      return (
-        found ?? { requestId: request.requestId, items: [], superseded: true }
-      );
+      return found ?? SUPERSEDED_SEARCH;
     }),
     launcherMethod(
       'launcher.native.search',
@@ -850,9 +860,9 @@ export function launcherMethods({
                 ),
               );
             },
-            { trace, signal: ctx.signal },
+            { trace, signal: ctx.signal, connection: connection(ctx) },
           );
-          return answer ?? supersededAnswer(seq);
+          return answer ?? SUPERSEDED_ANSWER;
         } finally {
           trace.sent();
         }
@@ -860,7 +870,7 @@ export function launcherMethods({
     ),
     launcherMethod('launcher.cancel', none, (_, ctx) => {
       views(ctx);
-      service.cancelSearch();
+      service.cancelSearch(connection(ctx));
     }),
     launcherMethod(
       'launcher.searched',
