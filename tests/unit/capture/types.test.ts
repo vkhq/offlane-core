@@ -20,7 +20,6 @@ import {
   expiredCaptures,
   MAX_CAPTURES,
   pixelsOf,
-  takenOf,
 } from '../../../shared/capture/types';
 import {
   checkHelperRequest,
@@ -201,14 +200,6 @@ describe('the launcher’s commands', () => {
     assert.equal(captureTargetOf('command:capture-last-area'), 'last-area');
     assert.equal(captureTargetOf('command:copy-screen-text'), null);
     assert.equal(captureTargetOf('constructor'), null);
-  });
-
-  test('the area taken again, and the one scrolled, count as areas', () => {
-    assert.equal(takenOf('area'), 'area');
-    assert.equal(takenOf('window'), 'window');
-    assert.equal(takenOf('screen'), 'screen');
-    assert.equal(takenOf('last-area'), 'area');
-    assert.equal(takenOf('scrolling'), 'area');
   });
 });
 

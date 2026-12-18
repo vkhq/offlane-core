@@ -35,7 +35,6 @@ import {
   captureOf,
   captureOptionsOf,
   checkArea,
-  takenOf,
 } from '../../shared/capture/types';
 import type { CaptureShot, HelperRequests } from '../../shared/helper/protocol';
 import type { ScrollProgress, ScrollStop } from '../../shared/capture/scroll';
@@ -331,7 +330,9 @@ export class Captures {
         await rm(out, { force: true });
         return null;
       }
-      return await this.keep(id, taken, takenOf(target));
+      // What was shot, not what was asked: the helper may give back a
+      // window where an area was asked for, and the picture is of that.
+      return await this.keep(id, taken, shot.kind);
     } catch (error) {
       await rm(out, { force: true });
       throw error;

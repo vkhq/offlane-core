@@ -69,12 +69,6 @@ export const isCaptureTarget = (value: unknown): value is CaptureTarget =>
   typeof value === 'string' &&
   (CAPTURE_TARGETS as readonly string[]).includes(value);
 
-/** What a capture of `target` is taken of: the area picked last, and the
- *  area a scrolling capture scrolls through, are areas as any other. */
-export function takenOf(target: CaptureTarget): CaptureTaken {
-  return target === 'window' || target === 'screen' ? target : 'area';
-}
-
 const isCaptureTaken = (value: unknown): value is CaptureTaken =>
   value === 'area' || value === 'window' || value === 'screen';
 

@@ -281,6 +281,24 @@ describe('what is taken, and how', () => {
     );
   });
 
+  test('what a capture says it was taken of is what was taken, whatever was asked', async () => {
+    // A window given back where an area was asked for is taken as the
+    // window it is, so it is kept as one.
+    const asked = setUp({ pick: { kind: 'window', window: 5 } });
+    const window = await asked.captures.take('area');
+    const shot = asked.helper.asked.find(
+      (one) => one.command === 'capture-take',
+    )?.request as HelperRequests['capture-take'] | undefined;
+    assert.deepEqual(shot?.target, { kind: 'window', window: 5, shadow: true });
+    assert.equal(window?.taken, 'window');
+    // An area given back where a window was asked for is an area.
+    const clicked = setUp({
+      pick: { kind: 'area', display: 1, rect: [0, 0, 100, 100] },
+    });
+    const area = await clicked.captures.take('window');
+    assert.equal(area?.taken, 'area');
+  });
+
   test('a capture kept by an older Offlane is still listed, saying nothing of what it was taken of', async () => {
     const dir = path.join(root, `c${dirs++}`);
     const id = randomUUID();
