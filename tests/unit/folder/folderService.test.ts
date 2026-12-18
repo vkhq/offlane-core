@@ -2128,6 +2128,74 @@ describe('results saved in the folder, once it is stopped', () => {
     assert.equal(await exists(note()), false);
   });
 
+  test('where they would go back to is said before the stop: where they were', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    // Saved outside it: they stay where they are, so nothing is said.
+    await settled();
+    assert.equal(service.view().resultsGoBackTo, null);
+    setting.folder.set(path.join(root, 'data'));
+    await until(async () => service.view().resultsGoBackTo?.kind === 'before');
+    assert.deepEqual(service.view().resultsGoBackTo, {
+      path: movies,
+      kind: 'before',
+    });
+    // A face is told it, as everything else the view says.
+    assert.deepEqual(told.at(-1)?.resultsGoBackTo, {
+      path: movies,
+      kind: 'before',
+    });
+    // And they go where it said.
+    await service.stop();
+    assert.equal(setting.dir, movies);
+    assert.equal(service.view().resultsGoBackTo, undefined);
+  });
+
+  test('where they would go back to is said before the stop: Downloads', async () => {
+    // Set inside it before it was in use: where they were isn't noted.
+    const setting = saveSetting(path.join(home, 'Offlane', 'data'));
+    const { service } = made({ saveFolder: setting.folder });
+    await chooseNew(service);
+    const downloads = path.join(home, 'Downloads');
+    await until(
+      async () => service.view().resultsGoBackTo?.kind === 'downloads',
+    );
+    assert.deepEqual(service.view().resultsGoBackTo, {
+      path: downloads,
+      kind: 'downloads',
+    });
+    await service.stop();
+    assert.equal(setting.dir, downloads);
+  });
+
+  test('where they were, once gone, is said as Downloads at the next change', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(async () => service.view().resultsGoBackTo?.kind === 'before');
+    await rm(movies, { recursive: true });
+    setting.folder.set(path.join(root, 'data', 'Videos'));
+    await until(
+      async () => service.view().resultsGoBackTo?.kind === 'downloads',
+    );
+    await service.stop();
+    assert.equal(setting.dir, path.join(home, 'Downloads'));
+  });
+
+  test('set outside the folder again, nothing is said to go back', async () => {
+    const pictures = path.join(home, 'Pictures');
+    await mkdir(pictures);
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(async () => service.view().resultsGoBackTo?.kind === 'before');
+    setting.folder.set(pictures);
+    await until(async () => service.view().resultsGoBackTo === null);
+  });
+
   test('a save folder outside the folder is never changed by a stop', async () => {
     const setting = saveSetting(movies);
     const { service } = made({ saveFolder: setting.folder });

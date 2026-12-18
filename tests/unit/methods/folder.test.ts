@@ -3,7 +3,8 @@
 // they name the folder's path and take its password, and every argument is
 // checked before the folder's service sees it. The service is faked.
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import path from 'node:path';
+import { before, describe, test } from 'node:test';
 
 import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
@@ -18,6 +19,7 @@ import {
 import { type Scope, scopes } from '../../../shared/core/scopes';
 import { topicRules } from '../../../shared/core/topics';
 import { FOLDER_TOPIC } from '../../../shared/folder/api';
+import { type ApiSchema, apiSchema } from '../../../scripts/api-schema';
 
 const context = (
   principal: Principal,
@@ -265,5 +267,32 @@ describe('the Offlane folder as methods', () => {
     });
     assert.ok('result' in page, JSON.stringify(page));
     assert.deepEqual(calls, [['stillNeeded', '50', 25]]);
+  });
+});
+
+describe('the Offlane folder’s state in the API schema', () => {
+  let schema: ApiSchema;
+  before(() => {
+    schema = apiSchema(path.resolve(__dirname, '../../..'));
+  });
+
+  test('says where results go back to on a stop, or null', () => {
+    assert.deepEqual(schema.methods['folder.state'].result, {
+      $ref: '#/$defs/FolderView',
+    });
+    const view = schema.$defs.FolderView;
+    // Optional, as an older core leaves it out.
+    assert.equal(view.required?.includes('resultsGoBackTo'), false);
+    assert.deepEqual(view.properties?.resultsGoBackTo, {
+      anyOf: [{ type: 'null' }, { $ref: '#/$defs/ResultsGoBack' }],
+    });
+    assert.deepEqual(schema.$defs.ResultsGoBack, {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        kind: { enum: ['before', 'downloads'] },
+      },
+      required: ['path', 'kind'],
+    });
   });
 });

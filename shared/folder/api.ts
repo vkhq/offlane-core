@@ -65,6 +65,21 @@ export interface FolderView {
   /** Set where this Mac keeps a copy of the folder from before an update,
    *  which `folder.putBack` restores. Left out by an older core. */
   before?: FolderBefore;
+  /** Where results go if the folder stops being used now (`folder.stop`),
+   *  for Stop Using to say so before it is pressed: null when results
+   *  aren't saved inside the folder, as they then stay where they are, or
+   *  when that can't be told yet. Worked out as a stop decides it, a moment
+   *  after anything it hangs on changes. Left out with no folder in use,
+   *  and by an older core. */
+  resultsGoBackTo?: ResultsGoBack | null;
+}
+
+/** Where results saved inside the Offlane folder go once it is stopped:
+ *  back to the folder they were saved in before it was set inside, or to
+ *  the Downloads folder where that is unknown or gone. */
+export interface ResultsGoBack {
+  path: string;
+  kind: 'before' | 'downloads';
 }
 
 /** How taking in a folder that was in use already stands. */

@@ -52,6 +52,7 @@ import {
   type FolderView,
   OLD_NOTES,
   RESULTS_NOTES,
+  type ResultsGoBack,
 } from '../../shared/folder/api';
 import {
   FOLDER_KEY_PROBLEMS,
@@ -307,6 +308,11 @@ export class OfflaneFolderService {
   #saveSeen: string | null = null;
   /** Changes to the note of where results were before, one at a time. */
   #noting: Promise<void> = Promise.resolve();
+  /** Where results would go if the folder in use stopped now, as last
+   *  worked out for that session; null before it has been. */
+  #goBack: { session: FolderSession; to: ResultsGoBack | null } | null = null;
+  /** Counts the times that is asked, so only the newest answer is kept. */
+  #goBackAsked = 0;
 
   constructor(deps: FolderServiceDeps) {
     if (typeof deps.notes !== 'string' || !path.isAbsolute(deps.notes)) {
@@ -406,6 +412,10 @@ export class OfflaneFolderService {
         },
       }),
       ...(status.before && { before: { ...status.before } }),
+      resultsGoBackTo:
+        this.#goBack?.session === session && this.#goBack.to
+          ? { ...this.#goBack.to }
+          : null,
     };
   }
 
@@ -1148,7 +1158,8 @@ export class OfflaneFolderService {
       })
       .catch(() =>
         this.#log('Where results were saved before couldn’t be noted.'),
-      );
+      )
+      .finally(() => this.#lookWhereBack());
   }
 
   /** No longer gives back where results were saved before. */
@@ -1189,8 +1200,31 @@ export class OfflaneFolderService {
    */
   async #giveResultsBack(root: string, before: string | null): Promise<void> {
     const saveFolder = this.#deps.saveFolder;
+    const to = await this.#resultsBackTo(root, before);
+    if (!saveFolder || to === null) return;
+    try {
+      await saveFolder.set(to.path);
+    } catch {
+      this.#log('Results couldn’t be given back their place.');
+    }
+  }
+
+  /**
+   * Where results go once the folder at `root` is stopped, as
+   * #giveResultsBack decides it: back to `before` if that is still a folder
+   * of the person's own outside it, otherwise to the Downloads folder.
+   * Null when the save folder isn't inside it, or where it would go can't
+   * be told: then nothing changes.
+   */
+  async #resultsBackTo(
+    root: string,
+    before: string | null,
+  ): Promise<ResultsGoBack | null> {
+    const saveFolder = this.#deps.saveFolder;
     const now = this.#saveNow();
-    if (!saveFolder || now === null || !(await isWithin(now, root))) return;
+    if (!saveFolder || now === null || !(await isWithin(now, root))) {
+      return null;
+    }
     const usable = async (dir: string) => {
       if (await isWithin(dir, root)) return false;
       const found = await stat(dir).catch(() => null);
@@ -1201,18 +1235,42 @@ export class OfflaneFolderService {
       );
     };
     const fallback = saveFolder.fallback;
-    const to =
-      before !== null && (await usable(before))
-        ? before
-        : fallback !== undefined && path.isAbsolute(fallback)
-          ? fallback
-          : null;
-    if (to === null) return;
-    try {
-      await saveFolder.set(to);
-    } catch {
-      this.#log('Results couldn’t be given back their place.');
+    if (before !== null && (await usable(before))) {
+      return { path: before, kind: 'before' };
     }
+    return fallback !== undefined && path.isAbsolute(fallback)
+      ? { path: fallback, kind: 'downloads' }
+      : null;
+  }
+
+  /**
+   * Works out again where results would go if the folder in use stopped
+   * now, for `view` to say, and tells a face if that changed. Asked as the
+   * save folder changes and whenever the view does; only the newest answer
+   * is kept, and only for the session it was asked for.
+   */
+  #lookWhereBack(): void {
+    const session = this.#session;
+    const asked = ++this.#goBackAsked;
+    if (!session) {
+      this.#goBack = null;
+      return;
+    }
+    void this.#noting
+      .then(async () => {
+        const before =
+          this.#resultsBefore?.id === session.folderId
+            ? this.#resultsBefore.dir
+            : null;
+        const to = await this.#resultsBackTo(session.root, before);
+        if (asked !== this.#goBackAsked || this.#session !== session) return;
+        const was = this.#goBack?.session === session ? this.#goBack.to : null;
+        this.#goBack = { session, to };
+        if (JSON.stringify(was) !== JSON.stringify(to)) this.#tell();
+      })
+      .catch(() =>
+        this.#log('Where results would go back to couldn’t be worked out.'),
+      );
   }
 
   /** Holds back work that saves results, if there is a way to. */
@@ -1530,6 +1588,9 @@ export class OfflaneFolderService {
     const text = JSON.stringify(view);
     if (text === this.#last) return;
     this.#last = text;
+    // Anything that changed may change where results would go back to: a
+    // new folder, one moved, or the place they were before noted.
+    this.#lookWhereBack();
     try {
       this.#deps.tell?.(view);
     } catch {
