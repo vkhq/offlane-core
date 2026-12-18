@@ -116,6 +116,7 @@ function setUp(poke: () => void = () => {}) {
     run,
     note,
     hide,
+    files,
     trashed,
     notesGone,
     next: () => undoNext(steps),
@@ -219,6 +220,27 @@ describe('what ⌘Z would undo now', () => {
     hide();
     pins.remove('tool:compress-video');
     assert.deepEqual(next(), NOTHING);
+  });
+
+  test('a run whose files changed since is said, and ⌘Z then says nothing could be undone', async () => {
+    const { next, undo, run, clock, files, trashed } = setUp();
+    const ended = clock.now;
+    const runId = run('/in/a.mov');
+    files.set('/out/a-muted.mov', {
+      size: 99,
+      mtimeMs: 6,
+      ino: 0,
+      file: true,
+    });
+    const said = { what: 'run', runId, until: ended + UNDO_KEY_MS };
+    assert.deepEqual(next(), said);
+    assert.equal(
+      await undo(),
+      'Nothing could be undone. It was changed since, or not the run’s',
+    );
+    assert.deepEqual(trashed, []);
+    // Left as it was: ⌘Z still means it, for the rest of its window.
+    assert.deepEqual(next(), said);
   });
 
   test('a run that made nothing is never said, as ⌘Z would undo nothing', async () => {
