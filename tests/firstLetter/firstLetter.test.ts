@@ -5,7 +5,11 @@
 // as the launcher turns on. Each try is a new process (child.ts), as that
 // is the only core that hasn't been typed into, over the launcher's test
 // fixtures. The whole suite runs at once, so the first letter is judged by
-// the best of several tries, against the middle of every later key's time.
+// the best of several tries, against the middle of every later key's time,
+// and may take half again as long as a later key or a little longer, as on
+// a shared machine a millisecond either way is noise. A first letter that
+// pays for making things ready runs to many times a later key, far past
+// either.
 // What each search finds is checked against what it found before any of it
 // was made ready, so making it ready changes nothing found, nor its order.
 
@@ -34,11 +38,18 @@ const WORDS = [
   's',
 ];
 
-/** How many new cores are typed into. */
-const TRIES = 5;
+/** How many new cores are typed into: enough that a busy machine is
+ *  unlikely to slow every one of them. */
+const TRIES = 7;
 
-/** How much longer than a later key the first letter may take. */
+/** How much longer than a later key the first letter may take, as a
+ *  share of it. */
 const MOST = 1.5;
+
+/** How much longer than a later key the first letter may take, in
+ *  milliseconds, however quick a later key is: below this, a busy machine's
+ *  noise is as large as what is measured. */
+const SLACK_MS = 2;
 
 /** What each search found before anything was made ready, as it is
  *  named in child.ts: only the lists that held something. */
@@ -187,11 +198,12 @@ test('the first letter is answered about as fast as a later key, and finds the s
   }
   const first = Math.min(...firsts);
   const later = middle(laters);
+  const limit = Math.max(MOST * later, later + SLACK_MS);
   t.diagnostic(
-    `first letter ${first.toFixed(2)} ms (best of ${firsts.map((ms) => ms.toFixed(2)).join(', ')}), a later key ${later.toFixed(2)} ms (middle of ${laters.length})`,
+    `first letter ${first.toFixed(2)} ms (best of ${firsts.map((ms) => ms.toFixed(2)).join(', ')}), a later key ${later.toFixed(2)} ms (middle of ${laters.length}), at most ${limit.toFixed(2)} ms`,
   );
   assert.ok(
-    first <= MOST * later,
+    first <= limit,
     `The first letter took ${first.toFixed(2)} ms, a later key ${later.toFixed(2)} ms.`,
   );
 });
