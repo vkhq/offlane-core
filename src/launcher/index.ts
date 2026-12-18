@@ -4401,14 +4401,22 @@ export function createLauncherService(
           }
         : null;
     },
-    // Whether a run's file is still where it was saved, as the launcher
-    // lists its runs: one whose files are all gone isn't offered. Only a
-    // path that names nothing (nothing there, or a file where a folder on
-    // the way was) counts as gone; any other trouble looking leaves the
-    // run offered.
+    // What is where a run's file was saved, as the launcher lists its
+    // runs: one whose files are all gone, or replaced by others of the same
+    // name, isn't offered. Only a path that names nothing (nothing there,
+    // or a file where a folder on the way was) counts as gone; any other
+    // trouble looking leaves the file counted as there.
     there: (file) => {
       try {
-        return lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+        const info = lstatSync(file, { throwIfNoEntry: false });
+        return info
+          ? {
+              size: info.size,
+              mtimeMs: info.mtimeMs,
+              ino: info.ino,
+              file: info.isFile(),
+            }
+          : false;
       } catch (error) {
         return (error as NodeJS.ErrnoException).code !== 'ENOTDIR';
       }

@@ -30,6 +30,24 @@ export interface FinishedRun {
   retry: boolean;
   /** What it made can be moved to the Trash. */
   undo?: boolean;
+  /** It worked and had nothing to save, as a file already as small as it
+   *  gets: done, not failed, though it made nothing. */
+  nothing?: boolean;
+}
+
+/** What a run's row says at its right of how it ended, where its tool's
+ *  usual word wouldn't say it: it failed, or it worked with nothing to
+ *  save, which is never said as failed. */
+export const FINISHED_LABELS = {
+  failed: 'Failed',
+  nothing: 'Nothing Saved',
+} as const;
+
+/** The word a run's row has at its right; none for one that saved what it
+ *  made. */
+export function finishedLabel(run: FinishedRun): string | null {
+  if (run.state === 'failed') return FINISHED_LABELS.failed;
+  return run.nothing ? FINISHED_LABELS.nothing : null;
 }
 
 /** A run's row's id. */
@@ -83,13 +101,16 @@ export function finishedActions(run: FinishedRun): ActionId[] {
   ];
 }
 
-/** A run's row. One not yet seen is `fresh`: it takes the selection. */
+/** A run's row. One not yet seen is `fresh`: it takes the selection. How
+ *  it ended is said at its right where that isn't plain (`label`). */
 export function finishedItem(run: FinishedRun): LauncherItem {
+  const label = finishedLabel(run);
   return {
     id: runItemId(run.id),
     source: 'run',
     title: run.title,
     ...(run.detail && { subtitle: run.detail }),
+    ...(label && { label }),
     ...(!run.seen && { fresh: true as const }),
     actions: finishedActions(run),
   };

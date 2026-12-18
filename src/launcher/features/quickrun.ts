@@ -134,10 +134,11 @@ export interface QuickDeps {
   /** What a file is now, not following a link; null if it is gone. A fake
    *  in tests. */
   look?: (file: string) => Promise<Fingerprint | null>;
-  /** Whether something is still at a path, not following a link: asked
-   *  each time the launcher lists its runs, so it must be quick. A fake in
-   *  tests. Without it, every run is taken to have its files. */
-  there?: (file: string) => boolean;
+  /** What is at a path now, not following a link: false for nothing, true
+   *  for something that couldn't be looked at closer. Asked each time the
+   *  launcher lists its runs, so it must be quick. A fake in tests.
+   *  Without it, every run is taken to have its files. */
+  there?: (file: string) => Fingerprint | boolean;
   /** Moves a file to the Trash: Electron's, or a fake in tests. */
   trash?: (file: string) => Promise<void>;
   /** Whether a folder is there and holds nothing (but Finder's own
@@ -477,9 +478,10 @@ export class QuickRuns {
     return this.batches.some((one) => one.id === id && !one.ended);
   }
 
-  /** A run as its row shows it: Undo only where files can be trashed. */
-  private readonly finishedOf = (batch: Batch) =>
-    asFinished(batch, !!this.deps.look && !!this.deps.trash);
+  /** A run as its row shows it, with those of its results still there:
+   *  Undo only where files can be trashed. */
+  private readonly finishedOf = (batch: Batch, kept: readonly string[]) =>
+    asFinished(batch, kept, !!this.deps.look && !!this.deps.trash);
 
   /** The cards the launcher shows now. An end shown is an end seen. */
   list(): QuickJob[] {
@@ -497,7 +499,7 @@ export class QuickRuns {
    */
   finished(): LauncherItem[] {
     const now = (this.deps.now ?? Date.now)();
-    const rows = this.offered(now);
+    const rows = this.offered(now).map(({ run }) => run);
     if (this.deps.visible()) {
       for (const row of rows) {
         const batch = this.batches.find(({ id }) => id === row.id);
@@ -511,43 +513,59 @@ export class QuickRuns {
   /** The files these rows made, not also listed among Recent Outputs. */
   finishedFiles(): Set<string> {
     const now = (this.deps.now ?? Date.now)();
-    return new Set(
-      this.offered(now).flatMap(
-        ({ id }) => this.batches.find((one) => one.id === id)?.outputs ?? [],
-      ),
-    );
+    return new Set(this.offered(now).flatMap(({ kept }) => kept));
   }
 
   /** The runs offered as rows now, as finished.ts chooses them from those
-   *  that still have something to show for themselves. */
+   *  that still have something to show for themselves, each with those of
+   *  its results still there. */
   private offered(now: number) {
-    return finishedRuns(
-      this.batches
-        .filter((batch) => !this.allGone(batch, now))
-        .map(this.finishedOf),
-      now,
+    const rows: { run: FinishedRunOf; kept: string[] }[] = [];
+    for (const batch of this.batches) {
+      const kept = this.keptOf(batch, now);
+      if (kept) rows.push({ run: this.finishedOf(batch, kept), kept });
+    }
+    const chosen = new Set(
+      finishedRuns(
+        rows.map(({ run }) => run),
+        now,
+      ),
     );
+    return rows
+      .filter(({ run }) => chosen.has(run))
+      .sort((a, b) => b.run.endedAt - a.run.endedAt);
   }
 
   /**
-   * Whether a run that would be a row made files and none of them is where
-   * it was saved any more: deleted, moved or put in the Trash since. It is
-   * left out of the rows, as there is nothing left to open or show, and
-   * stays in History. One that can still try again what failed of it
-   * stays, for that. It is asked afresh each time, so a file put back
-   * (from the Trash, or on a disk mounted again) brings its row back.
-   * Only runs that could be rows are looked at, each stopping at the first
-   * file still there, so this stays cheap.
+   * Those of a run's results still where it saved them, and still the very
+   * files it made: one deleted, moved or put in the Trash since is gone, and
+   * so is one whose place has since been taken by another file of the same
+   * name, as a later run saving there makes, told apart by its number on
+   * the disk. Null for a run that would be a row, made files, and has none
+   * of them left: it is left out of the rows, as there is nothing left to
+   * open or show, and stays in History. One that can still try again what
+   * failed of it stays, for that. It is asked afresh each time, so a file
+   * put back (from the Trash, or on a disk mounted again) brings its row
+   * back. Only runs that could be rows are looked at, so this stays cheap;
+   * of the rest, every result is taken to be there.
    */
-  private allGone(batch: Batch, now: number): boolean {
+  private keptOf(batch: Batch, now: number): string[] | null {
     const { there } = this.deps;
-    if (!there || !batch.ended || batch.carded || canRetry(batch)) {
-      return false;
+    if (
+      !there ||
+      !batch.ended ||
+      batch.carded ||
+      batch.endedAt === undefined ||
+      now - batch.endedAt > FINISHED_MS
+    ) {
+      return [...batch.outputs];
     }
-    if (batch.endedAt === undefined || now - batch.endedAt > FINISHED_MS) {
-      return false;
-    }
-    return batch.outputs.length > 0 && !batch.outputs.some(there);
+    const kept = batch.outputs.filter((file) =>
+      stillMade(batch.made.get(file), there(file)),
+    );
+    return kept.length === 0 && batch.outputs.length > 0 && !canRetry(batch)
+      ? null
+      : kept;
   }
 
   /** Whether a row of an ended run was handed to the page this show, and
@@ -569,11 +587,11 @@ export class QuickRuns {
         one.ended &&
         !one.carded &&
         one.endedAt !== undefined &&
-        now - one.endedAt <= FINISHED_MS &&
-        !this.allGone(one, now),
+        now - one.endedAt <= FINISHED_MS,
     );
-    return batch
-      ? { id: batch.id, outputs: [...batch.outputs], paths: [...batch.paths] }
+    const kept = batch && this.keptOf(batch, now);
+    return batch && kept
+      ? { id: batch.id, outputs: kept, paths: [...batch.paths] }
       : null;
   }
 
@@ -635,7 +653,7 @@ export class QuickRuns {
   itemOf(itemId: string): LauncherItem | null {
     const row = this.rowOf(itemId);
     const batch = row && this.batches.find(({ id }) => id === row.id);
-    return batch ? finishedItem(this.finishedOf(batch)) : null;
+    return batch ? finishedItem(this.finishedOf(batch, row.outputs)) : null;
   }
 
   /** Puts a run's row away for good. */
@@ -1222,9 +1240,44 @@ function kindsOfFiles(paths: readonly string[]): FileKind {
     : 'file';
 }
 
-/** A run as its row needs it; what it made can be undone if `undoable`. */
-function asFinished(batch: Batch, undoable = false) {
-  const { state, title, detail, made } = show(batch);
+/**
+ * Whether a result is still the file a run made: something is there, and,
+ * where both are known, it is the same file on the disk. One whose
+ * look as it ended hasn't come back yet, or couldn't be had, is taken to be.
+ */
+export function stillMade(
+  was: Fingerprint | null | undefined,
+  now: Fingerprint | boolean,
+): boolean {
+  if (typeof now === 'boolean') return now;
+  return !was || (now.ino === was.ino && now.file === was.file);
+}
+
+/** What a run's row says of its results when some of them have gone since
+ *  it ended: "1 of 2 files left". */
+const keptSaid = (kept: number, made: number) =>
+  `${kept} of ${filesOf(made)} left`;
+
+/** A run as its row needs it. */
+type FinishedRunOf = ReturnType<typeof asFinished>;
+
+/**
+ * A run as its row needs it, `kept` being those of its results still
+ * there; what it made can be undone if `undoable`. A row whose results
+ * have partly gone says how many are left, in place of what was saved,
+ * unless something of it failed, which is said first.
+ */
+function asFinished(batch: Batch, kept: readonly string[], undoable = false) {
+  const shown = show(batch);
+  const { state, title } = shown;
+  const made = Math.min(shown.made, kept.length);
+  const failed = [...batch.jobs.values()].some(
+    ({ status }) => status === 'failed',
+  );
+  const detail =
+    made > 0 && made < batch.outputs.length && !failed
+      ? keptSaid(made, batch.outputs.length)
+      : shown.detail;
   return {
     id: batch.id,
     title,
@@ -1236,6 +1289,9 @@ function asFinished(batch: Batch, undoable = false) {
     seen: batch.rowSeen,
     retry: canRetry(batch),
     undo: undoable && !batch.undone && batch.outputs.length > 0,
+    // Worked, and had nothing to save: said so, never as failed.
+    ...(state !== 'failed' &&
+      batch.outputs.length === 0 && { nothing: true as const }),
   };
 }
 

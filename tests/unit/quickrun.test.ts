@@ -18,7 +18,11 @@ import {
   checkRunRequest,
   describeActions,
 } from '../../shared/launcher/commands';
-import { freshRunSelected, runItemId } from '../../shared/launcher/finished';
+import {
+  FINISHED_LABELS,
+  freshRunSelected,
+  runItemId,
+} from '../../shared/launcher/finished';
 import { heldRowId } from '../../shared/launcher/held';
 import {
   quickJobActions,
@@ -928,6 +932,21 @@ describe('a run that saved nothing', () => {
     assert.equal(shown.detail, note);
     assert.equal(shown.made, 0);
     assert.deepEqual(notes, []);
+  });
+
+  test('its row says it worked with nothing to save, never that it failed', () => {
+    const { quick, end, state } = setup({ open: true, saves: false });
+    const id = quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    end('0', { status: 'done', note });
+    quick.list();
+    quick.closed();
+    state.open = true;
+    const [row] = quick.finished();
+    assert.equal(row.id, runItemId(id));
+    assert.equal(row.title, 'Muted clip.mov');
+    assert.equal(row.subtitle, note);
+    assert.equal(row.label, FINISHED_LABELS.nothing);
+    assert.notEqual(row.label, FINISHED_LABELS.failed);
   });
 
   test('its notification has nothing to show in Finder', () => {
