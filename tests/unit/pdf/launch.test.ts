@@ -911,4 +911,35 @@ describe('a scan given to Offlane on its Dock icon', () => {
     const pdfa = after.rows.find((one) => one.choice === 'pdf-a');
     assert.equal(pdfa?.blocked, undefined);
   });
+
+  test('all its conversions are shown without typing: those for text refused, PDF/A offered', async () => {
+    const { before, after } = await holdScan();
+    assert.ok(before && after);
+    const choices = (launchOf('convert-pdf')?.choices ?? []).map(
+      ({ id }) => id,
+    );
+    // Before it is learnt, as for any PDF, most wait for typing.
+    for (const choice of ['markdown', 'excel', 'pdf-a']) {
+      const row: HeldRow | undefined = before.rows.find(
+        (one) => one.choice === choice,
+      );
+      assert.equal(row?.typed, true, choice);
+    }
+    for (const choice of choices) {
+      const row: HeldRow | undefined = after.rows.find(
+        (one) => one.choice === choice,
+      );
+      assert.ok(row, choice);
+      assert.equal(row.typed, undefined, choice);
+      if (choice === 'pdf-a') {
+        assert.equal(row.blocked, undefined);
+        assert.deepEqual(heldItem(row).actions, ['do', 'adjust']);
+      } else {
+        assert.deepEqual(row.blocked, { reason: scannedWords('Scan.pdf') });
+        // ↵ says why, ⌘K is all else: nothing to adjust, and ⌘↵ says why.
+        assert.deepEqual(heldItem(row).actions, ['do'], choice);
+        assert.equal(heldStep(row, 'adjust').step, 'say', choice);
+      }
+    }
+  });
 });

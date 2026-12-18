@@ -13,6 +13,7 @@ import {
   type HeldFacts,
   heldKindOf,
   type HeldRow,
+  heldRefused,
   heldRowId,
 } from './held';
 import { type Launch, type NextStep, runs, sameStep } from './launch';
@@ -530,9 +531,43 @@ export function rowProblem(
  * The rows as they are, each dimmed with its reason once what is learnt of
  * the files shows it can't help: never moved or taken away, as the person
  * may be about to press ↵ on one. A row blocked for another reason (a
- * toolkit to install) keeps that.
+ * toolkit to install) keeps that. Once the files refuse some of a tool's
+ * choices (a scan's Word and Markdown), all its choices are shown, not
+ * kept for typing: those refused say why where they are looked for, and
+ * those left (a scan's PDF/A) are what the tool can still do.
  */
 export function dimRows(
+  rows: readonly HeldRow[],
+  facts: readonly HeldFacts[],
+  launchOf: (toolId: string) => Launch | undefined,
+): HeldRow[] {
+  const dimmed = dimEach(rows, facts, launchOf);
+  // A tool's choices for the files of one kind go together; one the files
+  // refuse whole (a video with no sound) has nothing left to show.
+  const group = (row: HeldRow) =>
+    `${row.toolId ?? ''}\n${heldKindOf(row.id) ?? ''}`;
+  const refusing = new Set<string>();
+  for (const row of dimmed) {
+    if (!row.toolId || !row.choice || row.setting || !heldRefused(row)) {
+      continue;
+    }
+    const kind = heldKindOf(row.id);
+    const these = kind ? facts.filter((one) => one.kind === kind) : facts;
+    const whole = launchOf(row.toolId)?.refuses;
+    if (whole && problemOf(whole, these)) continue;
+    refusing.add(group(row));
+  }
+  if (refusing.size === 0) return dimmed;
+  return dimmed.map((row) => {
+    if (!row.typed || !row.choice || row.setting) return row;
+    if (!refusing.has(group(row))) return row;
+    const { typed: _typed, ...rest } = row;
+    return rest;
+  });
+}
+
+/** Each row dimmed on its own, as dimRows has it. */
+function dimEach(
   rows: readonly HeldRow[],
   facts: readonly HeldFacts[],
   launchOf: (toolId: string) => Launch | undefined,

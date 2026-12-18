@@ -985,6 +985,45 @@ describe('a row refused for the files held', () => {
     assert.equal(kept.last, true);
   });
 
+  test('shows its tool’s other choices, not kept for typing', () => {
+    const more: Launch = {
+      ...launches.convert,
+      choices: [
+        ...(launches.convert.choices ?? []),
+        { id: 'archive', title: 'Convert to Archive', values: {} },
+      ],
+    };
+    const typed = (id: string, toolId: string): HeldRow => ({
+      ...row,
+      id: heldRowId('h1', `${toolId}:${id}`),
+      toolId,
+      choice: id,
+      last: undefined,
+      typed: true,
+    });
+    const rows = [
+      { ...row, typed: true as const },
+      typed('archive', 'convert'),
+      typed('archive', 'other'),
+    ];
+    const [text, archive, other] = dimRows(rows, [scan], () => more);
+    // The one refused says why, and the one left is what can still be
+    // done; a tool where nothing was refused waits for typing as before.
+    assert.deepEqual([text.typed, archive.typed], [undefined, undefined]);
+    assert.ok(text.blocked);
+    assert.equal(archive.blocked, undefined);
+    assert.equal(other.typed, true);
+    // A tool refused whole shows nothing more.
+    const whole: Launch = { ...more, refuses: () => 'Not a PDF.' };
+    const [, kept] = dimRows(rows.slice(0, 2), [scan], () => whole);
+    assert.equal(kept.typed, true);
+    const elsewhere = dimRows(rows, [{ ...scan, ext: 'pdf' }], () => more);
+    assert.deepEqual(
+      elsewhere.map((one) => one.typed),
+      [true, true, true],
+    );
+  });
+
   test('says why in the row, and offers neither to run nor to open', () => {
     const [refused] = dimRows([row], [scan], launchOf);
     const item = heldItem(refused);
