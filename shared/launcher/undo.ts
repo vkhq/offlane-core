@@ -83,12 +83,19 @@ export function undoPlan({
   return { trash, left };
 }
 
-/** What Undo says it did: "Moved 5 files to the Trash", and what it left. */
-export function undoNote(moved: number, left: number): string {
+/**
+ * What Undo says it did: "Moved 5 files to the Trash", and what it left
+ * and why. `left` is a name to say when one file was left, as the person
+ * knows it; the count is said otherwise.
+ */
+export function undoNote(moved: number, left: number, name?: string): string {
   const files = (count: number) => (count === 1 ? '1 file' : `${count} files`);
   if (moved === 0 && left === 0) return 'Nothing to undo';
-  if (moved === 0)
-    return `Left ${files(left)}: changed since, or not the run’s`;
+  const what = left === 1 && name ? `“${name}”` : files(left);
+  const changed = `${what} ${left === 1 ? 'has' : 'have'} changed since the run`;
+  if (moved === 0) return `Didn’t undo: ${changed}.`;
   const said = `Moved ${files(moved)} to the Trash`;
-  return left > 0 ? `${said}. Left ${files(left)} changed since` : said;
+  return left > 0
+    ? `${said}. ${changed}, so ${left === 1 ? 'it was' : 'they were'} left.`
+    : said;
 }

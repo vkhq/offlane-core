@@ -58,12 +58,24 @@ describe('what Undo may move to the Trash', () => {
     assert.equal(undoNote(1, 0), 'Moved 1 file to the Trash');
     assert.equal(
       undoNote(4, 1),
-      'Moved 4 files to the Trash. Left 1 file changed since',
+      'Moved 4 files to the Trash. 1 file has changed since the run, so it was left.',
+    );
+    assert.equal(
+      undoNote(4, 1, 'a.mov'),
+      'Moved 4 files to the Trash. “a.mov” has changed since the run, so it was left.',
+    );
+    assert.equal(
+      undoNote(3, 2),
+      'Moved 3 files to the Trash. 2 files have changed since the run, so they were left.',
     );
     assert.equal(undoNote(0, 0), 'Nothing to undo');
     assert.equal(
+      undoNote(0, 1, 'clip-muted.mov'),
+      'Didn’t undo: “clip-muted.mov” has changed since the run.',
+    );
+    assert.equal(
       undoNote(0, 2),
-      'Left 2 files: changed since, or not the run’s',
+      'Didn’t undo: 2 files have changed since the run.',
     );
   });
 });
@@ -130,7 +142,7 @@ describe('Undo', () => {
     files.set('/out/a-muted.mov', print({ ino: 0, size: 99 }));
     assert.equal(
       await quick.undoLatest(),
-      'Moved 1 file to the Trash. Left 1 file changed since',
+      'Moved 1 file to the Trash. “a-muted.mov” has changed since the run, so it was left.',
     );
     assert.deepEqual(trashed, ['/out/b-muted.mov']);
   });
@@ -143,7 +155,10 @@ describe('Undo', () => {
     const [row] = quick.finished();
     assert.ok(row.actions.includes('undo'));
     clock.now += 9 * 60_000;
-    assert.equal(await quick.undoRow(`run:${id}`), 'Moved 1 file to the Trash');
+    assert.deepEqual(await quick.undoRow(`run:${id}`), {
+      said: 'Moved 1 file to the Trash',
+      slow: false,
+    });
     assert.deepEqual(trashed, ['/out/a-muted.mov']);
     assert.deepEqual(quick.finished(), []);
     assert.throws(() => quick.undoRow(`run:${id}`), /offered/);
@@ -260,7 +275,7 @@ describe('Undo', () => {
     run(['/elsewhere/a.mov'], 1);
     assert.equal(
       await quick.undoLatest(),
-      'Left 1 file: changed since, or not the run’s',
+      'Didn’t undo: “a-muted.mov” has changed since the run.',
     );
     assert.deepEqual(trashed, []);
   });
@@ -273,10 +288,11 @@ describe('Undo', () => {
     quick.finished();
     // What the first made, run on again: it is an original now.
     run(['/out/a-muted.mov'], 1);
-    assert.equal(
-      await quick.undoRow(`run:${first}`),
-      'Left 1 file: changed since, or not the run’s',
-    );
+    // What was left, and why, is seen long enough to read.
+    assert.deepEqual(await quick.undoRow(`run:${first}`), {
+      said: 'Didn’t undo: “a-muted.mov” has changed since the run.',
+      slow: true,
+    });
     assert.deepEqual(trashed, []);
   });
 });

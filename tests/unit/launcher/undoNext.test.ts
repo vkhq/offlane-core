@@ -234,7 +234,10 @@ describe('what ⌘Z would undo now', () => {
     });
     const said = { what: 'run', runId, until: ended + UNDO_KEY_MS };
     assert.deepEqual(next(), said);
-    assert.equal(await undo(), 'Left 1 file: changed since, or not the run’s');
+    assert.equal(
+      await undo(),
+      'Didn’t undo: “a-muted.mov” has changed since the run.',
+    );
     assert.deepEqual(trashed, []);
     // Left as it was: ⌘Z still means it, for the rest of its window.
     assert.deepEqual(next(), said);

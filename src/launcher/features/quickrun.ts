@@ -1001,9 +1001,9 @@ export class QuickRuns {
    * ⌘Z: undoes the newest run, if it ended within the last ten seconds;
    * after that, only its row in ⌘K can. Says what was done.
    */
-  undoLatest(): Promise<string> {
+  async undoLatest(): Promise<string> {
     const newest = this.forKey();
-    return newest ? this.undo(newest) : Promise.resolve(undoNote(0, 0));
+    return newest ? (await this.undo(newest)).said : undoNote(0, 0);
   }
 
   /**
@@ -1046,12 +1046,17 @@ export class QuickRuns {
     return newest;
   }
 
-  /** Undo from the row of a run that ended lately, handed out this show. */
-  undoRow(itemId: string): Promise<string> {
+  /** Undo from the row of a run that ended lately, handed out this show:
+   *  what was done, and whether it takes reading, as it says what was left
+   *  and why. */
+  undoRow(itemId: string): Promise<{ said: string; slow: boolean }> {
     const row = this.rowOf(itemId);
     const batch = row && this.batches.find(({ id }) => id === row.id);
     if (!batch) throw new Error('That isn’t offered any more');
-    return this.undo(batch);
+    return this.undo(batch).then(({ said, left }) => ({
+      said,
+      slow: left > 0,
+    }));
   }
 
   /**
@@ -1060,9 +1065,11 @@ export class QuickRuns {
    * made; the rest are left, and said. Once: a second Undo does nothing.
    * The run is then put away.
    */
-  private async undo(batch: Batch): Promise<string> {
+  private async undo(batch: Batch): Promise<{ said: string; left: number }> {
     const { look, trash } = this.deps;
-    if (batch.undone || !look || !trash) return undoNote(0, 0);
+    if (batch.undone || !look || !trash) {
+      return { said: undoNote(0, 0), left: 0 };
+    }
     batch.undone = true;
     await Promise.all(batch.looking);
     const others = new Set(
@@ -1086,10 +1093,12 @@ export class QuickRuns {
       others,
     });
     let moved = 0;
+    const gone = new Set<string>();
     for (const file of plan.trash) {
       try {
         await trash(file);
         moved += 1;
+        gone.add(file);
       } catch (error) {
         console.warn('[launcher] Couldn’t move a file to the Trash:', error);
       }
@@ -1102,16 +1111,25 @@ export class QuickRuns {
       await this.trashOwned(batch.owned);
       await this.trashEmptied(batch.folders);
     }
+    // The one file left is named, as the person knows it.
+    const leftFiles = [...new Set(batch.outputs)].filter(
+      (file) => !gone.has(file),
+    );
+    const name =
+      leftFiles.length === 1
+        ? displayName(path.basename(leftFiles[0]))
+        : undefined;
     // Nothing could go (its files are being run on, say): it stays, to be
     // undone later.
     if (moved === 0) {
       batch.undone = false;
-      return undoNote(0, batch.outputs.length);
+      const left = batch.outputs.length;
+      return { said: undoNote(0, left, name), left };
     }
     this.drop(batch);
     const left = batch.outputs.length - moved;
     this.tell({ kind: 'undone', id: batch.id, moved, left });
-    return undoNote(moved, left);
+    return { said: undoNote(moved, left, name), left };
   }
 
   /** Moves to the Trash those of `folders`, each owned whole by a run,

@@ -1254,13 +1254,17 @@ async function runFinished(
       deps.held.hold(row.paths, 'search', { kinds });
       return { kind: 'done', hide: false };
     }
-    case 'undo':
-      // The panel stays, so the row can be seen to go.
+    case 'undo': {
+      // The panel stays, so the row can be seen to go. What was left, and
+      // why, is seen long enough to read.
+      const { said, slow } = await deps.quickRuns.undoRow(run.itemId);
       return {
         kind: 'done',
         hide: false,
-        toast: await deps.quickRuns.undoRow(run.itemId),
+        toast: said,
+        ...(slow && { slow: true }),
       };
+    }
     default:
       throw new Error('Not an action for a run');
   }
