@@ -1933,7 +1933,7 @@ const ABOUT = `Search apps, files, System Settings and Offlane's tools from anyw
 - **⌘⇧L** keeps the launcher open
 - **⌘⇧P** pins the selected app, tool or command to the top of the empty launcher, or unpins it
 - **⌘R** with files held does again what was done last to files of their kind; on a run that just finished it holds its files again, to choose what else to do with them
-- **⌘Z** with nothing typed, within ten seconds of a run ending, moves what it made to the Trash; later, Undo is in its row's **⌘K**. Only files the run made and that haven't changed since go
+- **⌘Z** with nothing typed takes back what was done in the last ten seconds, the first of these there is: an item hidden or a command disabled from **⌘K**, even after the launcher closed and opened again; what Quick Add added; then a run that ended, whose files go to the Trash. Later, a run's Undo is in its row's **⌘K**. Only files the run made and that haven't changed since go
 - **⌘.** cancels the run whose card is selected, or the newest under way; one that has run over a minute asks again first. **↵** on a run's name opens it in History
 - **⌘,** opens Settings › Launcher
 - **Esc** goes back, clears what was typed, lets go of what is held, then closes the launcher
