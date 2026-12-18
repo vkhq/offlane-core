@@ -6,7 +6,7 @@ The app uses it only as the `offlane-core` package, from the tarball attached to
 
 ## Build from source
 
-You need [Node.js](https://nodejs.org) 22 or later, npm, and [gitleaks](https://github.com/gitleaks/gitleaks#installing) (used by the pre-commit check).
+You need [Node.js](https://nodejs.org) 22 or later and npm. The pre-commit check uses [gitleaks](https://github.com/gitleaks/gitleaks#installing): when it isn't installed, the check fetches a pinned release into `~/.cache/gitleaks` and checks its hash first (Linux on x64 or arm64, and Macs with Apple silicon).
 
 ```sh
 git clone https://github.com/vkhq/offlane-core.git

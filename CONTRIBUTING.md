@@ -11,7 +11,7 @@ Offlane is licensed under the [GNU General Public License v3.0 or later](LICENSE
 
 ## Before you open a pull request
 
-- `npm install` also turns on a pre-commit check that stops commits containing secrets. It needs [gitleaks](https://github.com/gitleaks/gitleaks#installing).
+- `npm install` also turns on a pre-commit check that stops commits containing secrets. It uses [gitleaks](https://github.com/gitleaks/gitleaks#installing), and fetches a pinned, checked copy when it isn't installed.
 - Run `npm run typecheck`, `npm run lint` and `npm test`, and make sure they pass.
 
 <!-- REUSE-IgnoreStart -->

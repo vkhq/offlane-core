@@ -2,15 +2,121 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Stops a commit that would add a secret (API key, token, private key…).
 # Git runs this because `npm install` sets core.hooksPath to .githooks (see
-# the "prepare" script in package.json). To skip it once, for a false
-# alarm: git commit --no-verify. Better, mark the line with
-# `gitleaks:allow` or add its fingerprint to .gitleaksignore.
+# the "prepare" script in package.json). For a false alarm, mark the line
+# with `gitleaks:allow` or add its fingerprint to .gitleaksignore.
+#
+# When gitleaks isn't installed, the hook fetches a pinned release into
+# ~/.cache/gitleaks and checks its archive against the hash written below
+# before using it, so the check runs on every machine. When that can't be
+# done, the commit stops: a commit that wasn't checked is never let through.
 
-if ! command -v gitleaks >/dev/null 2>&1; then
-  echo "pre-commit: gitleaks isn't installed, so this commit wasn't checked for secrets." >&2
-  echo "Install it (macOS: brew install gitleaks; others: https://github.com/gitleaks/gitleaks#installing)," >&2
-  echo "or commit with --no-verify to skip the check." >&2
-  exit 1
+if command -v gitleaks >/dev/null 2>&1; then
+  exec gitleaks git --pre-commit --staged --redact --no-banner --verbose
 fi
 
-exec gitleaks git --pre-commit --staged --redact --no-banner --verbose
+version=8.30.1
+dir=
+download=
+unpacked=
+
+# Removes whatever this run fetched or half unpacked, and the cache folders
+# if that leaves them empty, so a failed run leaves nothing behind.
+clean_up() {
+  [ -n "$download" ] && rm -f "$download"
+  [ -n "$unpacked" ] && rm -rf "$unpacked"
+  if [ -n "$dir" ]; then
+    rmdir "$dir" 2>/dev/null && rmdir "${dir%/*}" 2>/dev/null
+  fi
+  download=
+  unpacked=
+}
+
+fail() {
+  clean_up
+  echo "Secrets check couldn't run: don't skip it; report it." >&2
+  exit 1
+}
+
+trap 'fail' HUP INT TERM
+
+case $(uname -s) in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *) fail ;;
+esac
+case $(uname -m) in
+  x86_64 | amd64) arch=x64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) fail ;;
+esac
+
+# The SHA-256 of each release archive, as gitleaks published them. Only
+# these builds are fetched: any other machine stops here.
+case ${os}_$arch in
+  linux_x64) expected=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+  linux_arm64) expected=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+  darwin_arm64) expected=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
+  *) fail ;;
+esac
+
+if command -v sha256sum >/dev/null 2>&1; then
+  hash_tool='sha256sum'
+elif command -v shasum >/dev/null 2>&1; then
+  hash_tool='shasum -a 256'
+else
+  fail
+fi
+
+# Prints the SHA-256 of a file, read from standard input so that no file
+# name ends up in the tool's output.
+hash_of() {
+  sum=$($hash_tool <"$1") || return 1
+  printf '%s\n' "${sum%% *}"
+}
+
+[ -n "$HOME" ] || fail
+dir="$HOME/.cache/gitleaks/$version"
+name="gitleaks_${version}_${os}_$arch.tar.gz"
+archive="$dir/$name"
+binary="$dir/gitleaks"
+
+# A cached archive is checked again on every run, and the program is always
+# unpacked from it afresh, so what runs is only ever what the hash vouches for.
+if [ -f "$archive" ] && [ "$(hash_of "$archive")" != "$expected" ]; then
+  rm -f "$archive" "$binary"
+fi
+
+if [ ! -f "$archive" ]; then
+  rm -f "$binary"
+  mkdir -p "$dir" || fail
+  download=$(mktemp "$dir/download.XXXXXX") || fail
+  url="https://github.com/gitleaks/gitleaks/releases/download/v$version/$name"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto '=https' -o "$download" "$url" || fail
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$download" "$url" || fail
+  else
+    fail
+  fi
+  [ "$(hash_of "$download")" = "$expected" ] || fail
+  mv -f "$download" "$archive" || fail
+  download=
+fi
+
+unpacked=$(mktemp -d "$dir/unpack.XXXXXX") || fail
+tar -xzf "$archive" -C "$unpacked" gitleaks || fail
+[ -f "$unpacked/gitleaks" ] && [ ! -L "$unpacked/gitleaks" ] || fail
+chmod 755 "$unpacked/gitleaks" || fail
+mv -f "$unpacked/gitleaks" "$binary" || fail
+rm -rf "$unpacked"
+unpacked=
+trap - HUP INT TERM
+
+"$binary" git --pre-commit --staged --redact --no-banner --verbose
+status=$?
+# 126 and 127 mean the program couldn't be started at all, which is not a
+# finding: say the check didn't run rather than leave a shell error alone.
+case $status in
+  126 | 127) fail ;;
+esac
+exit "$status"
