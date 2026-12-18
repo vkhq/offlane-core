@@ -1159,6 +1159,26 @@ describe('the worker’s part in a document’s pictures', () => {
     assert.equal(put.length, MAX_LINKED_BYTES / bytes.length);
   });
 
+  test('HTML with many a “<” and no “>” after them is looked through quickly', async () => {
+    // Tried from every "<", a pattern takes the length squared: minutes.
+    const html = `<img src="a.png">${'<'.repeat(200_000)}`;
+    let best = Infinity;
+    for (let tries = 0; tries < 3; tries += 1) {
+      const folder = read([raw('RawBlock', html)]);
+      writeFileSync(path.join(folder, 'picture-1'), png(1));
+      const started = performance.now();
+      await putPictures(folder, [
+        { target: 'a.png', name: 'picture-1', type: 'image/png' },
+      ]);
+      best = Math.min(best, performance.now() - started);
+      // Words besides its tags, so the HTML is kept, the picture after it.
+      const [block] = linked(folder).blocks;
+      assert.equal(block.t, 'Div');
+      assert.equal(block.c[1][1].c[0].t, 'Image');
+    }
+    assert.ok(best < 2000, `took ${Math.round(best)} ms`);
+  });
+
   test('HTML that names a picture becomes one, its size and words kept', async () => {
     const folder = read([
       {

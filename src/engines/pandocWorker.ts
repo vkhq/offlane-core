@@ -639,6 +639,21 @@ export const MAX_LINKED_PICTURE_BYTES = 32 * 1024 * 1024;
  *  converter's memory has a ceiling. */
 export const MAX_LINKED_BYTES = 64 * 1024 * 1024;
 
+/** Whether `html` holds only tags and spaces: each `<` read to the next
+ *  `>`. Walked once, as a pattern tried from every `<` with no `>` after
+ *  it would take as long as the text's length squared. */
+function onlyTags(html: string): boolean {
+  let at = 0;
+  for (;;) {
+    const lt = html.indexOf('<', at);
+    if (html.slice(at, lt === -1 ? undefined : lt).trim() !== '') return false;
+    if (lt === -1) return true;
+    const gt = html.indexOf('>', lt + 1);
+    if (gt === -1) return false;
+    at = gt + 1;
+  }
+}
+
 /** An `<img>` tag as a picture of pandoc's own: its size, words and title
  *  kept, its target the data put in. */
 function imageOf(attributes: ReadonlyMap<string, string>, target: string) {
@@ -728,7 +743,7 @@ export async function putPictures(
     const put =
       node.t === 'RawInline'
         ? { t: 'Span', c: [['', [], []], images] }
-        : node.c[1].replace(/<[^>]*>/g, '').trim() === ''
+        : onlyTags(node.c[1])
           ? pictures
           : {
               t: 'Div',
