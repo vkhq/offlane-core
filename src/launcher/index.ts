@@ -102,7 +102,7 @@ import {
   isReturnAfter,
   isShowOn,
 } from '../../shared/launcher/panel';
-import { isStrictness } from '../../shared/launcher/rank';
+import { isStrictness, warmMatcher } from '../../shared/launcher/rank';
 import type { EngineArea, EngineOffer } from '../../shared/engines';
 import {
   macChoices,
@@ -118,6 +118,7 @@ import {
 } from '../../shared/launcher/hotkey';
 import type { ComboShown } from '../../shared/tweaks/comboKey';
 import { parseScope } from '../../shared/launcher/query';
+import { readTravel } from '../../shared/launcher/travel';
 import { byScore } from '../../shared/launcher/rank';
 import {
   COMMON_FOLDERS,
@@ -1328,6 +1329,9 @@ const JOBS_MS = 250;
 /** The most files read directly inside a folder given, of every kind
  *  together: past that only the first of each kind are offered. */
 const TOP_FILES = 10_000;
+
+/** The core's next turn, after what is waiting to be answered. */
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** How long what was seen of the folders everyone has is trusted while
  *  typing: one made or removed since shows on the next search after it. */
@@ -4825,6 +4829,45 @@ export function createLauncherService(
     phrases.clear();
     clearProcessLists();
   };
+  // What only a typed query uses, made ready as the launcher turns on, so
+  // the first letter typed isn't the one that pays for it: the Mac's
+  // command phrases, each card on a turn of its own, then the matcher every
+  // source ranks with, then the first keys' search itself, rehearsed in
+  // its parts that only rank: what they find is dropped, nothing is handed
+  // out, and nothing is read from the disk or the Mac. Once for as long as
+  // the core runs, as what is made ready stays so.
+  let typingReady: Promise<void> | null = null;
+  const warmTyping = () =>
+    (typingReady ??= (async () => {
+      await phrases.warm();
+      await nextTurn();
+      warmMatcher();
+      await nextTurn();
+      const learnt = () => ({
+        ...store.learnt(),
+        aliases: bindings.aliases(),
+        now: Date.now(),
+      });
+      for (let round = 0; round < 2; round++) {
+        for (const text of ['s', 'sa']) {
+          parseScope(text, {
+            clipboard: store.getSettings().clipboardHistory.enabled,
+          });
+          appSearch.warm(text);
+          searchCommonFolders(text, {
+            home: deps.home,
+            learnt: learnt(),
+            ...pins.state(),
+            // Every folder taken as there, so none is looked for.
+            exists: () => true,
+          });
+          settingsOptions.search(text, learnt());
+          readTravel(text);
+        }
+      }
+    })().catch((error) =>
+      console.error('[launcher] Typing couldn’t be made ready:', error),
+    ));
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
     after: () => store.getSettings().returnAfter,
@@ -4866,6 +4909,7 @@ export function createLauncherService(
     settingsOptions.start();
     void pad.start();
     finderWarmUp.start();
+    void warmTyping();
     copyClock.start();
     folderScripts
       .adopt()
@@ -5888,6 +5932,8 @@ export function createLauncherService(
         syncClipboard(),
         recipeRows.refresh(),
         projectRows.refresh(),
+        // Started as it turned on; ready before the first show.
+        warmTyping(),
       ]);
     },
     // Asked on every show: which hidden-until-enabled tools to list, what
