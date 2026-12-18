@@ -85,6 +85,27 @@ export class AppSearch {
    */
   search(request: unknown): SearchResponse {
     const { requestId, query } = checkSearch(request);
+    const { found, byId } = this.found(query);
+    for (const { item } of found) {
+      const app = byId.get(item.id);
+      if (app) this.returned.set(item.id, app);
+    }
+    return { requestId, items: found };
+  }
+
+  /** Finds what a search for `query` would and drops it, handing nothing
+   *  out: rehearsed as the launcher turns on, so the first letter typed
+   *  isn't the first time the apps are ranked. */
+  warm(query: string): void {
+    this.found(query);
+  }
+
+  /** What a search for `query` finds, before anything is handed out, and
+   *  the apps behind the rows it was found in. */
+  private found(query: string): {
+    found: ScoredItem[];
+    byId: ReadonlyMap<string, AppEntry>;
+  } {
     const { items, byId } = this.current();
     const { frecency, affinity, aliases, strictness } = this.learnt();
     const now = this.now();
@@ -109,14 +130,10 @@ export class AppSearch {
             ? [{ item, score: 0 }]
             : [];
         });
-    const found = [...listed, ...extra].filter(
-      ({ item }) => !gone.has(item.id),
-    );
-    for (const { item } of found) {
-      const app = byId.get(item.id);
-      if (app) this.returned.set(item.id, app);
-    }
-    return { requestId, items: found };
+    return {
+      found: [...listed, ...extra].filter(({ item }) => !gone.has(item.id)),
+      byId,
+    };
   }
 
   /** Whether main handed this app to the page since the panel last hid. */

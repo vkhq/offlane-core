@@ -20,6 +20,7 @@ import {
   phraseRowOf,
   type PhraseSection,
   readPhrase,
+  warmPhraseCard,
 } from '../../../shared/launcher/systemPhrases';
 import type {
   ActionDescriptor,
@@ -57,13 +58,47 @@ export interface PhraseRowsDeps {
    *  rows. */
   features: Readonly<Partial<Record<string, PhraseFeature>>>;
   locale: () => string;
+  /** Waits for the core's next turn, so that what is asked meanwhile is
+   *  answered between one card warmed and the next. */
+  nextTurn?: () => Promise<void>;
 }
+
+/** The core's next turn, after what is waiting to be answered. */
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 export class PhraseRows {
   /** Every row handed out since the panel last hid. */
   private readonly handed = new Map<string, LauncherItem>();
+  /** The cards being made ready to read, or made so; once is enough, as
+   *  what is made is kept for as long as the core runs. */
+  private warming: Promise<void> | null = null;
 
   constructor(private readonly deps: PhraseRowsDeps) {}
+
+  /**
+   * Makes every card's phrases ready to read (see warmPhraseCard), so the
+   * first letter typed is read as fast as the next. A card at a time, each
+   * on a turn of its own, so a search asked meanwhile waits for one card
+   * at most. Then the reading itself is tried, as the first keys would
+   * be read; nothing is handed out. Only once: a second call is given the
+   * first one's promise.
+   */
+  warm(): Promise<void> {
+    const turn = this.deps.nextTurn ?? nextTurn;
+    this.warming ??= (async () => {
+      for (const card of this.deps.cards) {
+        await turn();
+        warmPhraseCard(card);
+      }
+      await turn();
+      for (let round = 0; round < 2; round++) {
+        for (const text of ['s', 'sa']) {
+          readPhrase(this.deps.cards, text, this.deps.locale());
+        }
+      }
+    })();
+    return this.warming;
+  }
 
   /** The card and its feature for what is typed, if it names one. */
   private read(

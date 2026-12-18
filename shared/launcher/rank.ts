@@ -741,6 +741,45 @@ export function rankScored(
     .slice(0, limit);
 }
 
+/** Rows the matcher is warmed with (see warmMatcher): a title with an
+ *  accent, a keyword and a description, so each of its paths is taken. */
+const WARM_ITEMS: readonly LauncherItem[] = [
+  {
+    id: 'warm:1',
+    source: 'app',
+    title: 'Sample Résumé',
+    keywords: ['sample-one'],
+    description: 'Something to match against',
+    actions: [],
+  },
+  { id: 'warm:2', source: 'command', title: 'Another Sample', actions: [] },
+];
+
+/**
+ * Makes the matcher ready, so that the first letter typed is matched as
+ * fast as the next. What only a typed query uses (its patterns, the fuzzy
+ * matcher, the code that scores) is otherwise made ready by the first key
+ * typed, and the second, which each pay for it. Ranks rows of its own, as
+ * the first keys would be ranked, and keeps nothing of what it finds.
+ */
+export function warmMatcher(): void {
+  // Used once, led to once, and given an alias, so learning is weighed too.
+  const used = { 'warm:1': [1, 0] as [number, number] };
+  for (let round = 0; round < 2; round++) {
+    for (const query of ['s', 'sa', 'sample']) {
+      for (const strictness of STRICTNESS) {
+        rankScored(query, WARM_ITEMS, {
+          frecency: used,
+          affinity: { s: used },
+          aliases: { 'warm:2': 'sa' },
+          strictness,
+          now: 1,
+        });
+      }
+    }
+  }
+}
+
 /**
  * What to suggest before anything is typed: the items used most, by their
  * frecency now, at most `limit` of them. Items never used (or whose use has

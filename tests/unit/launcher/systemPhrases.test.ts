@@ -20,6 +20,7 @@ import {
   phraseRowOf,
   readable,
   readPhrase,
+  warmPhraseCard,
 } from '../../../shared/launcher/systemPhrases';
 import { readTimer } from '../../../shared/launcher/timers';
 import { CARDS } from '../../../src/launcher/system/cards';
@@ -503,5 +504,54 @@ describe('the rows offered for a phrase', () => {
       { label: 'Open', keys: ['↵'] },
       { label: 'Actions', keys: ['⌘', 'K'] },
     ]);
+  });
+});
+
+describe('the phrases made ready before anything is typed', () => {
+  /** Everything the tests above read, read now. */
+  const readAll = () =>
+    [
+      ...NAMED.map(([text]) => text),
+      ...PASTED.map(([text]) => text),
+      ...NOT,
+      's',
+      'sa',
+    ].map((text) => read(text));
+
+  test('a card made ready reads everything as before', () => {
+    const before = readAll();
+    for (const card of CARDS) warmPhraseCard(card);
+    assert.deepEqual(readAll(), before);
+  });
+
+  test('a card at a time, once, and nothing is offered for it', async () => {
+    let turns = 0;
+    const asked: string[] = [];
+    const rows = new PhraseRows({
+      cards: CARDS,
+      features: {
+        top: {
+          rows: (match) => {
+            asked.push(match.phrase);
+            return [];
+          },
+          run: () => ({ kind: 'done', hide: false }),
+        },
+      },
+      locale: () => 'en-GB',
+      nextTurn: async () => {
+        turns += 1;
+      },
+    });
+    const warming = rows.warm();
+    assert.equal(rows.warm(), warming);
+    await warming;
+    // A turn before each card, and one before the reading is tried.
+    assert.equal(turns, CARDS.length + 1);
+    await rows.warm();
+    assert.equal(turns, CARDS.length + 1);
+    // No feature was asked for rows, so nothing was handed out.
+    assert.deepEqual(asked, []);
+    assert.ok(!rows.has(phraseItemId('top', 'one')));
   });
 });

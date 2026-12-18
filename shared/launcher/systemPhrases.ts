@@ -233,6 +233,34 @@ export function readPhrase(
   return null;
 }
 
+/** What a card is warmed with: a letter, as the first key typed is, and
+ *  two, as the next. */
+const WARM_TEXTS = ['s', 'sa'] as const;
+
+/**
+ * Makes a card's phrases and errors ready to read, so that the first text
+ * read against them is read as fast as the next. A pattern is compiled the
+ * first time it is used, and compiled again, to the machine's own code, the
+ * second time; with every card's phrases tried for each key, the first two
+ * keys typed would otherwise pay for both, for every phrase. Each pattern
+ * is only tried here, as a search tries it: whatever it matches, no
+ * blank's reader runs and nothing is kept but the compiled pattern.
+ */
+export function warmPhraseCard(card: PhraseCard): void {
+  const patterns = [
+    ...card.phrases.map((phrase) => compile(phrase).pattern),
+    // Made as matchError makes them, so they are the ones it uses.
+    ...(card.errors ?? []).map(
+      (error) => new RegExp(error.source, error.flags.replace('g', '')),
+    ),
+  ];
+  for (const pattern of patterns) {
+    for (let round = 0; round < 2; round++) {
+      for (const text of WARM_TEXTS) pattern.exec(text);
+    }
+  }
+}
+
 /** Every card a typed phrase names, so that a test can see no two claim
  *  the same words. */
 export function cardsNamedBy(

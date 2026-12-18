@@ -140,6 +140,29 @@ describe('AppSearch', () => {
     assert.equal(search.has('app:com.apple.Safari'), false);
   });
 
+  test('made ready, it hands out nothing, and finds as before', () => {
+    const search = new AppSearch(
+      () => apps,
+      nothingLearnt,
+      () => now,
+    );
+    const fresh = new AppSearch(
+      () => apps,
+      nothingLearnt,
+      () => now,
+    );
+    search.warm('s');
+    search.warm('saf');
+    assert.equal(search.has('app:com.apple.Safari'), false);
+    for (const query of ['', 's', 'sa', 'saf', 'm', 'code']) {
+      assert.deepEqual(
+        search.search({ requestId: 1, query }),
+        fresh.search({ requestId: 1, query }),
+        query,
+      );
+    }
+  });
+
   test('a request that is not a search is refused', () => {
     const search = new AppSearch(
       () => apps,

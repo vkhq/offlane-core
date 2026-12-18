@@ -17,6 +17,7 @@ import {
   rank,
   type RankContext,
   suggest,
+  warmMatcher,
 } from '../../shared/launcher/rank';
 import { squash } from '../../shared/launcher/normalize';
 import { LauncherStore } from '../../src/launcher/store';
@@ -339,6 +340,18 @@ describe('words run together', () => {
         }),
       ),
       ['Menu Bar'],
+    );
+  });
+});
+
+describe('warmMatcher', () => {
+  test('ranks as before once the matcher is made ready', () => {
+    const queries = ['s', 'sa', 'cv', 'resume', 'zzqx'];
+    const before = queries.map((query) => rank(query, allItems, undefined, 50));
+    warmMatcher();
+    assert.deepEqual(
+      queries.map((query) => rank(query, allItems, undefined, 50)),
+      before,
     );
   });
 });
