@@ -31,7 +31,11 @@ import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
 import { type Scope, scopes } from '../../../shared/core/scopes';
-import type { Job, PlaybackSource } from '../../../shared/types';
+import type {
+  Job,
+  PlaybackProgress,
+  PlaybackSource,
+} from '../../../shared/types';
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'media-prepare-')));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -133,16 +137,46 @@ async function until(check: () => boolean, what: string) {
   }
 }
 
+/**
+ * Counts the rewraps the player starts, from the progress it reports the
+ * moment before it starts ffmpeg, so a test waits for the start itself and
+ * never for a clock. The fake ffmpeg reports no progress of its own, so each
+ * rewrap is counted once.
+ */
+function rewraps() {
+  let count = 0;
+  const waiting: { n: number; resolve: () => void }[] = [];
+  return {
+    onProgress: (progress: PlaybackProgress) => {
+      if (progress.percent !== null) return;
+      count++;
+      for (const waiter of waiting.filter(({ n }) => n <= count)) {
+        waiting.splice(waiting.indexOf(waiter), 1);
+        waiter.resolve();
+      }
+    },
+    /** Resolves once `n` rewraps in all have started. A rewrap that never
+     *  starts leaves nothing to wait on once the fake ffmpeg gives up, and
+     *  the test runner then fails the test rather than hanging. */
+    started: (n: number) =>
+      new Promise<void>((resolve) => {
+        if (count >= n) resolve();
+        else waiting.push({ n, resolve });
+      }),
+  };
+}
+
 /** The playing methods over a real player and fake tools: a token, a run
  *  page 1 of c1 started and made from a file, and a finished download. */
 function world() {
   const folder = fresh('world');
   const fake = fakeTools(folder);
   const cacheDir = path.join(folder, 'playback');
+  const counted = rewraps();
   const player = new Player({
     getFfmpeg: () => fake.tools,
     cacheDir,
-    onProgress: () => {},
+    onProgress: counted.onProgress,
   });
   const prepares = new MediaPrepares(player);
   const input = path.join(folder, 'film.mkv');
@@ -175,6 +209,7 @@ function world() {
     ...fake,
     call,
     prepares,
+    started: counted.started,
     cacheDir,
     input,
     runId,
@@ -245,7 +280,7 @@ describe('media.prepare', () => {
     const two = caller(appPrincipal, { connection: 'c2' });
     const first = w.call(one.ctx, 'media.prepare', byToken);
     const second = w.call(two.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 1, 'the rewrap started');
+    await w.started(1);
     w.open();
     const [a, b] = [
       result<PreparedMedia>(await first),
@@ -259,7 +294,7 @@ describe('media.prepare', () => {
     const w = world();
     const { ctx } = caller();
     const asked = w.call(ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 1, 'the rewrap started');
+    await w.started(1);
     result(await w.call(ctx, 'media.cancel', byToken));
     assert.equal(refusal(await asked).message, 'Canceled');
     await until(() => w.cached().length === 0, 'the part was deleted');
@@ -275,7 +310,7 @@ describe('media.prepare', () => {
     const two = caller(appPrincipal, { connection: 'c2' });
     const first = w.call(one.ctx, 'media.prepare', byToken);
     const second = w.call(two.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 1, 'the rewrap started');
+    await w.started(1);
     result(await w.call(one.ctx, 'media.cancel', byToken));
     assert.equal(refusal(await first).message, 'Canceled');
     w.open();
@@ -289,7 +324,7 @@ describe('media.prepare', () => {
     const one = caller(appPrincipal, { connection: 'c1' });
     const two = caller(appPrincipal, { connection: 'c2' });
     const first = w.call(one.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 1, 'the rewrap started');
+    await w.started(1);
     // c2 never asked for it: its cancel touches nothing.
     result(await w.call(two.ctx, 'media.cancel', byToken));
     w.open();
@@ -301,13 +336,13 @@ describe('media.prepare', () => {
     const one = caller(appPrincipal, { connection: 'c1' });
     const two = caller(appPrincipal, { connection: 'c2' });
     const first = w.call(one.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 1, 'the rewrap started');
+    await w.started(1);
     w.prepares.forgetConnection('c1');
     assert.equal(refusal(await first).message, 'Canceled');
     await until(() => w.cached().length === 0, 'the part was deleted');
 
     const second = w.call(two.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 2, 'the rewrap started again');
+    await w.started(2);
     w.prepares.forgetConnection('c1');
     w.open();
     result<PreparedMedia>(await second);
@@ -317,7 +352,7 @@ describe('media.prepare', () => {
     const w = world();
     const one = caller();
     const asked = w.call(one.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 1, 'the rewrap started');
+    await w.started(1);
     one.abort.abort();
     assert.equal(refusal(await asked).message, 'Canceled');
 
@@ -325,7 +360,7 @@ describe('media.prepare', () => {
     const other = caller(appPrincipal, { connection: 'c1', page: '8' });
     const gone = w.call(page.ctx, 'media.prepare', byToken);
     const stays = w.call(other.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 2, 'the rewrap started again');
+    await w.started(2);
     w.prepares.forgetOwner(page.ctx.owner);
     assert.equal(refusal(await gone).message, 'Canceled');
     w.open();
@@ -338,7 +373,7 @@ describe('media.prepare', () => {
     const two = caller(appPrincipal, { connection: 'c2' });
     const first = w.call(one.ctx, 'media.prepare', byToken);
     const second = w.call(two.ctx, 'media.prepare', byToken);
-    await until(() => w.runs() === 1, 'the rewrap started');
+    await w.started(1);
     w.prepares.stopAll();
     assert.equal(refusal(await first).message, 'Canceled');
     assert.equal(refusal(await second).message, 'Canceled');
