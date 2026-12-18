@@ -17,6 +17,7 @@ import {
   BASE_TIMEOUT_MS,
   CAPTURE_CHUNK_MAX,
   HELPER_COMMANDS,
+  COLD_TEXT_EXTRA_MS,
   LONGEST_TIMEOUT_MS,
   helperTimeoutMs,
 } from '../../../shared/helper/protocol';
@@ -883,6 +884,24 @@ describe('how long the helper may take', () => {
       maxTokens: 2000,
     });
     assert.ok(small >= BASE_TIMEOUT_MS && big > small);
+  });
+
+  test('the first recognition since the core started gets longer', () => {
+    const request = {
+      images: ['/a.png', '/b.png'],
+      languages: 'auto' as const,
+    };
+    const warm = helperTimeoutMs('recognize-text', request);
+    assert.equal(
+      helperTimeoutMs('recognize-text', request, { cold: false }),
+      warm,
+    );
+    assert.equal(
+      helperTimeoutMs('recognize-text', request, { cold: true }),
+      warm + COLD_TEXT_EXTRA_MS,
+    );
+    // Well past the three minutes a cold start was seen to take.
+    assert.ok(warm + COLD_TEXT_EXTRA_MS >= 6 * 60_000);
   });
 
   test('a download from Apple gets longer than a question', () => {

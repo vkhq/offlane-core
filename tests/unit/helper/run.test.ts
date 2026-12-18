@@ -257,6 +257,44 @@ describe('when the helper says no or goes wrong', () => {
     await until(() => runner.processes === 0);
   });
 
+  test('the first request of a command may take longer', async () => {
+    // Slow on its first call only, as macOS is while it loads its models:
+    // longer than a request may take once the command has been answered.
+    const mark = path.join(root, `first-${++made}`);
+    const { runner } = fakeRunner(
+      { FAKE_HELPER_FIRST_MARK: mark, FAKE_HELPER_FIRST_SLOW_MS: '1500' },
+      { timeoutMs: 300, coldTimeoutMs: 20_000 },
+    );
+    const request = { images: [picture], languages: ['en-US'] };
+    const first = await runner.run('recognize-text', request);
+    assert.equal(first.pages.length, 1);
+    // Slow again: now the command is warm, so it gets the shorter time.
+    rmSync(mark);
+    const error = await failure(runner.run('recognize-text', request));
+    assert.equal(error.code, 'failed');
+    assert.match(error.message, /too long/);
+    await until(() => runner.processes === 0);
+  });
+
+  test('a first request that fails leaves its command cold', async () => {
+    const mark = path.join(root, `first-${++made}`);
+    const { runner } = fakeRunner(
+      {
+        FAKE_HELPER: 'error',
+        FAKE_HELPER_FIRST_MARK: mark,
+        FAKE_HELPER_FIRST_SLOW_MS: '1500',
+      },
+      { timeoutMs: 300, coldTimeoutMs: 20_000 },
+    );
+    const request = { images: [picture], languages: ['en-US'] };
+    // Each is slow, and each is waited for: none was ever answered.
+    for (let k = 0; k < 2; k++) {
+      rmSync(mark, { force: true });
+      const error = await failure(runner.run('recognize-text', request));
+      assert.equal(error.message, 'As asked.');
+    }
+  });
+
   test('one that ignores SIGTERM is killed', async () => {
     const { runner } = fakeRunner(
       { FAKE_HELPER: 'stubborn' },

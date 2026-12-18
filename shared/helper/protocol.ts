@@ -722,14 +722,24 @@ export type TimeoutHints = {
   /** How long the audio to transcribe, or the video to make, lasts, in
    *  seconds, if known. */
   inputSeconds?: number;
+  /** Whether no request of this command has been answered since the core
+   *  started: the first may wait for macOS to get its models ready. */
+  cold?: boolean;
 };
+
+/** What the first text recognition since the core started may take beyond
+ *  the others: macOS loads Vision's models for it, which took more than
+ *  three minutes on a large page right after Offlane started, where the
+ *  same page read again took seconds. */
+export const COLD_TEXT_EXTRA_MS = 7 * 60_000;
 
 /**
  * How long the helper may take to answer a request before it is stopped.
  * Most commands get 30 seconds. A transcript takes about as long as the
  * audio at worst, with room to spare, and as long as possible when the
  * length isn't known; text generation scales with what it reads and
- * writes; recognition with the number of pictures; and fetching a language
+ * writes; recognition with the number of pictures, and the first more;
+ * and fetching a language
  * from Apple with a slow connection in mind.
  */
 export function helperTimeoutMs<C extends HelperCommand>(
@@ -764,8 +774,13 @@ export function helperTimeoutMs<C extends HelperCommand>(
       const { images } = request as HelperRequests['recognize-text'];
       // The first request after macOS or the app is updated can take more
       // than a minute while Vision gets ready (67 s seen on an M1, longer
-      // on a busy Mac).
-      return capped(6 * BASE_TIMEOUT_MS + images.length * 15_000);
+      // on a busy Mac). The first since the core started gets longer
+      // still, as it may be the one that waits.
+      return capped(
+        6 * BASE_TIMEOUT_MS +
+          images.length * 15_000 +
+          (hints.cold ? COLD_TEXT_EXTRA_MS : 0),
+      );
     }
     case 'translate': {
       const { texts } = request as HelperRequests['translate'];

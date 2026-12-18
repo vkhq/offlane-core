@@ -28,6 +28,9 @@
 // FAKE_HELPER_CODES, a JSON list of codes, what read-codes finds (none by
 // default); FAKE_HELPER_VOICES, a JSON list, the voices listed (by
 // default, one English and one Hindi).
+// FAKE_HELPER_FIRST_MARK names a file that doesn't exist yet: the first
+// request makes it and waits FAKE_HELPER_FIRST_SLOW_MS (default 1000)
+// before answering, as the first after macOS starts does; the rest don't.
 // FAKE_HELPER_LOG names a file each request is
 // added to, as "<command> <request JSON>", so tests can see what was sent.
 // FAKE_HELPER_TRANSLATION_MISSING, a JSON list, names translation languages
@@ -743,6 +746,13 @@ async function main() {
       process.env.FAKE_HELPER_LOG,
       `${command} ${JSON.stringify(request)}\n`,
     );
+  }
+  // As macOS getting its models ready: only the first request waits.
+  const mark = process.env.FAKE_HELPER_FIRST_MARK;
+  if (mark && !existsSync(mark)) {
+    writeFileSync(mark, '');
+    say({ type: 'progress', fraction: null });
+    await sleep(Number(process.env.FAKE_HELPER_FIRST_SLOW_MS ?? 1000));
   }
 
   switch (mode) {

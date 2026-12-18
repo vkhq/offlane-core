@@ -65,6 +65,9 @@ export type HelperDeps = {
   /** How long a request may take, in place of the protocol's own times
    *  (tests). */
   timeoutMs?: number;
+  /** As `timeoutMs`, for a request whose command hasn't been answered yet
+   *  (tests); `timeoutMs` if not given. */
+  coldTimeoutMs?: number;
   /** How long a helper has to end after SIGTERM before it is killed. */
   graceMs?: number;
 };
@@ -194,6 +197,10 @@ export class HelperRunner {
   /** Requests holding a place: from their helper's start until it has
    *  ended, so no more than `size` helpers are ever alive at once. */
   private running = new Set<Task>();
+  /** The commands the helper has answered since the runner was made: a
+   *  command not among them may first wait for macOS to get ready, so it
+   *  is given longer. */
+  private answered = new Set<HelperCommand>();
 
   constructor(private deps: HelperDeps) {}
 
@@ -333,9 +340,16 @@ export class HelperRunner {
     child.stdin?.on('error', () => {});
     child.stdin?.end(`${JSON.stringify(task.request)}\n`);
 
+    // Whether this command is cold is the runner's to say, never the
+    // caller's.
+    const cold = !this.answered.has(task.command);
     const timeout =
+      (cold ? this.deps.coldTimeoutMs : undefined) ??
       this.deps.timeoutMs ??
-      helperTimeoutMs(task.command, task.request, task.options);
+      helperTimeoutMs(task.command, task.request, {
+        inputSeconds: task.options.inputSeconds,
+        cold,
+      });
     task.timer = setTimeout(
       () => this.finish(task, new HelperError('failed', tooLong)),
       timeout,
@@ -359,6 +373,7 @@ export class HelperRunner {
         if (line.words) tell(task.options.onWords, line.words);
         return;
       case 'result':
+        this.answered.add(task.command);
         return this.finish(task, line.value as HelperResults[HelperCommand]);
       case 'error':
         return this.finish(task, new HelperError(line.code, line.message));
