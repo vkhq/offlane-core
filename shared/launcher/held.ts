@@ -422,13 +422,13 @@ export const heldRefusedItem = (
   item: Pick<LauncherItem, 'source' | 'dimmed' | 'does'>,
 ): boolean => item.source === 'held' && item.dimmed !== undefined && !item.does;
 
-/** Whether ⌘↵ can open a held row's tool to adjust it: one that runs, as
- *  ↵ otherwise opens it the same; and of one refused, only a choice, as
- *  its tool's page offers its other choices (a scan's PDF/A), where a
- *  tool refused whole has nothing to adjust. */
+/** Whether ⌘↵ can open a held row's tool to adjust it: only one that
+ *  runs, as ↵ otherwise opens it the same. One refused for the files has
+ *  nothing to adjust: what its tool can still do (a scan's PDF/A) is
+ *  offered as rows of its own. */
 export function heldAdjusts(row: HeldRow): boolean {
-  if (!row.toolId) return false;
-  return heldRefused(row) ? row.choice !== undefined : row.does === 'run';
+  if (!row.toolId || heldRefused(row)) return false;
+  return row.does === 'run';
 }
 
 /** What can be asked of a held row: ↵ does it (or, refused, says why);

@@ -757,13 +757,13 @@ describe('a view’s rows', () => {
       does: 'run',
       blocked: { reason: 'Scan.pdf is a scan.' },
     });
-    // Its tool's page offers its other choices, so it can be adjusted.
+    // A refused choice has nothing to adjust: what its tool can still do
+    // is offered as rows of its own.
     assert.deepEqual(footerOf(word, { ...context, toolAction }), [
       { label: 'See Why', keys: ['↵'] },
-      { label: 'Adjust', keys: ['⌘', '↵'] },
       { label: 'Actions', keys: ['⌘', 'K'] },
     ]);
-    // A tool refused whole has nothing to adjust.
+    // Nor has a tool refused whole.
     const audio = heldItem({
       id: 'held:h1:extract-audio',
       toolId: 'extract-audio',

@@ -285,6 +285,24 @@ describe('⌘↵, and rows that open', () => {
     ]);
   });
 
+  test('⌘↵ on a row refused for the files says why, and opens nothing', async () => {
+    const { deps, held, started, opened } = setup(['/v/a.mov']);
+    const state = held.state();
+    assert.ok(state);
+    const dimmed = state.rows.find(({ toolId }) => toolId === 'compress-video');
+    assert.ok(dimmed);
+    Object.assign(dimmed, {
+      blocked: { reason: 'HEVC video can’t be converted yet' },
+    });
+    const result = await runHeldRow(dimmed.id, 'adjust', deps);
+    assert.deepEqual(result, {
+      kind: 'done',
+      hide: false,
+      toast: 'HEVC video can’t be converted yet',
+    });
+    assert.deepEqual([started, opened], [[], []]);
+  });
+
   test('a dimmed row only says why on ↵', async () => {
     const { deps, held, started, opened, learnt } = setup(['/v/a.mov']);
     const state = held.state();

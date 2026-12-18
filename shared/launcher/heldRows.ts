@@ -632,8 +632,10 @@ export type HeldStep =
 /**
  * What ↵ (`do`), ⌘↵ (`adjust`) or a quick run from ⌘K does with a held
  * row. A row shown dimmed says why, except that one with a fix opens its
- * tool, whose page puts it right (installs a toolkit, takes a password),
- * and ⌘↵ may open any. ⌘↵ always opens, so the person can adjust first.
+ * tool, whose page puts it right (installs a toolkit, takes a password).
+ * ⌘↵ otherwise always opens, so the person can adjust first; but a row
+ * refused for the files (a scan's Word) has nothing to adjust, so it too
+ * only says why.
  */
 export function heldStep(
   row: HeldRow,
@@ -641,8 +643,8 @@ export function heldStep(
 ): HeldStep {
   if (row.file) return { step: 'file' };
   if (row.blocked?.fix) return { step: 'open' };
-  if (action === 'adjust') return { step: 'open' };
   if (row.blocked) return { step: 'say', note: row.blocked.reason };
+  if (action === 'adjust') return { step: 'open' };
   if (action === 'quick-run') return { step: 'run' };
   return row.does === 'run' ? { step: 'run' } : { step: 'open' };
 }

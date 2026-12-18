@@ -595,7 +595,7 @@ describe('what ↵ does on a held row', () => {
     does: 'open' as const,
   };
 
-  test('a dimmed one says why; ⌘↵ still opens it', () => {
+  test('a dimmed one says why, on ⌘↵ too: it has nothing to adjust', () => {
     const dimmed = { ...row, blocked: { reason: 'Already MP3' } };
     assert.deepEqual(heldStep(dimmed, 'do'), {
       step: 'say',
@@ -605,7 +605,10 @@ describe('what ↵ does on a held row', () => {
       step: 'say',
       note: 'Already MP3',
     });
-    assert.deepEqual(heldStep(dimmed, 'adjust'), { step: 'open' });
+    assert.deepEqual(heldStep(dimmed, 'adjust'), {
+      step: 'say',
+      note: 'Already MP3',
+    });
   });
 
   test('one needing a toolkit opens, where it is installed', () => {

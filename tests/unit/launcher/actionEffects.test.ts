@@ -1491,7 +1491,7 @@ describe('⌘K on a held row refused for the files', () => {
   };
   const reason = 'Scan.pdf is a scan.';
 
-  test('offers no run: ↵ only sees why, and its tool opens to change it', () => {
+  test('offers no run and nothing to adjust: ↵ only sees why', () => {
     const shown = listed('held:h1:convert-pdf:word', {
       does: 'run',
       toolId: 'convert-pdf',
@@ -1500,7 +1500,7 @@ describe('⌘K on a held row refused for the files', () => {
       blocked: { reason },
     });
     assert.equal(shown[0], 'do See Why');
-    assert.ok(shown.includes('adjust Adjust'), shown.join(', '));
+    assert.ok(!shown.some((one) => one.startsWith('adjust')), shown.join(', '));
     assert.ok(!shown.some((one) => one.startsWith('save-elsewhere')));
     assert.ok(!shown.some((one) => one.startsWith('set-hotkey')));
     assert.ok(!shown.includes('do Convert PDF to Word'));
