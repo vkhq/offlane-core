@@ -2,6 +2,7 @@
 // have gone: for ten minutes, the newest three. Named by ids main made,
 // never by what they made. No Electron, Node or React imports, so main,
 // the page and the unit tests load it.
+import { isScreenCommand } from './screenCommands';
 import type { ActionId, LauncherItem } from './types';
 
 /** How long an ended run is offered. */
@@ -94,10 +95,24 @@ export function finishedItem(run: FinishedRun): LauncherItem {
   };
 }
 
-/** The row selected to begin with: the first, unless it is an ended run
- *  already seen, which leaves it to the first row that isn't one. */
-export function firstSelected(items: readonly LauncherItem[]): number {
-  const at = items.findIndex((item) => item.source !== 'run' || item.fresh);
+/** Whether a row may be selected before the person has typed anything: not
+ *  an ended run already seen, nor a command that captures, records or acts
+ *  on the screen, which a stray ↵ would otherwise start. */
+const safeFirst = (item: LauncherItem) =>
+  (item.source !== 'run' || item.fresh === true) && !isScreenCommand(item);
+
+/** The row selected to begin with. With nothing typed, the first that isn't
+ *  an ended run already seen or a screen command; with something typed, the
+ *  first that isn't a run already seen, since what was typed asked for the
+ *  rest. The first row when none is. */
+export function firstSelected(
+  items: readonly LauncherItem[],
+  query = '',
+): number {
+  const typed = query.trim() !== '';
+  const at = items.findIndex((item) =>
+    typed ? item.source !== 'run' || item.fresh : safeFirst(item),
+  );
   return at === -1 ? 0 : at;
 }
 
