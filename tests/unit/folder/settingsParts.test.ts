@@ -107,7 +107,12 @@ let notes: string;
 let data: string;
 let folderId: string;
 let key: Buffer | null;
-let runs: { saver: FolderSaver; clock: FakeClock; stop: () => void }[] = [];
+let runs: {
+  saver: FolderSaver;
+  clock: FakeClock;
+  stop: () => void;
+  flush: () => void;
+}[] = [];
 
 beforeEach(async () => {
   base = await realpath(await mkdtemp(path.join(tmpdir(), 'offlane-sets-')));
@@ -120,14 +125,19 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const { saver, clock, stop } of runs) {
+  for (const { saver, clock, stop, flush } of runs) {
     stop();
     const stopping = saver.stop();
     clock.advance(QUIT_SAVE_MS);
     await stopping;
+    // The stores save a change after a real wait, not the fake clock's: one
+    // still waiting would write into the data folder while it is removed.
+    // Writing it now, as at a quit, leaves nothing to come.
+    flush();
   }
   runs = [];
-  await rm(base, { recursive: true, force: true });
+  // Only in case the disk is slow to let go: nothing should write by now.
+  await rm(base, { recursive: true, force: true, maxRetries: 3 });
 });
 
 /** Sets the folder's password, and keeps its key on this Mac. */
@@ -215,7 +225,6 @@ function run(
     notes,
   });
   const parts = joinSettingsParts(inStep, { ...deps, folder: saver });
-  runs.push({ saver, clock, stop: () => parts.stop() });
   /** Lets every wait end, and settles. */
   const settle = async () => {
     await parts.idle();
@@ -232,6 +241,7 @@ function run(
     tools.flush();
     home.flush();
   };
+  runs.push({ saver, clock, stop: () => parts.stop(), flush });
   return {
     clock,
     saver,
