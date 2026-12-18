@@ -42,7 +42,11 @@ import type { MacState } from '../../shared/helper/reasons';
 import {
   MAX_TEXT_PIXELS,
   MAX_TEXT_SIDE,
+  type PagePicture,
+  SCAN_ENLARGE,
+  SCAN_LEAST_DPI,
   TEXT_DPI,
+  scanScale,
   textPictureName,
   textScale,
 } from '../../shared/pdf/forText';
@@ -230,21 +234,96 @@ describe('what is said', () => {
 describe('how pages are drawn to be read', () => {
   test('at 300 dpi, up to an A3 page', () => {
     assert.equal(textScale(612, 792), TEXT_DPI / 72);
-    assert.equal(textScale(1_191, 1_684), TEXT_DPI / 72);
+    assert.equal(textScale(842, 1_191), TEXT_DPI / 72);
   });
 
   test('smaller for a page too large, keeping its shape', () => {
     for (const [width, height] of [
       [14_400, 200],
       [3_000, 3_000],
-      // A2.
-      [1_684, 2_384],
+      // A2, and a picture put into a PDF at 72 dpi, one point a pixel.
+      [1_191, 1_684],
+      [1_240, 1_754],
     ]) {
       const scale = textScale(width, height)!;
       assert.ok(scale < TEXT_DPI / 72);
       assert.ok(Math.max(width, height) * scale <= MAX_TEXT_SIDE + 1e-6);
       assert.ok(width * scale * height * scale <= MAX_TEXT_PIXELS + 1);
     }
+  });
+
+  /** One picture over the whole of a page `width` by `height` points, of
+   *  `dpi` dots an inch. */
+  const covering = (width: number, height: number, dpi: number) => [
+    {
+      box: [0, 0, width, height] as const,
+      width: Math.round((width * dpi) / 72),
+      height: Math.round((height * dpi) / 72),
+    },
+  ];
+
+  test('a scan at no more than twice its own resolution', () => {
+    // A picture of 1240 by 1754 pixels at 72 dpi, one point a pixel: drawn
+    // at 150 dpi, its least, about the size the same picture is drawn at
+    // on an A4 page, where it was read.
+    const poster = textScale(1_240, 1_754, covering(1_240, 1_754, 72))!;
+    assert.equal(poster, SCAN_LEAST_DPI / 72);
+    assert.ok(1_240 * poster * 1_754 * poster < 10_000_000);
+    // The same picture on an A4 page, where it was read, is drawn at 300
+    // dpi as before: just under twice its own resolution.
+    const a4 = covering(595, 842, (1_240 / 595) * 72);
+    assert.equal(textScale(595, 842, a4), TEXT_DPI / 72);
+    // A letter page scanned at 100 dpi: twice its picture's resolution.
+    assert.ok(
+      Math.abs(textScale(612, 792, covering(612, 792, 100))! - 200 / 72) < 0.01,
+    );
+    // A scan as fine as 300 dpi, or finer, is drawn at 300 dpi.
+    for (const dpi of [150, 300, 600]) {
+      assert.equal(textScale(612, 792, covering(612, 792, dpi)), TEXT_DPI / 72);
+    }
+    // The least is kept to for the coarsest of scans.
+    assert.equal(
+      textScale(612, 792, covering(612, 792, 30)),
+      SCAN_LEAST_DPI / 72,
+    );
+  });
+
+  test('a scan’s finest picture counts, however it is turned', () => {
+    // Two halves of a page, the bottom one scanned four times as finely.
+    const halves: PagePicture[] = [
+      { box: [0, 0, 612, 396], width: 612, height: 396 },
+      { box: [0, 396, 612, 396], width: 2_448, height: 1_584 },
+    ];
+    assert.equal(scanScale(612, 792, halves), 4 * SCAN_ENLARGE);
+    // A picture turned on its side: its width runs down the page.
+    const turned: PagePicture[] = [
+      { box: [0, 0, 612, 792], width: 1_100, height: 850 },
+    ];
+    assert.ok(
+      Math.abs(scanScale(612, 792, turned)! - (100 / 72) * SCAN_ENLARGE) < 0.01,
+    );
+  });
+
+  test('only a page its pictures cover is drawn by them', () => {
+    // A small coarse picture on a page of text drawn as shapes: the page
+    // decides, at 300 dpi.
+    const logo: PagePicture[] = [
+      { box: [36, 36, 100, 50], width: 50, height: 25 },
+    ];
+    assert.equal(scanScale(612, 792, logo), null);
+    assert.equal(textScale(612, 792, logo), TEXT_DPI / 72);
+    // Pictures that say no size, or have none, are left out.
+    for (const odd of [
+      { box: [0, 0, 612, 792], width: 0, height: 100 },
+      { box: [0, 0, 612, 792], width: Number.NaN, height: 100 },
+      { box: [0, 0, 0, 792], width: 100, height: 100 },
+      { box: [0, 0, Number.POSITIVE_INFINITY, 792], width: 100, height: 100 },
+    ] as PagePicture[]) {
+      assert.equal(scanScale(612, 792, [odd]), null);
+    }
+    // A scan of a large page is still kept within what may be drawn.
+    const huge = textScale(5_000, 5_000, covering(5_000, 5_000, 300))!;
+    assert.ok(5_000 * huge * 5_000 * huge <= MAX_TEXT_PIXELS + 1);
   });
 
   test('a page with no size isn’t drawn', () => {
@@ -494,8 +573,9 @@ describe('Extract Text, run on a PDF', () => {
     assert.deepEqual(readdirSync(save), ['Scan.md']);
   });
 
-  test('the pictures are PNGs of the page at 300 dpi', async () => {
-    const { input } = setup(await made.scan(1));
+  /** The size of page 0 of `bytes` as it is drawn to be read. */
+  async function drawnSize(bytes: Uint8Array) {
+    const { input } = setup(bytes);
     const dir = realpathSync(mkdtempSync(path.join(root, 'job-')));
     const runner = new PdfJobs({ fork: () => inProcess(serveJob) });
     const { files } = await runner.run(
@@ -505,9 +585,36 @@ describe('Extract Text, run on a PDF', () => {
     assert.deepEqual(files, [path.join(dir, 'page-00001.png')]);
     const { format, width, height } = await sharp(files[0]).metadata();
     assert.equal(format, 'png');
-    // A letter page, 8.5 by 11 inches.
-    assert.equal(width, 2550);
-    assert.equal(height, 3300);
+    return { width, height };
+  }
+
+  test('the pictures are PNGs of the page at 300 dpi', async () => {
+    // An A4 page with no pictures on it.
+    const [pageWidth, pageHeight] = made.sizes.a4;
+    const { width = 0, height = 0 } = await drawnSize(await made.text(1));
+    assert.ok(Math.abs(width - (pageWidth * 300) / 72) <= 1, String(width));
+    assert.ok(Math.abs(height - (pageHeight * 300) / 72) <= 1, String(height));
+  });
+
+  test('a scanned page is drawn at twice its own resolution', async () => {
+    // A letter page scanned at 100 dpi, drawn at 200.
+    const { width, height } = await drawnSize(await made.scan(1));
+    assert.equal(width, 1700);
+    assert.equal(height, 2200);
+  });
+
+  test('a large page scanned at 72 dpi is drawn small enough to read', async () => {
+    // A picture of 1240 by 1754 pixels, one point a pixel: drawn as it is
+    // on an A4 page, not at 300 dpi, where it would be some 35 million
+    // pixels.
+    const [pageWidth, pageHeight] = made.sizes.poster;
+    const { width = 0, height = 0 } = await drawnSize(
+      await made.scan(1, made.sizes.poster, 72),
+    );
+    const scale = SCAN_LEAST_DPI / 72;
+    assert.ok(Math.abs(width - pageWidth * scale) <= 1, String(width));
+    assert.ok(Math.abs(height - pageHeight * scale) <= 1, String(height));
+    assert.ok(width * height < 10_000_000);
   });
 
   test('a mixed PDF: its own text where it has some, in page order', async () => {
@@ -609,6 +716,17 @@ describe('Extract Text, run on a PDF', () => {
       job.error,
       'The scanned pages of Scan.pdf couldn’t be read. Try again.',
     );
+  });
+
+  test('a large page scanned at 72 dpi is read', async () => {
+    const { input, save, log } = setup(
+      await made.scan(1, made.sizes.poster, 72),
+    );
+    const { job, outputs, sent } = await extract(input, save, log);
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(readFileSync(outputs[0], 'utf8'), 'Offlane\non this Mac\n');
+    assert.equal(sent.length, 1);
+    assert.equal(job.note, 'Recognized the text on 1 page.');
   });
 
   test('a locked PDF needs its password, given by a ticket', async () => {

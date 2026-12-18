@@ -14,13 +14,15 @@ type PDFDocument = InstanceType<Engine['PDFDocument']>;
 type PDFObject = ReturnType<PDFDocument['newDictionary']>;
 type Size = readonly [width: number, height: number];
 
-/** Page sizes in points. */
+/** Page sizes in points. `poster` is a picture of 1240 by 1754 pixels put
+ *  into a PDF at 72 dots an inch, one point to each pixel. */
 export const sizes = {
   a4: [595, 842],
   letter: [612, 792],
   a5Landscape: [595, 420],
   a3: [842, 1191],
   receipt: [226, 600],
+  poster: [1240, 1754],
 } as const satisfies Record<string, Size>;
 
 /** What `text(n)` writes on page `k`, counting from 1. */
@@ -371,13 +373,14 @@ function addPicturePage(
 }
 
 /** `n` pages, letter-sized unless `size` says, each a JPEG picture as a
- *  scanner makes them, at 100 dots an inch. */
+ *  scanner makes them, at 100 dots an inch unless `dpi` says. */
 export async function scan(
   n: number,
   size: Size = sizes.letter,
+  dpi = 100,
 ): Promise<Uint8Array> {
   const { engine, pdf } = await start();
-  const [width, height] = size.map((points) => Math.round((points * 100) / 72));
+  const [width, height] = size.map((points) => Math.round((points * dpi) / 72));
   for (let k = 1; k <= n; k++) {
     const jpeg = await sharp(grain(width, height, 3, k), {
       raw: { width, height, channels: 3 },
