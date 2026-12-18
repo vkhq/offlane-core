@@ -921,16 +921,9 @@ export class OfflaneFolderService {
    */
   stop(): Promise<FolderView> {
     return this.#serial(async () => {
-      // A change of the save folder just made is noted first.
-      await this.#noting;
-      const session = this.#need();
-      const root = session.root;
-      // Taken now: letting the folder go forgets it.
-      const before =
-        this.#resultsBefore?.id === session.folderId
-          ? this.#resultsBefore.dir
-          : null;
+      this.#need();
       try {
+        // Letting the folder go gives results their old place back.
         await this.#deps.inUse.stopUsing();
       } catch (error) {
         throw refused(
@@ -939,7 +932,6 @@ export class OfflaneFolderService {
             : FOLDER_REFUSALS.notStopped,
         );
       }
-      if (this.#session === null) await this.#giveResultsBack(root, before);
       return this.view();
     });
   }
@@ -1479,19 +1471,30 @@ export class OfflaneFolderService {
     if (this.#session !== session) return;
     // Marked before anything is awaited, so a move can't begin in between.
     this.#lettingGo = session;
+    let before: string | null = null;
     try {
+      // A change of the save folder just made is noted first, and where
+      // results were before is taken now: it is forgotten further on.
+      await this.#noting;
+      before =
+        this.#resultsBefore?.id === session.folderId
+          ? this.#resultsBefore.dir
+          : null;
       await removeNote(this.#deps.notes, CHOSEN_FILE);
       await this.#end(session);
     } finally {
       this.#lettingGo = null;
     }
+    // Results never go on being saved to a folder no longer used, whether
+    // it was stopped or let go of by a Reset.
+    await this.#giveResultsBack(session.root, before);
     await this.#deps.macKey.forget().catch(() => {
       this.#log('The folder’s key couldn’t be forgotten on this Mac.');
     });
     // Nor is what the person chose for it carried out if it is used again.
     await forgetOpening(this.#deps.notes).catch(() => {});
-    // Nor is where results were before given back for it any more: the
-    // stop that let it go took that first.
+    // Nor is where results were before given back for it any more: they
+    // were given it above.
     await this.#forgetResultsBefore();
     // Nor is where it was before a move offered for the Trash any more.
     this.#old = null;

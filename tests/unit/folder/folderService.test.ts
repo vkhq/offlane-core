@@ -2116,6 +2116,18 @@ describe('results saved in the folder, once it is stopped', () => {
     assert.equal(service.view().state, 'none');
   });
 
+  test('go back too when a Reset lets the folder go', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    // As Settings › Storage lets it go, without the folder's own stop.
+    await inUse.stopUsing();
+    assert.equal(setting.dir, movies);
+    assert.equal(await exists(note()), false);
+  });
+
   test('a save folder outside the folder is never changed by a stop', async () => {
     const setting = saveSetting(movies);
     const { service } = made({ saveFolder: setting.folder });
