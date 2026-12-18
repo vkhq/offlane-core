@@ -12,6 +12,7 @@ import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import type { HeldState } from '../../shared/launcher/held';
 import { heldRows, NEVER_RUN } from '../../shared/launcher/heldRows';
 import type { Launch, Values } from '../../shared/launcher/launch';
+import { scannedWords } from '../../tools/documents/convert-pdf/words';
 
 const tools: ToolInfo[] = [
   { id: 'compress-video', name: 'Compress Video', accepts: ['video'] },
@@ -299,6 +300,8 @@ describe('⌘↵, and rows that open', () => {
       kind: 'done',
       hide: false,
       toast: 'HEVC video can’t be converted yet',
+      slow: true,
+      whole: true,
     });
     assert.deepEqual([started, opened], [[], []]);
   });
@@ -318,10 +321,27 @@ describe('⌘↵, and rows that open', () => {
       kind: 'done',
       hide: false,
       toast: 'HEVC video can’t be converted yet',
+      slow: true,
+      whole: true,
     });
     assert.deepEqual([started, opened], [[], []]);
     // Refused, it is no use of the tool.
     assert.deepEqual(learnt, []);
+  });
+
+  test('says the whole of a long reason, to be shown uncut', async () => {
+    const { deps, held } = setup(['/v/a.mov']);
+    const state = held.state();
+    assert.ok(state);
+    const dimmed = state.rows.find(({ toolId }) => toolId === 'compress-video');
+    assert.ok(dimmed);
+    const reason = scannedWords('Lease.pdf');
+    Object.assign(dimmed, { blocked: { reason } });
+    const result = await runHeldRow(dimmed.id, 'do', deps);
+    assert.ok(result.kind === 'done');
+    assert.equal(result.toast, reason);
+    assert.ok(result.toast?.endsWith('then convert that.'));
+    assert.equal(result.whole, true);
   });
 });
 

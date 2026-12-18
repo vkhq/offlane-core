@@ -467,6 +467,10 @@ export interface RunDone {
   thenHide?: boolean;
   /** The note takes reading: it is seen a little longer first. */
   slow?: boolean;
+  /** The note is why something can't be done (See Why), and its end
+   *  matters as much as its start: it is shown whole, wrapping onto a
+   *  second line or in a small card, never cut short. */
+  whole?: boolean;
 }
 
 /** Channel names for the launcher's IPC. */

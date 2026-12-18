@@ -157,9 +157,16 @@ async function doHeld(
     typed = read.values;
   }
   if (row.setting && !typed) throw new Error('That isn’t offered any more');
-  // A row shown dimmed only says why.
+  // A row shown dimmed only says why, all of it: a row's subtitle may be
+  // cut, and this is where the person reads the rest.
   if (step.step === 'say') {
-    return { kind: 'done', hide: false, toast: step.note };
+    return {
+      kind: 'done',
+      hide: false,
+      toast: step.note,
+      slow: true,
+      whole: true,
+    };
   }
   if (row.file) {
     const result = await deps.fileAction(row.file, paths);
