@@ -127,17 +127,18 @@ export function safeFirstRow(item: LauncherItem): boolean {
 export const NOTHING_SELECTED = -1;
 
 /**
- * The row selected to begin with, by index. With nothing typed, the first
- * that `safeFirstRow` allows, or NOTHING_SELECTED when there is none, so ↵
- * does nothing until the person moves to a row or types. With something
- * typed, as it always was: the first row that isn't a run already seen,
- * else the first, since what was typed asked for them.
+ * The row selected to begin with, by index. With nothing typed and nothing
+ * held, the first that `safeFirstRow` allows, or NOTHING_SELECTED when there
+ * is none, so ↵ does nothing until the person moves to a row or types. With
+ * something typed, or something held, as it always was: the first row that
+ * isn't a run already seen, else the first, since the person asked for them.
  */
 export function firstSelected(
   items: readonly LauncherItem[],
   query = '',
+  held = false,
 ): number {
-  if (query.trim() === '') return items.findIndex(safeFirstRow);
+  if (!held && query.trim() === '') return items.findIndex(safeFirstRow);
   const at = items.findIndex((item) => item.source !== 'run' || item.fresh);
   return at === -1 ? 0 : at;
 }
@@ -152,10 +153,11 @@ export function selectedAfter(
   items: readonly LauncherItem[],
   before: string | null,
   query = '',
+  held = false,
 ): number {
   const kept =
     before === null ? -1 : items.findIndex(({ id }) => id === before);
-  return kept === -1 ? firstSelected(items, query) : kept;
+  return kept === -1 ? firstSelected(items, query, held) : kept;
 }
 
 /**

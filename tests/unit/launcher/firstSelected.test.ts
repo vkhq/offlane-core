@@ -161,6 +161,13 @@ describe('the row selected to begin with', () => {
     assert.equal(firstSelected([seenRun, capture, safari], 'cap'), 1);
     assert.equal(firstSelected([seenRun], 'cap'), 0);
   });
+
+  test('something held, nothing typed: as it always was', () => {
+    const action = row('held:compress', 'held', 'run');
+    assert.equal(firstSelected([action, capture], '', true), 0);
+    assert.equal(firstSelected([seenRun, action], '', true), 1);
+    assert.equal(selectedAfter([action, safari], 'held:gone', '', true), 0);
+  });
 });
 
 describe('the row selected once the selected one goes', () => {
