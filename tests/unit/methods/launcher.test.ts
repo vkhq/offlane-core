@@ -120,6 +120,7 @@ const goodParams: Record<string, unknown> = {
   'launcher.say': { note: 'Copied' },
   'launcher.fileAccess': { choice: 'homeOnly' },
   'launcher.openPage': { route: '/history' },
+  'launcher.showItem': { itemId: 'quicklink:work', chooseFolder: true },
   'launcher.workSessions.saveList': {
     list: { name: 'Distractions', mode: 'block', apps: [], sites: [] },
   },
@@ -558,6 +559,12 @@ describe('the launcher as methods', () => {
       ['launcher.openPage', { route: 'https://example.com/' }],
       ['launcher.openPage', { route: '//example.com/' }],
       ['launcher.openPage', { route: '/history\n' }],
+      ['launcher.showItem', {}],
+      ['launcher.showItem', { itemId: 7 }],
+      ['launcher.showItem', { itemId: 'x'.repeat(1101) }],
+      ['launcher.showItem', { itemId: 'quicklink:work', chooseFolder: 'yes' }],
+      ['launcher.showItem', { itemId: 'quicklink:work', run: true }],
+      ['launcher.showItem', ['quicklink:work']],
       ['launcher.holdFiles', { paths: ['/a'], add: true, via: 'net' }],
       ['launcher.edgeTray.state', { all: true }],
       ['launcher.edgeTray.add', {}],
@@ -841,6 +848,25 @@ describe('the launcher as methods', () => {
         args: [`held:h1:recipe-${'a'.repeat(32)}`, true],
       },
     ]);
+  });
+
+  test('an item to show is handed to the service by its id, with whether to choose its folder', async () => {
+    const { registry, calls } = made();
+    const shown = await registry.call('launcher.showItem', app, {
+      itemId: `script:${'ab'.repeat(16)}`,
+    });
+    assert.deepEqual(shown, { result: { shown: true } });
+    await registry.call('launcher.showItem', app, {
+      itemId: 'quicklink:work',
+      chooseFolder: true,
+    });
+    assert.deepEqual(
+      calls.filter((one) => one.name === 'showItem'),
+      [
+        { name: 'showItem', args: [`script:${'ab'.repeat(16)}`, false] },
+        { name: 'showItem', args: ['quicklink:work', true] },
+      ],
+    );
   });
 
   test('a link is handed to the service as it came', async () => {

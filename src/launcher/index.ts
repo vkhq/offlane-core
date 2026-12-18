@@ -48,6 +48,7 @@ import {
   numberStyle,
 } from '../../shared/launcher/calc/numbers';
 import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
+import { quicklinkItem } from '../../shared/launcher/quicklinks';
 import { scriptIdOf } from '../../shared/launcher/scripts';
 import { snippetIdOf } from '../../shared/launcher/snippets';
 import { padIdOf, padItemId } from '../../shared/launcher/pad';
@@ -256,7 +257,7 @@ import { Schemes } from './features/schemes';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
 import { QuickRuns, type QuickRunEvent } from './features/quickrun';
-import { Quicklinks } from './features/quicklinks';
+import { FOLDER_BUTTON, Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { FolderScripts } from '../folder/scripts';
 import type { ListedScripts } from '../folder/inStep';
@@ -642,6 +643,7 @@ import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
 import { watchFolder } from './screenshots/watch';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
 import { pictureReader } from './screenshots/read';
+import { showItemEffects } from './showItem';
 import { type LauncherStillNeeded, launcherStillNeeded } from './stillNeeded';
 import { type FolderGuard, type LauncherShown, LauncherStore } from './store';
 import { createLauncherUsage, type LauncherUsageDeps } from './usage';
@@ -1203,6 +1205,12 @@ export interface LauncherService {
   resumeClipboard(): void;
   /** Opens a route of the main window's page. */
   openPage(route: string): Promise<Acted<void>>;
+  /** Shows the panel at one item, by its id, on the launcher's screen:
+   *  its row alone, or a quicklink's form with its folder button pressed.
+   *  Nothing is run by it. Throws, with what to say, for one that isn't
+   *  there or can't be shown, and while the launcher is off; `shown` is
+   *  false where no screen showed it. `itemId` is untrusted. */
+  showItem(itemId: string, chooseFolder: boolean): Promise<{ shown: boolean }>;
   /** Watches the clipboard while it is turned on and the launcher is. */
   holdHistory(on: boolean): void;
   /** The button of the first-run walkthrough's step `from` was pressed:
@@ -6304,6 +6312,22 @@ export function createLauncherService(
       fx.collect(() => {
         openInMainWindow(route, actionDeps);
       }),
+    // Shown on the launcher's screen, whoever asks: the effects go to it,
+    // not back with the answer, as a hotkey's do.
+    showItem: async (itemId, chooseFolder) => {
+      if (!on) throw new Error('The launcher is off');
+      const effects = showItemEffects(itemId, chooseFolder, {
+        scriptRow: (id) => scripts.row(id),
+        quicklinkRow: (id) => {
+          const link = quicklinks.summaries().find((one) => one.id === id);
+          return link ? quicklinkItem(link) : null;
+        },
+        quicklinkForm: (id) => quicklinks.form(id),
+        folderButton: FOLDER_BUTTON,
+        push: (view) => views.push(view),
+      });
+      return { shown: await deps.carryOut(effects) };
+    },
     sendCapture: (how, file) =>
       fx.collect(async (): Promise<RunResult | void> => {
         if (how.to === 'tool') {

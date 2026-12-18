@@ -136,6 +136,7 @@ export function fakeLauncherService() {
     say: answer('say'),
     fileAccess: answer('fileAccess', async () => acted({ next: 'files' })),
     openPage: answer('openPage', async () => acted(undefined)),
+    showItem: answer('showItem', async () => ({ shown: true })),
     walkthroughNext: answer('walkthroughNext', null),
     walkthroughSkip: answer('walkthroughSkip'),
     schemes: {

@@ -527,6 +527,18 @@ export interface LauncherMethods {
   };
   /** Opens a route of the main window's page. */
   'launcher.openPage': { params: { route: string }; result: Acted<void> };
+  /** Shows the panel at one item, by its id: a script's or a quicklink's
+   *  row alone, selected, which runs only as any row does, by ↵ or ⌘K.
+   *  With `chooseFolder`, a quicklink's form shows in place of its row,
+   *  with its folder button pressed (`press` on `pushView`), so a file or
+   *  folder on this Mac can be chosen for it. Whoever asks, it shows on
+   *  the launcher's screen, by an `effects` request. An item that isn't
+   *  there, or can't be shown, is refused, and nothing shows. `shown` is
+   *  false where there was no screen to show it on. */
+  'launcher.showItem': {
+    params: { itemId: string; chooseFolder?: boolean };
+    result: { shown: boolean };
+  };
 
   // Settings › Launcher.
   'launcher.settings.get': { params: undefined; result: LauncherSettingsState };
@@ -862,6 +874,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.say': true,
   'launcher.fileAccess': true,
   'launcher.openPage': true,
+  'launcher.showItem': true,
   'launcher.settings.get': true,
   'launcher.settings.set': true,
   'launcher.settings.resetLearning': true,

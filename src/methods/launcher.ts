@@ -141,6 +141,7 @@ export type LauncherMethodsService = Pick<
   | 'launcherPaths'
   | 'say'
   | 'openPage'
+  | 'showItem'
   | 'walkthroughNext'
   | 'walkthroughSkip'
   | 'schemes'
@@ -1323,6 +1324,23 @@ export function launcherMethods({
         return { route };
       },
       ({ route }) => service.openPage(route),
+    ),
+    launcherMethod(
+      'launcher.showItem',
+      (raw) => {
+        const { itemId, chooseFolder } = only(raw, ['itemId', 'chooseFolder']);
+        return {
+          itemId: text(itemId, MAX_ID),
+          ...(chooseFolder !== undefined && {
+            chooseFolder: yes(chooseFolder),
+          }),
+        };
+      },
+      // Whose item it is, and whether it is there, is the service's to
+      // know. Shown on the launcher's screen, never with this call's views:
+      // the caller may be another of the app's pages.
+      ({ itemId, chooseFolder }) =>
+        service.showItem(itemId, chooseFolder === true),
     ),
 
     launcherMethod('launcher.settings.get', none, () => settings.state()),
