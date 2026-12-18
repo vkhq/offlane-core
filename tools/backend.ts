@@ -969,7 +969,10 @@ export {
 export { OFFICE_CONVERT } from '../src/toolkits/catalog';
 // Documents turned into each other by the document converter, downloaded
 // in Settings › Engines: a handler names the files, never the program.
-export { convertDocument } from '../src/engines/pandoc';
+export {
+  type ConvertDocumentResult,
+  convertDocument,
+} from '../src/engines/pandoc';
 export {
   type DocumentConvertFrom,
   documentConvertKind,

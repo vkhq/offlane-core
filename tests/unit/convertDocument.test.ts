@@ -55,11 +55,14 @@ import handler, {
   CANT_READ,
   LATEX_AS_TEXT,
   PAGE_DESIGN,
+  PICTURES_NOT_LOOKED,
+  PICTURES_ON_WEB,
   TEXT_ONLY,
   UNKNOWN_FORMAT,
   alreadyIn,
   disguisedAs,
   picturesBeside,
+  picturesMissing,
   lockedByPassword,
   reallyOldOffice,
   reallyPdf,
@@ -177,6 +180,8 @@ type Behaviour =
       /** Files to write in the conversion's folder: name → contents. */
       files?: Record<string, string>;
       failed?: string;
+      /** The pictures a look for them finds. */
+      targets?: string[];
     }
   | 'hang';
 
@@ -205,7 +210,9 @@ function fakeWorkers(behave: (request: ConvertRequest) => Behaviour) {
           }
           const answer = behaviour.failed
             ? { type: 'failed', id: request.id, code: behaviour.failed }
-            : { type: 'done', id: request.id };
+            : request.links === 'find'
+              ? { type: 'links', id: request.id, targets: behaviour.targets }
+              : { type: 'done', id: request.id };
           for (const one of listeners.message) one(answer);
         }, 5);
       },
@@ -408,6 +415,52 @@ describe('a run', () => {
     // Nothing is put beside a format that holds its own pictures.
     assert.equal(workers.sent[0].pictures, null);
     assert.deepEqual(listed(save), ['Photos.docx']);
+  });
+
+  test('a Markdown file’s pictures go into Word, and those left out are named', async () => {
+    const { workers } = converterWith((request) =>
+      request.links === 'find'
+        ? {
+            files: { 'document.json': '{}' },
+            targets: ['pic.png', 'gone.png', 'https://example.com/a.png'],
+          }
+        : makes()(request),
+    );
+    const { files, save, input } = setup(
+      'Notes.md',
+      '![a](pic.png) ![b](gone.png) ![c](https://example.com/a.png)\n',
+    );
+    writeFileSync(
+      path.join(files, 'pic.png'),
+      Buffer.from('\x89PNG\r\n\x1a\n and the rest', 'latin1'),
+    );
+    const { job } = await runOn(input, save, 'Word');
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(workers.sent[1].links, [
+      { target: 'pic.png', name: 'picture-1', type: 'image/png' },
+    ]);
+    assert.equal(
+      job.note,
+      `${picturesMissing(['gone.png'])} ${PICTURES_ON_WEB}`,
+    );
+    assert.deepEqual(listed(save), ['Notes.docx']);
+    assert.deepEqual(listed(files), ['Notes.md', 'pic.png']);
+  });
+
+  test('pictures left out are said plainly, a few by name', () => {
+    assert.equal(
+      picturesMissing(['a.png']),
+      'The picture “a.png” couldn’t be read, so it’s left out.',
+    );
+    assert.equal(
+      picturesMissing(['a.png', 'b.png']),
+      'These pictures couldn’t be read, so they’re left out: “a.png” and “b.png”.',
+    );
+    assert.equal(
+      picturesMissing(['1.png', '2.png', '3.png', '4.png', '5.png', '6.png']),
+      'These pictures couldn’t be read, so they’re left out: “1.png”, “2.png”, “3.png”, “4.png”, “5.png” and 1 more.',
+    );
+    assert.ok(!PICTURES_NOT_LOOKED.includes('\n'));
   });
 
   test('what can’t come with it is said in a line', async () => {

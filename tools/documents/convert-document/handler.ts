@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  type ConvertDocumentResult,
   type DocumentConvertFrom,
   convertDocument,
   defineHandler,
@@ -73,6 +74,32 @@ export const TEXT_ONLY =
 /** Said of HTML or Markdown whose pictures were put beside it. */
 export const picturesBeside = (folder: string) =>
   `Its pictures are in the folder “${folder}” beside it.`;
+
+/** The most pictures named in a note; the rest are counted. */
+const NAMED_PICTURES = 5;
+
+/** Said of the pictures a document links to that couldn't be read, by
+ *  their files' names. */
+export function picturesMissing(names: readonly string[]): string {
+  const quoted = names.slice(0, NAMED_PICTURES).map((name) => `“${name}”`);
+  const more = names.length - quoted.length;
+  if (names.length === 1) {
+    return `The picture ${quoted[0]} couldn’t be read, so it’s left out.`;
+  }
+  const list =
+    more > 0
+      ? `${quoted.join(', ')} and ${more} more`
+      : `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}`;
+  return `These pictures couldn’t be read, so they’re left out: ${list}.`;
+}
+
+/** Said of a document that links to pictures on the web. */
+export const PICTURES_ON_WEB =
+  'Pictures on the web are left out: nothing is downloaded.';
+
+/** Said of a document too long for its pictures to be looked for. */
+export const PICTURES_NOT_LOOKED =
+  'This document is too long for its pictures to be brought in, so they’re left out.';
 
 /** The kinds whose pages were laid out by whoever made them. */
 const LAID_OUT: readonly DocumentConvertFrom[] = [
@@ -159,13 +186,18 @@ async function disguiseOf(file: string): Promise<Disguise> {
 function notesFor(
   from: DocumentConvertFrom,
   to: string,
-  pictures: string | null,
+  { pictures, picturesLeftOut: leftOut }: ConvertDocumentResult,
 ): string[] {
   const notes: string[] = [];
   if (to === 'txt') notes.push(TEXT_ONLY);
   else if (LAID_OUT.includes(from)) notes.push(PAGE_DESIGN);
   if (from === 'tex') notes.push(LATEX_AS_TEXT);
   if (pictures) notes.push(picturesBeside(path.basename(pictures)));
+  if (leftOut?.notLooked) notes.push(PICTURES_NOT_LOOKED);
+  if (leftOut && leftOut.missing.length > 0) {
+    notes.push(picturesMissing(leftOut.missing));
+  }
+  if (leftOut?.web) notes.push(PICTURES_ON_WEB);
   return notes;
 }
 
@@ -175,7 +207,9 @@ function notesFor(
  * named after it. Word, OpenDocument, RTF, HTML, Markdown, EPUB, plain
  * text, notebooks, reStructuredText, Org and LaTeX are read; the first
  * seven are made. Pictures stay inside the formats that hold them, and go
- * in a folder beside HTML and Markdown. What can't come with it (a page's
+ * in a folder beside HTML and Markdown; those a text document links to
+ * are brought into the formats that hold them, and any that couldn't be
+ * read are named in its note. What can't come with it (a page's
  * design, LaTeX typeset) is said in its note. A file named as a document
  * that is really a PDF, a picture or an older Office document, one locked
  * with a password, or an empty one, is told so plainly before any work.
@@ -214,12 +248,12 @@ export default defineHandler({
     const out = context.outputPath('', to);
     // Its work folder and its pictures' folder are the queue's to keep or
     // take away, with the document.
-    const { pictures } = await convertDocument(path.resolve(input), out, {
+    const result = await convertDocument(path.resolve(input), out, {
       signal,
       ...(context.claimFolder && { claimFolder: context.claimFolder }),
     });
     if (signal.aborted) return;
-    const notes = notesFor(from, to, pictures);
+    const notes = notesFor(from, to, result);
     if (notes.length > 0) context.note(notes.join(' '));
   },
 });
