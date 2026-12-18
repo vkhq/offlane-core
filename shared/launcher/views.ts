@@ -194,6 +194,9 @@ export interface FormOption {
   iconUrl?: string;
   /** Beside it: "Default". */
   note?: string;
+  /** The line under the dropdown while it is chosen, in place of the
+   *  field's own: what choosing it means. */
+  hint?: string;
 }
 
 /** What comes of one of a form's buttons: a view, some text, or nothing. */

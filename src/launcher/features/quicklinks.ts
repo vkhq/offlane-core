@@ -541,10 +541,16 @@ export class Quicklinks {
           : new URL(template).href;
       const found = await this.deps.defaultApp(url);
       const known = this.deps.apps().find((app) => app.path === found.path);
+      const label = known?.name ?? found.name;
       return {
         value: '',
-        label: known?.name ?? found.name,
+        label,
         ...(known ? { iconKey: iconKey(known) } : { iconUrl: found.icon() }),
+        // A web link opens in a browser rather than in Finder, which the
+        // form started on, so the change is said under the field.
+        ...(kind === 'web' && {
+          hint: `Opens in ${label}, your default browser`,
+        }),
       };
     } catch {
       // Not whole yet, or nothing opens it.

@@ -274,6 +274,14 @@ function setup(...links: Quicklink[]) {
     defaultApp: async (url) => {
       asked.push(url);
       if (url.startsWith('nope:')) throw new Error('none');
+      // A browser that isn't among the apps listed.
+      if (url.startsWith('https://elsewhere.example/')) {
+        return {
+          name: 'Other Browser',
+          path: '/Applications/Other Browser.app',
+          icon: () => 'data:image/png;c',
+        };
+      }
       return url.startsWith('http')
         ? { name: 'Browser.app', path: dir, icon: () => 'data:image/png;x' }
         : { name: 'Other', path: '/Other.app', icon: () => 'data:image/png;y' };
@@ -808,12 +816,26 @@ describe('the form', () => {
     assert.deepEqual([browser.value, browser.label], ['', 'Browser']);
     assert.ok(browser.iconKey && !browser.iconUrl);
     assert.deepEqual(asked, ['https://youtube.com/results?search_query=x']);
+    // What the change from Finder means is said under the field.
+    assert.equal(browser.hint, 'Opens in Browser, your default browser');
+    asked.length = 0;
+    // So too for a browser that isn't among the apps, by its own name.
+    assert.deepEqual(await first('https://elsewhere.example/{query}'), {
+      value: '',
+      label: 'Other Browser',
+      iconUrl: 'data:image/png;c',
+      hint: 'Opens in Other Browser, your default browser',
+    });
+    asked.length = 0;
+    // Anything but a web link opens in no browser, and says nothing.
+    assert.equal((await first('dict://{query}')).hint, undefined);
+    asked.length = 0;
     assert.deepEqual(await first('~/Movies'), {
       value: '',
       label: 'Other',
       iconUrl: 'data:image/png;y',
     });
-    assert.match(asked[1], /^file:\/\/\/.*\/Movies$/);
+    assert.match(asked[0], /^file:\/\/\/.*\/Movies$/);
     for (const text of ['', 'word', 'javascript:x', 'nope://x', 'https://']) {
       assert.deepEqual(await first(text), { value: '', label: 'Finder' }, text);
     }
