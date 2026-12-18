@@ -10,19 +10,20 @@
 // A link is read as pandoc reads one: a path, relative to the document's
 // folder or absolute, with any %-escapes read, or a file: address. Anything
 // on the web is never fetched; a picture written into the document as data
-// is already there. A file is brought only if it is a picture by its name
-// and by its bytes, of a type Word and the others show; a plain file, with
-// no other name on the disk; and not in a hidden folder or file, or a
-// Library folder, beyond the document's own folder, by its path as written
-// and by the file a link leads to (the rules pages printed into a PDF
-// follow: see ../pdf/worker/linked.ts). So a document a person, or an AI
-// app, hands over can't carry keys or another app's files out with it,
-// whatever it names. What can't be brought is named, for the person to be
-// told.
+// is already there. A file is brought only if it is inside the document's
+// own folder, by its path as written and by the file a link leads to, and
+// not in a hidden folder or file, or a Library folder, inside it; a picture
+// by its name and by its bytes, of a type Word and the others show; and a
+// plain file, with no other name on the disk. These are the rules pages
+// printed into a PDF follow (see ../pdf/worker/linked.ts). A document an
+// AI app hands over lies in a folder the person gave it, and the converter
+// isn't told who started a run, so a document can't carry the person's
+// other pictures, or keys or another app's files, out with it, whatever it
+// names. What can't be brought is named, for the person to be told.
 //
 // No Electron import, so tests load it under plain Node.
 import { constants } from 'node:fs';
-import { open, realpath, writeFile } from 'node:fs/promises';
+import { lstat, open, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -103,23 +104,22 @@ function shownName(file: string): string {
 }
 
 /** Whether the file at `file` is a place a picture may be brought from:
- *  inside `root`, by its path from there; anywhere else, by its whole
- *  path. */
+ *  inside `root`, and nowhere hidden or a Library folder from there. */
 function mayBring(root: string, file: string): boolean {
   const relative = path.relative(root, file);
-  const inside =
+  return (
     relative !== '' &&
     relative !== '..' &&
     !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative);
-  return bringable(
-    inside ? relative : file.slice(path.parse(file).root.length),
+    !path.isAbsolute(relative) &&
+    bringable(relative)
   );
 }
 
-/** Reads the picture at `file`, a path already checked, through one
- *  handle: a plain file, with one name, no longer than `room`. Null if it
- *  isn't. */
+/** Reads the picture at `file`, a path already checked with every link
+ *  followed, through one handle: a plain file, with one name, no longer
+ *  than `room`, that the path still leads to once open, so a folder on the
+ *  way swapped for a link meanwhile isn't followed. Null if it isn't. */
 async function readPicture(file: string, room: number): Promise<Buffer | null> {
   const handle = await open(
     file,
@@ -136,6 +136,10 @@ async function readPicture(file: string, room: number): Promise<Buffer | null> {
       info.size === 0 ||
       info.size > Math.min(room, MAX_LINKED_PICTURE_BYTES)
     ) {
+      return null;
+    }
+    const [now, there] = await Promise.all([realpath(file), lstat(file)]);
+    if (now !== file || there.dev !== info.dev || there.ino !== info.ino) {
       return null;
     }
     const bytes = await handle.readFile();

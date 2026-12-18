@@ -1052,13 +1052,13 @@ describe('the pictures a text document links to, with a fake worker', () => {
       'Notes.md',
       '![a](pic.png) ![b](my%20pic.png) ![c](far.png)\n',
     );
-    const far = freshDir('pandoc-far');
     writeFileSync(path.join(dir, 'pic.png'), png(1));
     writeFileSync(path.join(dir, 'my pic.png'), png(2));
     mkdirSync(path.join(dir, 'images'));
     writeFileSync(path.join(dir, 'images', 'logo.gif'), 'GIF89a and more');
-    writeFileSync(path.join(far, 'far.png'), png(3));
-    const absolute = path.join(far, 'far.png');
+    writeFileSync(path.join(dir, 'images', 'deep.png'), png(3));
+    // By its whole path, inside the document's folder.
+    const absolute = path.join(dir, 'images', 'deep.png');
     const { engine, workers } = finding([
       'pic.png',
       'my%20pic.png',
@@ -1108,6 +1108,9 @@ describe('the pictures a text document links to, with a fake worker', () => {
   test('those it may not have, or that aren’t pictures, are named', async () => {
     const { dir, input } = job('Notes.md', '![a](x.png)\n');
     const elsewhere = freshDir('pandoc-elsewhere');
+    // Pictures outside the document's folder, however named.
+    writeFileSync(path.join(elsewhere, 'far.png'), png(1));
+    symlinkSync(path.join(elsewhere, 'far.png'), path.join(dir, 'near.png'));
     mkdirSync(path.join(dir, '.keys'));
     writeFileSync(path.join(dir, '.keys', 'key.png'), png(1));
     symlinkSync(
@@ -1124,6 +1127,10 @@ describe('the pictures a text document links to, with a fake worker', () => {
     writeFileSync(path.join(dir, 'empty.png'), '');
     const { engine, workers } = finding([
       'gone.png',
+      path.join(elsewhere, 'far.png'),
+      pathToFileURL(path.join(elsewhere, 'far.png')).href,
+      `../${path.basename(elsewhere)}/far.png`,
+      'near.png',
       '.keys/key.png',
       'alias.png',
       path.join(elsewhere, 'Library', 'app.png'),
@@ -1140,6 +1147,8 @@ describe('the pictures a text document links to, with a fake worker', () => {
     assert.deepEqual(result.picturesLeftOut, {
       missing: [
         'gone.png',
+        'far.png',
+        'near.png',
         'key.png',
         'alias.png',
         'app.png',
@@ -1475,14 +1484,17 @@ describe('the real document converter', { skip: realSkip }, () => {
       expected.map((one) => one.toString('hex')).sort(),
     );
 
-  test('a Markdown file’s pictures, beside it and elsewhere, go into Word', async () => {
+  test('a Markdown file’s pictures, by relative and whole paths, go into Word', async () => {
     const engine = inProcess();
-    const far = realpathSync(freshDir('pandoc-far-pictures'));
     const small = png(1, 10);
     const big = png(64, 120);
     const other = png(4, 240);
-    const { dir, input } = job(
-      'Story.md',
+    const far = realpathSync(freshDir('pandoc-far-pictures'));
+    writeFileSync(path.join(far, 'far.png'), png(2));
+    const { dir, input } = job('Story.md');
+    const real = realpathSync(dir);
+    writeFileSync(
+      input,
       [
         '# A Story',
         '',
@@ -1490,21 +1502,29 @@ describe('the real document converter', { skip: realSkip }, () => {
         '',
         'Words, then ![two](<sub dir/big pic.png>) and ![again](pic.png).',
         '',
-        `![Three](${path.join(far, 'far.png')})`,
+        `![Three](${path.join(real, 'deep', 'other.png')})`,
         '',
         '![Gone](gone.png)',
+        '',
+        // Outside the document's folder: never brought.
+        `![Far](${path.join(far, 'far.png')})`,
         '',
       ].join('\n'),
     );
     writeFileSync(path.join(dir, 'pic.png'), small);
     mkdirSync(path.join(dir, 'sub dir'));
     writeFileSync(path.join(dir, 'sub dir', 'big pic.png'), big);
-    writeFileSync(path.join(far, 'far.png'), other);
+    mkdirSync(path.join(dir, 'deep'));
+    writeFileSync(path.join(dir, 'deep', 'other.png'), other);
     const out = path.join(dir, 'Story.docx');
     const result = await engine.convert(input, out);
     assert.deepEqual(result, {
       pictures: null,
-      picturesLeftOut: { missing: ['gone.png'], web: false, notLooked: false },
+      picturesLeftOut: {
+        missing: ['gone.png', 'far.png'],
+        web: false,
+        notLooked: false,
+      },
     });
     sameBytes(await zipped(out, 'word/media/'), [small, big, other]);
     const text = (await zipped(out, 'word/document.xml')).get(
@@ -1514,6 +1534,7 @@ describe('the real document converter', { skip: realSkip }, () => {
     assert.deepEqual(leftIn(dir), [
       'Story.docx',
       'Story.md',
+      'deep',
       'pic.png',
       'sub dir',
     ]);
@@ -1528,26 +1549,36 @@ describe('the real document converter', { skip: realSkip }, () => {
 
   test('a web page’s pictures go into Word', async () => {
     const engine = inProcess();
-    const far = realpathSync(freshDir('pandoc-far-page'));
     const small = png(1, 30);
     const big = png(64, 60);
-    const { dir, input } = job(
-      'Page.html',
+    const far = realpathSync(freshDir('pandoc-far-page'));
+    writeFileSync(path.join(far, 'far.png'), png(2));
+    const { dir, input } = job('Page.html');
+    const inside = path.join(realpathSync(dir), 'images', 'big.png');
+    writeFileSync(
+      input,
       `<html><body><h1>A Page</h1><p><img src="pic.png" alt="one"></p>` +
-        `<p><img src="${pathToFileURL(path.join(far, 'big.png')).href}"></p>` +
+        `<p><img src="${pathToFileURL(inside).href}"></p>` +
+        `<p><img src="${pathToFileURL(path.join(far, 'far.png')).href}"></p>` +
         `<p><img src="https://example.com/web.png"></p></body></html>`,
     );
     writeFileSync(path.join(dir, 'pic.png'), small);
-    writeFileSync(path.join(far, 'big.png'), big);
+    mkdirSync(path.join(dir, 'images'));
+    writeFileSync(inside, big);
     const out = path.join(dir, 'Page.docx');
     const result = await engine.convert(input, out);
     assert.deepEqual(result.picturesLeftOut, {
-      missing: [],
+      missing: ['far.png'],
       web: true,
       notLooked: false,
     });
     sameBytes(await zipped(out, 'word/media/'), [small, big]);
-    assert.deepEqual(leftIn(dir), ['Page.docx', 'Page.html', 'pic.png']);
+    assert.deepEqual(leftIn(dir), [
+      'Page.docx',
+      'Page.html',
+      'images',
+      'pic.png',
+    ]);
   });
 
   test('a damaged Word document, said plainly', async () => {

@@ -513,17 +513,20 @@ const isImage = (node: unknown): node is ImageNode => {
   );
 };
 
-/** Calls `visit` with each Image in `document`, however deeply nested,
- *  from a list of its own rather than by calling itself, so a deep
- *  document never runs out of stack; and a child at a time, as a long
- *  one's lists have more than a call can be given at once. */
+/** Calls `visit` with each Image in `document`, in its order, however
+ *  deeply nested: from a list of its own rather than by calling itself,
+ *  so a deep document never runs out of stack, and a child at a time, as
+ *  a long one's lists have more than a call can be given at once. */
 function eachImage(document: unknown, visit: (image: ImageNode) => void) {
   const stack: unknown[] = [document];
   while (stack.length > 0) {
     const node = stack.pop();
     if (typeof node !== 'object' || node === null) continue;
     if (isImage(node)) visit(node);
-    for (const child of Array.isArray(node) ? node : Object.values(node)) {
+    // Last first, so they are taken from the list in the document's order.
+    const children = Array.isArray(node) ? node : Object.values(node);
+    for (let at = children.length - 1; at >= 0; at -= 1) {
+      const child: unknown = children[at];
       if (typeof child === 'object' && child !== null) stack.push(child);
     }
   }
