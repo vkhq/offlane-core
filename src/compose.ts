@@ -2192,8 +2192,9 @@ export function composeCore(options: ComposeOptions): Core {
     macKey: folderKey,
     inUse: offlaneFolder,
     changed: () => launcher?.offlaneFolderChanged(),
-    // A save folder inside the Offlane folder moves with it; the settings'
-    // own store still does the writing.
+    // A save folder inside the Offlane folder moves with it, and is given
+    // its old place back when the folder is stopped; the settings' own
+    // store still does the writing.
     saveFolder: {
       get: () => settings.get().downloadDir,
       set: (dir) => {
@@ -2207,6 +2208,10 @@ export function composeCore(options: ComposeOptions): Core {
         manager.followFolder(from, to);
         tools.followFolder(from, to);
       },
+      // Where results went before the save folder was set inside the
+      // folder is noted as it changes, and given back when it is stopped.
+      watch: (listener) => settings.watch(listener),
+      fallback: electron.app.downloads,
     },
     tell: (view) => hub.emit(FOLDER_TOPIC, view),
     trash: (dir) => electron.shell.trashItem(dir),

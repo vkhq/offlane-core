@@ -69,6 +69,7 @@ import {
   MOVING_FILE,
   OLD_FILE,
   OfflaneFolderService,
+  RESULTS_BEFORE_FILE,
 } from '../../../src/folder/service';
 import {
   type FolderPart,
@@ -167,6 +168,8 @@ function made(
       set: (dir: string) => void | Promise<void>;
       hold?: () => Promise<() => void>;
       follow?: (from: string, to: string) => void;
+      watch?: (listener: () => void) => () => void;
+      fallback?: string;
     };
     copying?: (entries: number) => void;
     space?: (dir: string) => Promise<number | null>;
@@ -1938,6 +1941,188 @@ describe('after a move, where the folder was', () => {
     assert.deepEqual(binned, [target]);
     assert.ok(await exists(path.join(root, 'support', 'folder.json')));
     assert.equal(service.view().path, last);
+  });
+});
+
+/** The save folder's setting, faked as the settings' store keeps it: it
+ *  tells each watcher as it changes. */
+function saveSetting(start: string) {
+  let dir = start;
+  const listeners = new Set<() => void>();
+  return {
+    get dir() {
+      return dir;
+    },
+    folder: {
+      get: () => dir,
+      set: (to: string) => {
+        dir = to;
+        for (const listener of listeners) listener();
+      },
+      watch: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      fallback: path.join(home, 'Downloads'),
+    },
+  };
+}
+
+/** Waits until `check` holds, or fails after a while. */
+async function until(check: () => Promise<boolean>): Promise<void> {
+  for (let tries = 0; tries < 200; tries += 1) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail('Never came to pass.');
+}
+
+describe('results saved in the folder, once it is stopped', () => {
+  let movies = '';
+  beforeEach(async () => {
+    movies = path.join(home, 'Movies');
+    await mkdir(movies);
+    await mkdir(path.join(home, 'Downloads'));
+  });
+
+  const note = () => path.join(notes, RESULTS_BEFORE_FILE);
+
+  test('go back to where they were saved before', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    await service.stop();
+    assert.equal(setting.dir, movies);
+    assert.equal(await exists(note()), false);
+  });
+
+  test('go to Downloads where that place has gone', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    await rm(movies, { recursive: true });
+    await service.stop();
+    assert.equal(setting.dir, path.join(home, 'Downloads'));
+  });
+
+  test('go to Downloads where that place was a file, or is inside the folder', async () => {
+    const file = path.join(home, 'Movies.txt');
+    await writeFile(file, 'not a folder');
+    const setting = saveSetting(file);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    await service.stop();
+    assert.equal(setting.dir, path.join(home, 'Downloads'));
+  });
+
+  test('go to Downloads where nothing was noted', async () => {
+    // Set inside it before it was in use: where they were isn't noted.
+    const setting = saveSetting(path.join(home, 'Offlane', 'data'));
+    const { service } = made({ saveFolder: setting.folder });
+    await chooseNew(service);
+    await service.stop();
+    assert.equal(setting.dir, path.join(home, 'Downloads'));
+  });
+
+  test('a change within the folder keeps where they were before', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    setting.folder.set(path.join(root, 'data', 'Videos'));
+    await service.stop();
+    assert.equal(setting.dir, movies);
+  });
+
+  test('a save folder the person set outside it is left as it is', async () => {
+    const pictures = path.join(home, 'Pictures');
+    await mkdir(pictures);
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    setting.folder.set(pictures);
+    await until(async () => !(await exists(note())));
+    await service.stop();
+    assert.equal(setting.dir, pictures);
+  });
+
+  test('where they were is still known after Offlane starts again', async () => {
+    const setting = saveSetting(movies);
+    const first = made({ saveFolder: setting.folder });
+    const root = await chooseNew(first.service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    await first.service.quit(0);
+
+    const again = made({ saveFolder: setting.folder });
+    await again.service.start();
+    await settled();
+    await again.service.stop();
+    assert.equal(setting.dir, movies);
+  });
+
+  test('a note for another folder is never used', async () => {
+    const setting = saveSetting(movies);
+    const first = made({ saveFolder: setting.folder });
+    const root = await chooseNew(first.service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    await first.service.quit(0);
+    const kept = await readJson(note());
+    await writeFile(note(), JSON.stringify({ ...kept, id: 'another' }));
+
+    const again = made({ saveFolder: setting.folder });
+    await again.service.start();
+    await settled();
+    assert.equal(await exists(note()), false);
+    await again.service.stop();
+    assert.equal(setting.dir, path.join(home, 'Downloads'));
+  });
+
+  test('where they were is kept when the folder moves with them', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    await mkdir(path.join(root, 'data'), { recursive: true });
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    const target = path.join(home, 'Moved');
+    const moved = await service.move(target, 'make');
+    await settled();
+    assert.ok(moved.done);
+    assert.equal(setting.dir, path.join(target, 'data'));
+    await service.stop();
+    assert.equal(setting.dir, movies);
+  });
+
+  test('letting the folder go by Erase All leaves no note behind', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    const root = await chooseNew(service);
+    setting.folder.set(path.join(root, 'data'));
+    await until(() => exists(note()));
+    await inUse.stopUsing();
+    assert.equal(await exists(note()), false);
+    assert.equal(service.view().state, 'none');
+  });
+
+  test('a save folder outside the folder is never changed by a stop', async () => {
+    const setting = saveSetting(movies);
+    const { service } = made({ saveFolder: setting.folder });
+    await chooseNew(service);
+    await service.stop();
+    assert.equal(setting.dir, movies);
+    assert.equal(await exists(note()), false);
   });
 });
 

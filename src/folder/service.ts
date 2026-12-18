@@ -19,6 +19,11 @@
 // password is tried first, so a wrong one changes nothing; then it is
 // opened, and its owner takes each part in by that choice (./saver.ts).
 //
+// Where results were saved before the save folder was set inside the folder
+// in use, to its `data`, is noted on this Mac too: stopping the folder gives
+// that place back, or the Downloads folder where it has gone, so results
+// are never left going to a folder Offlane no longer uses.
+//
 // A move copies the folder and leaves it whole where it was. Where it was is
 // noted on this Mac, with its numbers on its disk, so it can be offered to
 // the person to put in the Trash: only that same folder is ever sent there,
@@ -31,7 +36,7 @@
 //
 // No Electron import: everything is passed in, so tests run under Node with
 // a temporary folder; nothing here has a default place.
-import { lstat, realpath, rm } from 'node:fs/promises';
+import { lstat, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -116,6 +121,9 @@ export const MOVING_FILE = 'moving.json';
 /** This Mac's note of where the folder was before its last move, left
  *  whole there for the person to put in the Trash. */
 export const OLD_FILE = 'old.json';
+/** This Mac's note of where results were saved before the save folder was
+ *  set inside the folder in use, given back when the folder is stopped. */
+export const RESULTS_BEFORE_FILE = 'results-before.json';
 /** Room left over on a disk a folder is moved to, beyond what it holds:
  *  what is saved while it is copied, and the disk's own needs. */
 const MOVE_SPARE_BYTES = 16 * 1024 * 1024;
@@ -146,6 +154,13 @@ export interface FolderServiceDeps {
     /** Points work not yet finished that saves under `from` at the same
      *  place under `to`. */
     follow?: (from: string, to: string) => void;
+    /** Calls `listener` each time the save folder may have changed; gives
+     *  what stops it. Without it, where results were before is never
+     *  noted, and stopping the folder leaves the save folder as it is. */
+    watch?: (listener: () => void) => () => void;
+    /** Where results go once the folder is stopped, when the place they
+     *  went before is unknown or gone: the Downloads folder. */
+    fallback?: string;
   };
   /** Told as the copy of a move goes on, entry by entry. */
   copying?: (entries: number) => void;
@@ -192,6 +207,44 @@ function readMark(raw: unknown): FolderMark | null {
     return null;
   }
   return { path: at, id, device, inode };
+}
+
+/** This Mac's note of where results were saved before, as untrusted. */
+function readResultsBefore(raw: unknown): ResultsBefore | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { v, id, dir } = raw as Record<string, unknown>;
+  if (
+    v !== 1 ||
+    typeof id !== 'string' ||
+    id.length === 0 ||
+    id.length > 200 ||
+    typeof dir !== 'string' ||
+    !path.isAbsolute(dir) ||
+    dir.length > 4096 ||
+    dir.includes('\u0000')
+  ) {
+    return null;
+  }
+  return { id, dir };
+}
+
+/** Where results were saved before the save folder was set inside the
+ *  folder with `id`. */
+interface ResultsBefore {
+  id: string;
+  dir: string;
+}
+
+/** Whether `dir` is `root` or inside it, links followed where they can
+ *  be: a place not made yet is judged as written. */
+async function isWithin(dir: string, root: string): Promise<boolean> {
+  if (!path.isAbsolute(dir)) return false;
+  const [real, top] = await Promise.all([
+    realpath(dir).catch(() => path.resolve(dir)),
+    realpath(root).catch(() => path.resolve(root)),
+  ]);
+  const within = path.relative(top, real);
+  return !within.startsWith('..') && !path.isAbsolute(within);
 }
 
 /** A save folder inside the folder being moved: its real place, its path
@@ -246,12 +299,22 @@ export class OfflaneFolderService {
   /** Where the folder was before its last move, left whole there, until
    *  the person puts it in the Trash or keeps it. */
   #old: FolderMark | null = null;
+  /** Where results were saved before the save folder was set inside the
+   *  folder in use, until the folder is stopped or they go elsewhere. */
+  #resultsBefore: ResultsBefore | null = null;
+  /** The save folder as it was last seen, to know where results were
+   *  before a change. */
+  #saveSeen: string | null = null;
+  /** Changes to the note of where results were before, one at a time. */
+  #noting: Promise<void> = Promise.resolve();
 
   constructor(deps: FolderServiceDeps) {
     if (typeof deps.notes !== 'string' || !path.isAbsolute(deps.notes)) {
       throw new Error('The folder for notes must be given.');
     }
     this.#deps = deps;
+    this.#saveSeen = this.#saveNow();
+    deps.saveFolder?.watch?.(() => this.#saveChanged());
   }
 
   /** How the folder in use stands. */
@@ -370,12 +433,15 @@ export class OfflaneFolderService {
       if (!mark) {
         if (text !== null)
           this.#log('This Mac’s note of its folder isn’t whole.');
-        // Nor is the place it was moved from offered with no folder in use.
+        // Nor is the place it was moved from offered with no folder in use,
+        // nor where results were before given back.
         await removeNote(this.#deps.notes, OLD_FILE).catch(() => {});
+        await removeNote(this.#deps.notes, RESULTS_BEFORE_FILE).catch(() => {});
         this.#tell();
         return;
       }
       this.#old = await this.#readOld(mark.id);
+      this.#resultsBefore = await this.#readResultsBefore(mark.id);
       const found = await findFolder(mark, this.#findOptions()).catch(
         () => null,
       );
@@ -437,6 +503,8 @@ export class OfflaneFolderService {
       // A choice noted for an earlier opening is never carried out on this
       // one, which has a choice of its own or none.
       await forgetOpening(this.#deps.notes).catch(() => {});
+      // Nor is where results were before an earlier folder's given back.
+      await this.#forgetResultsBefore();
       // A wrong password changes nothing: tried before the folder is used.
       const kept =
         opening?.password === undefined
@@ -847,11 +915,21 @@ export class OfflaneFolderService {
   /**
    * Stops using the folder: scripts are copied back out of it, what waits
    * is saved, and this Mac forgets the folder and its key. The folder stays
-   * as it is, and this Mac keeps its working copy.
+   * as it is, and this Mac keeps its working copy. Results saved inside it
+   * go back to where they were saved before, or to the Downloads folder
+   * where that is unknown or gone.
    */
   stop(): Promise<FolderView> {
     return this.#serial(async () => {
-      this.#need();
+      // A change of the save folder just made is noted first.
+      await this.#noting;
+      const session = this.#need();
+      const root = session.root;
+      // Taken now: letting the folder go forgets it.
+      const before =
+        this.#resultsBefore?.id === session.folderId
+          ? this.#resultsBefore.dir
+          : null;
       try {
         await this.#deps.inUse.stopUsing();
       } catch (error) {
@@ -861,6 +939,7 @@ export class OfflaneFolderService {
             : FOLDER_REFUSALS.notStopped,
         );
       }
+      if (this.#session === null) await this.#giveResultsBack(root, before);
       return this.view();
     });
   }
@@ -1023,6 +1102,125 @@ export class OfflaneFolderService {
     }
     this.#follow(results, there);
     return { path: there, moved: true, note: RESULTS_NOTES.moved };
+  }
+
+  /** The save folder now, or null where it can't be told. */
+  #saveNow(): string | null {
+    try {
+      const dir = this.#deps.saveFolder?.get();
+      return typeof dir === 'string' ? dir : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The save folder may have changed. Set from outside the folder in use
+   * to inside it, where it was is noted, to be given back when the folder
+   * is stopped; set outside it, by the person, nothing is to be given back.
+   * A move's own switch to the same place in the copy changes nothing.
+   */
+  #saveChanged(): void {
+    const was = this.#saveSeen;
+    const now = this.#saveNow();
+    this.#saveSeen = now;
+    if (now === was || this.#moving) return;
+    const session = this.#session;
+    if (!session || now === null) return;
+    const root = session.root;
+    this.#noting = this.#noting
+      .then(async () => {
+        const inside = await isWithin(now, root);
+        if (this.#session !== session || this.#moving) return;
+        if (!inside) {
+          await this.#forgetResultsBefore();
+          return;
+        }
+        if (
+          was === null ||
+          !path.isAbsolute(was) ||
+          was.includes('\u0000') ||
+          (await isWithin(was, root))
+        ) {
+          return;
+        }
+        // Let go of meanwhile: nothing is noted for a folder not in use.
+        if (this.#session !== session) return;
+        const before = { id: session.folderId, dir: was };
+        this.#resultsBefore = before;
+        await writeNote(
+          this.#deps.notes,
+          RESULTS_BEFORE_FILE,
+          `${JSON.stringify({ v: 1, ...before })}\n`,
+        );
+      })
+      .catch(() =>
+        this.#log('Where results were saved before couldn’t be noted.'),
+      );
+  }
+
+  /** No longer gives back where results were saved before. */
+  async #forgetResultsBefore(): Promise<void> {
+    this.#resultsBefore = null;
+    await removeNote(this.#deps.notes, RESULTS_BEFORE_FILE).catch(() =>
+      this.#log('The note of where results were saved couldn’t be removed.'),
+    );
+  }
+
+  /** This Mac's note of where results were saved before the save folder
+   *  was set inside the folder with `id`; null, and the note gone, where it
+   *  is for another folder or isn't whole. */
+  async #readResultsBefore(id: string): Promise<ResultsBefore | null> {
+    const text = await readNote(
+      this.#deps.notes,
+      RESULTS_BEFORE_FILE,
+      MAX_CHOSEN_BYTES,
+    );
+    if (text === null) return null;
+    let before: ResultsBefore | null = null;
+    try {
+      before = readResultsBefore(JSON.parse(text));
+    } catch {
+      before = null;
+    }
+    if (before && before.id === id) return before;
+    await removeNote(this.#deps.notes, RESULTS_BEFORE_FILE).catch(() => {});
+    return null;
+  }
+
+  /**
+   * Once the folder at `root` is stopped, results saved inside it go back
+   * to `before`, where they were saved until the save folder was set
+   * inside it, if that is still a folder of the person's own outside it;
+   * otherwise to the Downloads folder. A save folder outside it is left as
+   * the person set it.
+   */
+  async #giveResultsBack(root: string, before: string | null): Promise<void> {
+    const saveFolder = this.#deps.saveFolder;
+    const now = this.#saveNow();
+    if (!saveFolder || now === null || !(await isWithin(now, root))) return;
+    const usable = async (dir: string) => {
+      if (await isWithin(dir, root)) return false;
+      const found = await stat(dir).catch(() => null);
+      return (
+        found !== null &&
+        found.isDirectory() &&
+        found.uid === this.#deps.pick.uid
+      );
+    };
+    const fallback = saveFolder.fallback;
+    const to =
+      before !== null && (await usable(before))
+        ? before
+        : fallback !== undefined && path.isAbsolute(fallback)
+          ? fallback
+          : null;
+    if (to === null) return;
+    try {
+      await saveFolder.set(to);
+    } catch {
+      this.#log('Results couldn’t be given back their place.');
+    }
   }
 
   /** Holds back work that saves results, if there is a way to. */
@@ -1292,6 +1490,9 @@ export class OfflaneFolderService {
     });
     // Nor is what the person chose for it carried out if it is used again.
     await forgetOpening(this.#deps.notes).catch(() => {});
+    // Nor is where results were before given back for it any more: the
+    // stop that let it go took that first.
+    await this.#forgetResultsBefore();
     // Nor is where it was before a move offered for the Trash any more.
     this.#old = null;
     await removeNote(this.#deps.notes, OLD_FILE).catch(() => {
