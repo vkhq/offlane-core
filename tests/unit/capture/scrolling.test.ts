@@ -243,8 +243,16 @@ describe('a scrolling capture', () => {
         height: capture.height,
         scale: capture.scale,
         app: capture.app,
+        taken: capture.taken,
       },
-      { width: WIDTH, height: 360 + HEIGHT, scale: 2, app: 'Notes' },
+      {
+        width: WIDTH,
+        height: 360 + HEIGHT,
+        scale: 2,
+        app: 'Notes',
+        // A long picture of an area is a picture of an area still.
+        taken: 'area',
+      },
     );
     assert.deepEqual(taken, [capture]);
     const file = await store.pathOf(capture.id);

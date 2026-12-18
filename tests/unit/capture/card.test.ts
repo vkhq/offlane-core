@@ -61,6 +61,17 @@ describe('the stack', () => {
     assert.equal(nextDue(stack), 1000 + CARD_MS);
   });
 
+  test('a card, and the picture pinned from it, say what it was taken of', () => {
+    const taken = { ...capture(1), taken: 'window' as const };
+    let stack = addCard(emptyStack(), taken, 1000).stack;
+    assert.equal(stack.cards[0].taken, 'window');
+    stack = pinCard(stack, taken.id) as CardStack;
+    assert.deepEqual(stack.pins, [taken]);
+    // One taken before it was noted says nothing of it.
+    const old = addCard(emptyStack(), capture(2), 1000).stack;
+    assert.equal('taken' in old.cards[0], false);
+  });
+
   test('past the most, the oldest that nothing is on goes', () => {
     let stack = stacked(MAX_CARDS);
     stack = holdCard(stack, capture(1).id, true, 5000);

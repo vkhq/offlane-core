@@ -29,11 +29,13 @@ import {
   CAPTURE_WORDS,
   type CaptureOptions,
   type CaptureRecord,
+  type CaptureTaken,
   type CaptureTarget,
   captureFileName,
   captureOf,
   captureOptionsOf,
   checkArea,
+  takenOf,
 } from '../../shared/capture/types';
 import type { CaptureShot, HelperRequests } from '../../shared/helper/protocol';
 import type { ScrollProgress, ScrollStop } from '../../shared/capture/scroll';
@@ -329,7 +331,7 @@ export class Captures {
         await rm(out, { force: true });
         return null;
       }
-      return await this.keep(id, taken);
+      return await this.keep(id, taken, takenOf(target));
     } catch (error) {
       await rm(out, { force: true });
       throw error;
@@ -338,10 +340,12 @@ export class Captures {
     }
   }
 
-  /** Keeps a picture already written, and tells of it. */
+  /** Keeps a picture already written, and what it was taken of, and tells
+   *  of it. */
   private async keep(
     id: string,
     taken: { width: number; height: number; scale: number; app: string | null },
+    of: CaptureTaken,
   ): Promise<Capture> {
     const record: CaptureRecord = {
       id,
@@ -350,6 +354,7 @@ export class Captures {
       height: taken.height,
       scale: taken.scale,
       ...(taken.app !== null && { app: taken.app }),
+      taken: of,
       at: this.now(),
       file: captureFileName(id),
     };
@@ -395,7 +400,7 @@ export class Captures {
         await rm(out, { force: true });
         return null;
       }
-      const capture = await this.keep(id, made);
+      const capture = await this.keep(id, made, 'area');
       if (made.stopped) {
         try {
           options.onStopped?.(made.stopped);

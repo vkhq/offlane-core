@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -244,6 +245,72 @@ describe('what is taken, and how', () => {
       helper.asked.map(({ command }) => command),
       ['capture-pick', 'capture-take', 'capture-take'],
     );
+  });
+
+  test('each capture says what it was taken of, listed, told and kept', async () => {
+    // A clock that moves on with each capture, so the newest is first.
+    let clock = 1_700_000_000_000;
+    const { captures, taken, dir } = setUp({
+      pick: { kind: 'area', display: 1, rect: [0, 0, 100, 100] },
+      now: () => (clock += 1000),
+    });
+    const area = await captures.take('area');
+    // Taken again, the area picked last is an area as any other: never
+    // the window of the app in front of it.
+    const again = await captures.take('last-area');
+    const screen = await captures.take('screen');
+    const windows = setUp({ pick: { kind: 'window', window: 9 } });
+    const window = await windows.captures.take('window');
+    assert.deepEqual(
+      [area?.taken, again?.taken, screen?.taken, window?.taken],
+      ['area', 'area', 'screen', 'window'],
+    );
+    assert.deepEqual(
+      taken.map((one) => one.taken),
+      ['area', 'area', 'screen'],
+    );
+    assert.deepEqual(
+      (await captures.list()).map(({ id, taken }) => ({ id, taken })),
+      [screen, again, area].map((one) => ({ id: one?.id, taken: one?.taken })),
+    );
+    // Written down, so a core started again still knows.
+    const reread = new CaptureStore(dir);
+    assert.deepEqual(
+      (await reread.list()).map(({ taken }) => taken),
+      ['screen', 'area', 'area'],
+    );
+  });
+
+  test('a capture kept by an older Offlane is still listed, saying nothing of what it was taken of', async () => {
+    const dir = path.join(root, `c${dirs++}`);
+    const id = randomUUID();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `${id}.png`), 'picture');
+    writeFileSync(
+      path.join(dir, CAPTURE_LIST),
+      JSON.stringify({
+        v: 1,
+        captures: [
+          {
+            id,
+            kind: 'picture',
+            width: 100,
+            height: 100,
+            scale: 2,
+            app: 'Notes',
+            at: 1_700_000_000_000,
+            file: `${id}.png`,
+          },
+        ],
+      }),
+    );
+    const store = new CaptureStore(dir);
+    const [old] = await store.list();
+    assert.equal(old?.id, id);
+    assert.equal('taken' in old, false);
+    // Swept as kept, not as a leftover.
+    assert.deepEqual(await store.sweep(1_700_000_060_000, new Set()), []);
+    assert.deepEqual(files(dir), [`${id}.png`]);
   });
 
   test('each capture is kept by id, and told without its file', async () => {
