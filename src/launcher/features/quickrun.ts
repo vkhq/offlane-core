@@ -134,6 +134,10 @@ export interface QuickDeps {
   /** What a file is now, not following a link; null if it is gone. A fake
    *  in tests. */
   look?: (file: string) => Promise<Fingerprint | null>;
+  /** Whether something is still at a path, not following a link: asked
+   *  each time the launcher lists its runs, so it must be quick. A fake in
+   *  tests. Without it, every run is taken to have its files. */
+  there?: (file: string) => boolean;
   /** Moves a file to the Trash: Electron's, or a fake in tests. */
   trash?: (file: string) => Promise<void>;
   /** Whether a folder is there and holds nothing (but Finder's own
@@ -493,7 +497,7 @@ export class QuickRuns {
    */
   finished(): LauncherItem[] {
     const now = (this.deps.now ?? Date.now)();
-    const rows = finishedRuns(this.batches.map(this.finishedOf), now);
+    const rows = this.offered(now);
     if (this.deps.visible()) {
       for (const row of rows) {
         const batch = this.batches.find(({ id }) => id === row.id);
@@ -508,10 +512,38 @@ export class QuickRuns {
   finishedFiles(): Set<string> {
     const now = (this.deps.now ?? Date.now)();
     return new Set(
-      finishedRuns(this.batches.map(this.finishedOf), now).flatMap(
+      this.offered(now).flatMap(
         ({ id }) => this.batches.find((one) => one.id === id)?.outputs ?? [],
       ),
     );
+  }
+
+  /** The runs offered as rows now, as finished.ts chooses them from those
+   *  that still have something to show for themselves. */
+  private offered(now: number) {
+    return finishedRuns(
+      this.batches
+        .filter((batch) => !this.allGone(batch, now))
+        .map(this.finishedOf),
+      now,
+    );
+  }
+
+  /**
+   * Whether a run that would be a row made files and none of them is where
+   * it was saved any more: deleted, moved or put in the Trash since. It is
+   * left out of the rows, as there is nothing left to open or show, and
+   * stays in History. Not forgotten: a file put back brings it back. Only
+   * runs that could be rows are looked at, and each stops at the first
+   * file still there, so this stays cheap.
+   */
+  private allGone(batch: Batch, now: number): boolean {
+    const { there } = this.deps;
+    if (!there || !batch.ended || batch.carded) return false;
+    if (batch.endedAt === undefined || now - batch.endedAt > FINISHED_MS) {
+      return false;
+    }
+    return batch.outputs.length > 0 && !batch.outputs.some(there);
   }
 
   /** Whether a row of an ended run was handed to the page this show, and
@@ -533,7 +565,8 @@ export class QuickRuns {
         one.ended &&
         !one.carded &&
         one.endedAt !== undefined &&
-        now - one.endedAt <= FINISHED_MS,
+        now - one.endedAt <= FINISHED_MS &&
+        !this.allGone(one, now),
     );
     return batch
       ? { id: batch.id, outputs: [...batch.outputs], paths: [...batch.paths] }

@@ -7,7 +7,7 @@
 // No Electron import: what it needs of Electron is passed in.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, statfsSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import {
   chmod,
   lstat,
@@ -4369,6 +4369,17 @@ export function createLauncherService(
             file: info.isFile(),
           }
         : null;
+    },
+    // Whether a run's file is still where it was saved, as the launcher
+    // lists its runs: one whose files are all gone isn't offered. Only a
+    // path that names nothing counts as gone; any other trouble looking
+    // leaves the run offered.
+    there: (file) => {
+      try {
+        return lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== 'ENOTDIR';
+      }
     },
     trash: deps.trash,
     // A folder a run made, once Undo has taken its files: only a real
