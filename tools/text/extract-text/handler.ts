@@ -80,17 +80,16 @@ export function pdfRecognitionProblem(
 const CONFUSED = 'Something went wrong while reading this PDF.';
 
 /**
- * Refuses, in words, a picture too large to read, from the size its header
- * gives, before the engine is asked to load it. A file whose start can't
- * be read, or whose size it doesn't say, is left for the engine to judge.
+ * The size of the picture `input`, from what its header says; null if its
+ * start can't be read, or doesn't say.
  */
-async function checkPictureSize(input: string, name: string): Promise<void> {
+async function sizeOf(input: string): Promise<ReturnType<typeof pictureSize>> {
   let start: Uint8Array;
   try {
     // Without waiting, so a pipe named like a picture is never waited on.
     const handle = await open(input, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      if (!(await handle.stat()).isFile()) return;
+      if (!(await handle.stat()).isFile()) return null;
       const buffer = Buffer.alloc(SIZE_BYTES);
       const { bytesRead } = await handle.read(buffer, 0, SIZE_BYTES, 0);
       start = buffer.subarray(0, bytesRead);
@@ -98,9 +97,18 @@ async function checkPictureSize(input: string, name: string): Promise<void> {
       await handle.close().catch(() => {});
     }
   } catch {
-    return;
+    return null;
   }
-  const problem = pictureTooLarge(name, pictureSize(start));
+  return pictureSize(start);
+}
+
+/**
+ * Refuses, in words, a picture too large to read, from the size its header
+ * gives, before the engine is asked to load it. A file whose start can't
+ * be read, or whose size it doesn't say, is left for the engine to judge.
+ */
+async function checkPictureSize(input: string, name: string): Promise<void> {
+  const problem = pictureTooLarge(name, await sizeOf(input));
   if (problem) throw new Error(problem);
 }
 
@@ -143,10 +151,37 @@ async function readablePicture(
 
 type Values = { engine: string; language: string };
 
+/** How many pictures' sizes a failure's log line gives, at most. */
+const SIZES_LOGGED = 8;
+
+/**
+ * Logs why recognition of `images` failed: the engine's own words, which
+ * the person is never shown, what it wrote as it failed, and the size of
+ * each picture, so a failure that comes from what was given can be told
+ * from one that comes from the Mac.
+ */
+async function logFailure(
+  error: HelperError,
+  images: readonly string[],
+  engine: string,
+): Promise<void> {
+  const sizes = await Promise.all(images.slice(0, SIZES_LOGGED).map(sizeOf));
+  const said = sizes
+    .map((size) => (size ? `${size.width}×${size.height}` : 'unknown'))
+    .join(', ');
+  const more = images.length > SIZES_LOGGED ? ', …' : '';
+  const stderr = error.stderr.trim().split('\n').slice(-5).join(' | ');
+  console.warn(
+    `[extract-text] Recognition on ${engine || 'the default engine'} failed (${error.code}): ${error.message}`,
+    `Pictures: ${said}${more}.`,
+    stderr ? `It said: ${stderr}` : 'It said nothing more.',
+  );
+}
+
 /**
  * The lines recognition finds in each of `images`, in their order, on the
  * engine chosen. A failure is said in words for the person by `problem`,
- * never the helper's own.
+ * never the helper's own, which are logged.
  */
 async function recognize(
   images: string[],
@@ -171,6 +206,11 @@ async function recognize(
     return pages.map((page) => page.lines);
   } catch (error) {
     if (error instanceof HelperError && !signal.aborted) {
+      if (error.code !== 'cancelled') {
+        // The log is only told: a log that can't be written never hides
+        // why the run failed.
+        await logFailure(error, images, values.engine).catch(() => {});
+      }
       throw new Error(problem(error.code));
     }
     throw error;

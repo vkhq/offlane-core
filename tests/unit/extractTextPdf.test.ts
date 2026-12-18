@@ -729,6 +729,34 @@ describe('Extract Text, run on a PDF', () => {
     assert.equal(job.note, 'Recognized the text on 1 page.');
   });
 
+  test('why recognition failed is logged, and never shown', async (t) => {
+    const warned = t.mock.method(console, 'warn', () => {});
+    const { input, save, log } = setup(
+      await made.scan(1, made.sizes.poster, 72),
+    );
+    const { job } = await extract(
+      input,
+      save,
+      log,
+      {},
+      { FAKE_HELPER: 'crash' },
+    );
+    assert.equal(job.status, 'failed');
+    assert.equal(
+      job.error,
+      'The text in Scan.pdf couldn’t be read. Try again.',
+    );
+    const lines = warned.mock.calls.map((call) => call.arguments.join(' '));
+    const said = lines.find((line) => line.startsWith('[extract-text]'));
+    assert.ok(said, lines.join('\n'));
+    // Why, what the helper wrote, and the size of the picture it was given.
+    assert.match(said, /\(failed\): The Mac helper stopped unexpectedly\./);
+    assert.match(said, /fake helper: something broke/);
+    assert.match(said, /Pictures: 258[34]×365[45]\./);
+    // Nothing of it reaches the person.
+    assert.doesNotMatch(job.error ?? '', /helper|broke/);
+  });
+
   test('a locked PDF needs its password, given by a ticket', async () => {
     const password = 'Grüße, “friend”';
     const { input, save, log } = setup(await made.locked(password));
