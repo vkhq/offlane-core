@@ -893,6 +893,11 @@ export type ToolJob = {
    *  scan's pages to recognize are: its card says so (TAKES_MINUTES). Gone
    *  once it ends, and never kept. */
   slow?: true;
+  /** While it runs, what it is doing when its progress can't move for a
+   *  while: "Getting text recognition ready…". Its card says it in place of
+   *  how long it can take. Gone once that step has passed or the job ends,
+   *  and never kept. */
+  step?: string;
   /** Once done, how many files it renamed in place (Batch Rename). */
   renamed?: number;
   /** Undo can still rename them back. */

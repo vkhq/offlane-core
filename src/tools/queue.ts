@@ -117,6 +117,11 @@ export type HandlerContext<V> = {
    *  pages to recognize), for its card to say so while it runs. A preview
    *  has none. */
   slow?: () => void;
+  /** Says what the job is doing while its progress can't move, for a step
+   *  that can take a while with nothing to count ("Getting text
+   *  recognition ready…"), for its card to say; null once it has passed.
+   *  It goes when the job ends. A preview has none. */
+  step?: (text: string | null) => void;
   /**
    * A new path in the output folder, named after the input with `suffix`
    * and the extension `ext`, never one that exists or that another job is
@@ -1239,7 +1244,10 @@ export class ToolQueue extends EventEmitter<{
     if (patch.status && finished(patch.status)) {
       delete entry.job.partial;
       delete entry.job.slow;
+      delete entry.job.step;
     }
+    // A step that has passed is gone, not kept as nothing.
+    if ('step' in patch && patch.step === undefined) delete entry.job.step;
     this.emit('job-updated', entry.job);
     // Kept once it has finished, one way or another.
     if (patch.status && finished(patch.status)) {
@@ -1466,6 +1474,12 @@ export class ToolQueue extends EventEmitter<{
       slow: () => {
         if (entry.job.status !== 'running' || entry.job.slow) return;
         this.update(entry, { slow: true });
+      },
+      // Only while it runs, and only told when it changes.
+      step: (text) => {
+        if (entry.job.status !== 'running') return;
+        if ((entry.job.step ?? null) === text) return;
+        this.update(entry, { step: text ?? undefined });
       },
       // Beside the original, the folder is looked at again: one swapped
       // for a link since the job started isn't followed.

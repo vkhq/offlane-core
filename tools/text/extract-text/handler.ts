@@ -219,6 +219,36 @@ async function recognize(
 
 type Context = HandlerContext<OptionValues<typeof options>>;
 
+/** What a run's card says while text recognition gets ready, as macOS does
+ *  the first time it is used after a while: a minute or more with nothing
+ *  to count, which would otherwise look stuck. */
+export const GETTING_READY = 'Getting text recognition ready…';
+
+/** How long recognition may go without word of its progress before the
+ *  card says it is getting ready: one that is ready answers well within
+ *  it, so the words don't flash past. */
+export const GETTING_READY_MS = 1000;
+
+/**
+ * Says on the run's card that recognition is getting ready, if it hasn't
+ * told of any progress within GETTING_READY_MS. `stop` takes the words
+ * away again: once progress moves, or recognition has ended either way.
+ */
+function readyWords(context: Context): () => void {
+  let said = false;
+  const timer = setTimeout(() => {
+    said = true;
+    context.step?.(GETTING_READY);
+  }, GETTING_READY_MS);
+  timer.unref?.();
+  return () => {
+    clearTimeout(timer);
+    if (!said) return;
+    said = false;
+    context.step?.(null);
+  };
+}
+
 /**
  * Draws the `scanned` pages of the PDF `input` a few at a time into a
  * folder of the run's own, recognizes the text in each, and hands each
@@ -275,6 +305,9 @@ async function recognizePages(
         return { file, page };
       });
       notDrawn += batch.length - drawn.length;
+      // Recognition may sit with nothing to count while macOS gets ready:
+      // the card says so meanwhile.
+      const ready = readyWords(context);
       try {
         if (drawn.length > 0) {
           const lines = await recognize(
@@ -282,7 +315,9 @@ async function recognizePages(
             values,
             signal,
             (fraction) => {
-              if (fraction !== null) step(0.5 + fraction / 2);
+              if (fraction === null) return;
+              ready();
+              step(0.5 + fraction / 2);
             },
             (code) => pdfRecognitionProblem(code, name),
           );
@@ -297,6 +332,7 @@ async function recognizePages(
           }
         }
       } finally {
+        ready();
         // Read, or not wanted: either way, gone before the next pages.
         await Promise.all(
           drawn.map((one) => rm(one.file, { force: true })),
@@ -547,17 +583,21 @@ export default defineHandler({
           throw error;
         },
       );
+      const ready = readyWords(context);
       try {
         const [lines] = await recognize(
           picture.paths,
           values,
           context.signal,
-          (fraction) =>
-            context.progress(fraction === null ? null : fraction * 95),
+          (fraction) => {
+            if (fraction !== null) ready();
+            context.progress(fraction === null ? null : fraction * 95);
+          },
           (code) => recognitionProblem(code, name),
         );
         text = context.signal.aborted ? null : layoutText(lines ?? [], layout);
       } finally {
+        ready();
         await picture.done();
         await readable.done();
       }

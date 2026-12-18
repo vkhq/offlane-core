@@ -1314,8 +1314,9 @@ function showRunning({ words, jobs, waiting }: Batch): Shown {
       all.length === 1
         ? `${doing} ${only.input}`
         : `${doing} ${filesOf(all.length)}`,
-    // Under how far it is, that it can take a while, once any of its jobs
-    // still going has found work that can.
+    // Under how far it is, what a job still going is doing while its
+    // progress can't move, or else that it can take a while, once any of
+    // its jobs still going has found work that can.
     detail: withLine(
       !started
         ? 'Waiting for other work to finish'
@@ -1324,9 +1325,10 @@ function showRunning({ words, jobs, waiting }: Batch): Shown {
           : progress === null
             ? 'Starting…'
             : `${progress}%`,
-      all.some(({ status, slow }) => status === 'running' && slow)
-        ? TAKES_MINUTES
-        : null,
+      all.find(({ status, step }) => status === 'running' && step)?.step ??
+        (all.some(({ status, slow }) => status === 'running' && slow)
+          ? TAKES_MINUTES
+          : null),
     ),
     state: 'running',
     progress,

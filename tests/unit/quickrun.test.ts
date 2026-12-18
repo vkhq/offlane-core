@@ -208,6 +208,17 @@ describe('running', () => {
     assert.equal(quick.list()[0].detail, 'Saved as 0-muted.mov.');
   });
 
+  test('what it is doing while its progress can’t move is said in place of how long it takes', () => {
+    const { quick, end } = setup({ open: true });
+    quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    const ready = 'Getting text recognition ready…';
+    end('0', { status: 'running', progress: 55, slow: true, step: ready });
+    assert.equal(quick.list()[0].detail, `55%\n${ready}`);
+    // The step passed: how long it can take is said again.
+    end('0', { status: 'running', progress: 60, slow: true, step: undefined });
+    assert.equal(quick.list()[0].detail, `60%\n${TAKES_MINUTES}`);
+  });
+
   test('of several, the line is there while one that is slow still runs', () => {
     const { quick, end } = setup({ open: true });
     quick.start({ toolId: 'mute-video', paths: ['/a.mov', '/b.mov'] });

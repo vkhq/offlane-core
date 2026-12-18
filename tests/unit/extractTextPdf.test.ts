@@ -64,6 +64,8 @@ import {
 import { layoutText } from '../../shared/text/layout';
 import { type ToolJob, defaultValues } from '../../shared/tools';
 import handler, {
+  GETTING_READY,
+  GETTING_READY_MS,
   pdfRecognitionProblem,
 } from '../../tools/text/extract-text/handler';
 import { options } from '../../tools/text/extract-text/options';
@@ -477,6 +479,8 @@ describe('Extract Text, run on a PDF', () => {
     let id = '';
     // Whether it was ever said, while it ran, to take a few minutes.
     let slow = false;
+    // The steps it was said to be at, while it ran, in order.
+    const steps: string[] = [];
     setPdfJobs({
       run: (job, jobOptions) => {
         jobs.push(job);
@@ -495,6 +499,7 @@ describe('Extract Text, run on a PDF', () => {
         const check = () => {
           const now = queue.list().find((one) => one.id === job.id)!;
           if (now.status === 'running' && now.slow) slow = true;
+          if (now.step && steps.at(-1) !== now.step) steps.push(now.step);
           if (now.status !== 'queued' && now.status !== 'running') {
             queue.off('job-updated', check);
             resolve(now);
@@ -520,6 +525,7 @@ describe('Extract Text, run on a PDF', () => {
         jobs,
         sent,
         slow,
+        steps,
       };
     } finally {
       helper.stop();
@@ -754,19 +760,24 @@ describe('Extract Text, run on a PDF', () => {
     const { input, save, log } = setup(
       await made.scan(1, made.sizes.poster, 72),
     );
-    const { job, outputs } = await extract(
+    const { job, outputs, steps } = await extract(
       input,
       save,
       log,
       {},
       {
         FAKE_HELPER_FIRST_MARK: `${log}.first`,
-        FAKE_HELPER_FIRST_SLOW_MS: '1500',
+        // Well past GETTING_READY_MS, with room for a busy machine.
+        FAKE_HELPER_FIRST_SLOW_MS: String(GETTING_READY_MS + 2500),
       },
       { helper: { timeoutMs: 300, coldTimeoutMs: 20_000 } },
     );
     assert.equal(job.status, 'done', job.error ?? '');
     assert.equal(readFileSync(outputs[0], 'utf8'), 'Offlane\non this Mac\n');
+    // Its card said what it waited for, so it didn't look stuck, and the
+    // words went as the job ended.
+    assert.deepEqual(steps, [GETTING_READY]);
+    assert.equal(job.step, undefined);
   });
 
   test('why recognition failed is logged, and never shown', async (t) => {
