@@ -1362,7 +1362,7 @@ describe('the pictures a text document links to, with a fake worker', () => {
     const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
     assert.deepEqual(result.picturesLeftOut, {
       left: [
-        { name: 'gone.png', why: 'unreadable' },
+        { name: 'gone.png', why: 'missing' },
         { name: 'far.png', why: 'outside' },
         { name: 'near.png', why: 'outside' },
         { name: 'key.png', why: 'hidden' },
@@ -1397,7 +1397,7 @@ describe('the pictures a text document links to, with a fake worker', () => {
     const { engine } = finding(['gone\u202Egnp.exe\u2028.png']);
     const result = await engine.convert(input, path.join(dir, 'Notes.docx'));
     assert.deepEqual(result.picturesLeftOut?.left, [
-      { name: 'gonegnp.exe.png', why: 'unreadable' },
+      { name: 'gonegnp.exe.png', why: 'missing' },
     ]);
     engine.stop();
   });
@@ -1897,7 +1897,7 @@ describe('the real document converter', { skip: realSkip }, () => {
       pictures: null,
       picturesLeftOut: {
         left: [
-          { name: 'gone.png', why: 'unreadable' },
+          { name: 'gone.png', why: 'missing' },
           { name: 'far.png', why: 'outside' },
         ],
         web: false,
@@ -1987,7 +1987,7 @@ describe('the real document converter', { skip: realSkip }, () => {
     const out = path.join(dir, 'Readme.docx');
     const result = await engine.convert(input, out);
     assert.deepEqual(result.picturesLeftOut?.left, [
-      { name: 'gone.png', why: 'unreadable' },
+      { name: 'gone.png', why: 'missing' },
     ]);
     sameBytes(await zipped(out, 'word/media/'), [small, big]);
   });
