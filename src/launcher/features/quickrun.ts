@@ -1111,23 +1111,22 @@ export class QuickRuns {
       await this.trashOwned(batch.owned);
       await this.trashEmptied(batch.folders);
     }
+    // What is left is what is still there and wasn't moved: a file the
+    // person put in the Trash or deleted since isn't left, and isn't said.
     // The one file left is named, as the person knows it.
     const leftFiles = [...new Set(batch.outputs)].filter(
-      (file) => !gone.has(file),
+      (file) => !gone.has(file) && now.get(file) !== null,
     );
+    const left = leftFiles.length;
     const name =
-      leftFiles.length === 1
-        ? displayName(path.basename(leftFiles[0]))
-        : undefined;
+      left === 1 ? displayName(path.basename(leftFiles[0])) : undefined;
     // Nothing could go (its files are being run on, say): it stays, to be
     // undone later.
     if (moved === 0) {
       batch.undone = false;
-      const left = batch.outputs.length;
       return { said: undoNote(0, left, name), left };
     }
     this.drop(batch);
-    const left = batch.outputs.length - moved;
     this.tell({ kind: 'undone', id: batch.id, moved, left });
     return { said: undoNote(moved, left, name), left };
   }

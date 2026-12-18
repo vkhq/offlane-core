@@ -147,6 +147,15 @@ describe('Undo', () => {
     assert.deepEqual(trashed, ['/out/b-muted.mov']);
   });
 
+  test('a file already gone isn’t said to have been left', async () => {
+    const { quick, trashed, run, files } = undoable();
+    run(['/in/a.mov', '/in/b.mov'], 0);
+    // The person put one in the Trash themselves.
+    files.delete('/out/a-muted.mov');
+    assert.equal(await quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/b-muted.mov']);
+  });
+
   test('its row, for its ten minutes, from ⌘K', async () => {
     const { quick, trashed, run, clock } = undoable();
     const id = run(['/in/a.mov'], 0);
