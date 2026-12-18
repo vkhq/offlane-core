@@ -11,7 +11,7 @@ import { after, describe, test } from 'node:test';
 
 import { FOLDER_REFUSALS } from '../../../shared/folder/api';
 import {
-  type StillNeededItem,
+  type StillNeededGathered,
   stillNeeded,
 } from '../../../shared/folder/stillNeeded';
 import { OfflaneFolderService } from '../../../src/folder/service';
@@ -26,7 +26,7 @@ const items = stillNeeded({
   })),
 });
 
-function serviceWith(list?: () => Promise<StillNeededItem[]>) {
+function serviceWith(list?: () => Promise<StillNeededGathered>) {
   const notes = path.join(root, `notes-${Math.random().toString(36).slice(2)}`);
   const service = new OfflaneFolderService({
     notes,
@@ -48,7 +48,7 @@ describe('what this Mac still needs, from the folder’s service', () => {
     let asked = 0;
     const { service, notes } = serviceWith(async () => {
       asked += 1;
-      return items;
+      return { items };
     });
     const first = await service.stillNeeded();
     assert.equal(first.items.length, 50);
@@ -67,7 +67,7 @@ describe('what this Mac still needs, from the folder’s service', () => {
 
   test('what was done drops off the next ask', async () => {
     let left = items.slice(0, 3);
-    const { service } = serviceWith(async () => left);
+    const { service } = serviceWith(async () => ({ items: left }));
     assert.equal((await service.stillNeeded()).total, 3);
     left = left.slice(1);
     assert.deepEqual((await service.stillNeeded()).items, left);
@@ -86,8 +86,23 @@ describe('what this Mac still needs, from the folder’s service', () => {
     });
   });
 
+  test('the scripts left off are on every page, and only where there are some', async () => {
+    const { service } = serviceWith(async () => ({
+      items,
+      scriptsOff: ['tidy.sh', 'hello.py'],
+    }));
+    const first = await service.stillNeeded();
+    const second = await service.stillNeeded(first.next, 100);
+    assert.deepEqual(first.scriptsOff, ['hello.py', 'tidy.sh']);
+    assert.deepEqual(second.scriptsOff, ['hello.py', 'tidy.sh']);
+    const none = await serviceWith(async () => ({
+      items,
+    })).service.stillNeeded();
+    assert.equal('scriptsOff' in none, false);
+  });
+
   test('a cursor that isn’t sound starts afresh', async () => {
-    const { service } = serviceWith(async () => items);
+    const { service } = serviceWith(async () => ({ items }));
     const page = await service.stillNeeded('not a cursor', 10);
     assert.deepEqual(page.items, items.slice(0, 10));
   });

@@ -19,7 +19,7 @@ import {
   mayLookFor,
   type RuleFact,
   type StillNeededFacts,
-  type StillNeededItem,
+  type StillNeededGathered,
   stillNeeded,
   type ToolkitFact,
 } from '../../shared/folder/stillNeeded';
@@ -136,7 +136,7 @@ function toolkitsOf(
  */
 export async function gatherStillNeeded(
   deps: StillNeededDeps,
-): Promise<StillNeededItem[]> {
+): Promise<StillNeededGathered> {
   const log = (line: string) => {
     try {
       deps.log?.(line);
@@ -235,5 +235,5 @@ export async function gatherStillNeeded(
       foldersHere: rulesHere.get(rule.id) ?? true,
     }));
   }
-  return stillNeeded(facts);
+  return { items: stillNeeded(facts) };
 }

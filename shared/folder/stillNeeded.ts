@@ -91,6 +91,19 @@ export interface StillNeededPage {
   total: number;
   /** Given for the next page, while there is one. */
   next?: string;
+  /** The scripts the Offlane folder in use holds that stay off on this Mac
+   *  because Script Commands are off here, by their files' names, sorted:
+   *  no path and nothing they hold. The same on every page; left out where
+   *  there are none, or Script Commands are on. Turning Script Commands on
+   *  is the person's own choice, so none of them has a button. */
+  scriptsOff?: string[];
+}
+
+/** The whole list as it is gathered, before it is cut into pages. */
+export interface StillNeededGathered {
+  items: StillNeededItem[];
+  /** As `StillNeededPage.scriptsOff`; never empty. */
+  scriptsOff?: string[];
 }
 
 /** The most items on one page, and the number given when none is asked. */
@@ -435,6 +448,23 @@ export function stillNeeded(facts: StillNeededFacts): StillNeededItem[] {
   return all;
 }
 
+/**
+ * The names of the scripts left off, as they are given: each as one line,
+ * each once, in order, at most `MAX_OF_A_KIND`. Null where none is left,
+ * as the answer leaves its field out then.
+ */
+export function scriptsOffNames(names: readonly unknown[]): string[] | null {
+  const plain = new Set<string>();
+  for (const name of names) {
+    const one = plainName(name, '');
+    if (one !== '') plain.add(one);
+  }
+  if (plain.size === 0) return null;
+  return [...plain]
+    .sort((a, b) => a.localeCompare(b, 'en-GB') || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, MAX_OF_A_KIND);
+}
+
 /** Where a page starts, read from a cursor as untrusted; null where it
  *  isn't one this gave. */
 export function readStillNeededCursor(cursor: unknown): number | null {
@@ -443,12 +473,15 @@ export function readStillNeededCursor(cursor: unknown): number | null {
   return Number(cursor);
 }
 
-/** One page of the list, from `start`, at most `limit` long. */
+/** One page of the list, from `start`, at most `limit` long, with the
+ *  scripts left off on every page. */
 export function stillNeededPage(
   items: readonly StillNeededItem[],
   start: number,
   limit: number = STILL_NEEDED_PAGE,
+  scriptsLeftOff: readonly unknown[] = [],
 ): StillNeededPage {
+  const scriptsOff = scriptsOffNames(scriptsLeftOff);
   const size = Math.max(1, Math.min(MAX_STILL_NEEDED_PAGE, Math.floor(limit)));
   const from = Math.max(0, Math.min(items.length, start));
   const page = items.slice(from, from + size);
@@ -457,5 +490,6 @@ export function stillNeededPage(
     items: page,
     total: items.length,
     ...(end < items.length ? { next: String(end) } : {}),
+    ...(scriptsOff ? { scriptsOff } : {}),
   };
 }

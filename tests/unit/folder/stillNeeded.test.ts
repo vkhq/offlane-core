@@ -11,6 +11,7 @@ import {
   namesWords,
   plainName,
   readStillNeededCursor,
+  scriptsOffNames,
   STILL_NEEDED_KINDS,
   type StillNeededFacts,
   stillNeeded,
@@ -337,10 +338,47 @@ describe('what this Mac still needs', () => {
       items: [],
       total: items.length,
     });
+    // No scripts left off: the field is left out.
+    assert.equal('scriptsOff' in stillNeededPage(items, 0, 2, []), false);
     assert.equal(readStillNeededCursor(undefined), 0);
     assert.equal(readStillNeededCursor('12'), 12);
     for (const bad of ['', '-1', '1.5', 'x', '1234567', 3, null, {}]) {
       assert.equal(readStillNeededCursor(bad), null, String(bad));
     }
+  });
+});
+
+describe('the scripts left off, on each page', () => {
+  test('each once, as one line, sorted, and the same on every page', () => {
+    const items = stillNeeded(everything);
+    const names = [
+      'zeta.sh',
+      'alpha.sh',
+      'alpha.sh',
+      'line\nbreak.sh',
+      '\u202ehidden.sh',
+      '',
+      '   ',
+      42,
+      null,
+    ];
+    const first = stillNeededPage(items, 0, 1, names);
+    const last = stillNeededPage(items, items.length - 1, 1, names);
+    const want = ['alpha.sh', 'hidden.sh', 'line break.sh', 'zeta.sh'];
+    assert.deepEqual(first.scriptsOff, want);
+    assert.deepEqual(last.scriptsOff, want);
+    assert.deepEqual(scriptsOffNames(['', 7]), null);
+  });
+
+  test('cut to the most of a kind, a long name cut short', () => {
+    const many = Array.from(
+      { length: 2_000 },
+      (_, i) => `s${String(i).padStart(4, '0')}.sh`,
+    );
+    const names = scriptsOffNames(many)!;
+    assert.equal(names.length, MAX_OF_A_KIND);
+    assert.equal(names[0], 's0000.sh');
+    const long = scriptsOffNames(['x'.repeat(1_000)])!;
+    assert.ok(long[0]!.length <= 200);
   });
 });

@@ -68,7 +68,7 @@ import {
 } from '../../shared/folder/opening';
 import {
   readStillNeededCursor,
-  type StillNeededItem,
+  type StillNeededGathered,
   type StillNeededPage,
   stillNeededPage,
 } from '../../shared/folder/stillNeeded';
@@ -165,8 +165,9 @@ export interface FolderServiceDeps {
   /** scrypt's cost for the password; for tests, which have no time for
    *  the real one. */
   keyCost?: number;
-  /** What this Mac still needs, worked out afresh (./stillNeeded.ts). */
-  stillNeeded?: () => Promise<StillNeededItem[]>;
+  /** What this Mac still needs, worked out afresh (./stillNeeded.ts),
+   *  with the scripts the folder holds that stay off here. */
+  stillNeeded?: () => Promise<StillNeededGathered>;
   log?: (line: string) => void;
 }
 
@@ -623,13 +624,13 @@ export class OfflaneFolderService {
   async stillNeeded(cursor?: string, limit?: number): Promise<StillNeededPage> {
     // The method checks the cursor; one that isn't sound starts afresh.
     const start = readStillNeededCursor(cursor) ?? 0;
-    let items: StillNeededItem[] = [];
+    let gathered: StillNeededGathered = { items: [] };
     try {
-      items = (await this.#deps.stillNeeded?.()) ?? [];
+      gathered = (await this.#deps.stillNeeded?.()) ?? gathered;
     } catch {
       throw refused(FOLDER_REFUSALS.notNow);
     }
-    return stillNeededPage(items, start, limit);
+    return stillNeededPage(gathered.items, start, limit, gathered.scriptsOff);
   }
 
   /** Try Again: makes again an update of the folder that failed, or whose

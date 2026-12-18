@@ -193,7 +193,7 @@ const requires = (toolId: string) =>
 
 describe('gathering what this Mac still needs', () => {
   test('from every part, with the folders looked for here', async () => {
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       toolkits: () => [
         status('media'),
         status('pdf'),
@@ -232,7 +232,7 @@ describe('gathering what this Mac still needs', () => {
 
   test('a part that fails leaves its kind out, and the rest is listed', async () => {
     const lines: string[] = [];
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       toolkits: () => {
         throw new Error('toolkits at /Users/someone');
       },
@@ -271,8 +271,10 @@ describe('gathering what this Mac still needs', () => {
   });
 
   test('no launcher, and no parts at all, list nothing of theirs', async () => {
-    assert.deepEqual(await gatherStillNeeded({}), []);
-    assert.deepEqual(await gatherStillNeeded({ launcher: () => null }), []);
+    assert.deepEqual(await gatherStillNeeded({}), { items: [] });
+    assert.deepEqual(await gatherStillNeeded({ launcher: () => null }), {
+      items: [],
+    });
   });
 
   test('a missing app isn’t said while the installed apps aren’t known', async () => {
@@ -299,7 +301,7 @@ describe('gathering what this Mac still needs', () => {
     const file = path.join(root, 'a-file');
     writeFileSync(file, '');
     const looked: string[] = [];
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       launcher: () =>
         launcherStillNeeded(
           launcherParts({
@@ -340,7 +342,7 @@ describe('gathering what this Mac still needs', () => {
   });
 
   test('a folder the disk can’t answer for is said not to be here', async () => {
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       isThere: async () => {
         throw new Error('EACCES');
       },
@@ -365,7 +367,7 @@ describe('gathering what this Mac still needs', () => {
     const many = Array.from({ length: 10_000 }, (_, i) =>
       link(`q${i}`, { template: path.join(gone, String(i)) }),
     );
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       isThere: async () => {
         asked += 1;
         return false;
@@ -412,7 +414,7 @@ describe('gathering what this Mac still needs', () => {
       assert.equal(mayLookFor(file), true, file);
     }
     const looked: string[] = [];
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       isThere: async (where) => {
         looked.push(where);
         return false;
@@ -437,7 +439,7 @@ describe('gathering what this Mac still needs', () => {
   test('a disk that stops answering isn’t waited for', async () => {
     let looks = 0;
     const started = Date.now();
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       lookMs: 20,
       isThere: (where) => {
         looks += 1;
@@ -469,7 +471,7 @@ describe('gathering what this Mac still needs', () => {
 
   test('a rule whose folder is gone isn’t offered to turn on, however many other folders are missing', async () => {
     const lost = 'e'.repeat(32);
-    const items = await gatherStillNeeded({
+    const { items } = await gatherStillNeeded({
       launcher: () =>
         launcherStillNeeded(
           launcherParts({
