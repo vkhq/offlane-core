@@ -932,6 +932,34 @@ describe('what the files need first', () => {
     assert.equal(leadRows(blocked, [pdf], launchOf), blocked);
   });
 
+  test('takes the start from what was done last, which is left in place', () => {
+    const rows = [row('other', { last: true }), row('first')];
+    const led = leadRows(rows, [pdf], launchOf);
+    assert.deepEqual(
+      led.map(({ id, last }) => [id, last]),
+      [
+        ['held:h1:first', undefined],
+        ['held:h1:other', undefined],
+      ],
+    );
+    // Already first, what was done last is still let go of.
+    const first = [row('first'), row('other', { last: true })];
+    assert.equal(leadRows(first, [pdf], launchOf)[1].last, undefined);
+    // Done last itself, it stays marked.
+    const again = [row('first', { last: true }), row('other')];
+    assert.equal(leadRows(again, [pdf], launchOf), again);
+    // With nothing leading, nothing changes.
+    const video = [row('other', { last: true }), row('first')];
+    const held = [file('b.mov', 'video')];
+    assert.equal(leadRows(video, held, launchOf), video);
+  });
+
+  test('of several kinds, one for one kind leaves what was done last to all', () => {
+    const rows = [row('other', { last: true }), row('first@pdf')];
+    const led = leadRows(rows, [pdf, file('b.mov', 'video')], launchOf);
+    assert.equal(led.find(({ id }) => id === 'held:h1:other')?.last, true);
+  });
+
   test('of several kinds, a row for one kind asks it of those files alone', () => {
     const rows = [row('other'), row('first@pdf')];
     const led = leadRows(rows, [pdf, file('b.mov', 'video')], launchOf);

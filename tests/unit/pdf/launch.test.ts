@@ -821,6 +821,36 @@ describe('the rows for a PDF held', () => {
     assert.equal(held.state()?.rows, after);
   });
 
+  test('held, a scan starts on Extract Text, not on what was done last', () => {
+    let tell: ((found: Described) => void) | undefined;
+    const held = new Held({
+      toolsFor: (kinds) => toolsForKinds(kinds, ready, [], {}, 0),
+      launchOf,
+      lastFor: () => 'compress-pdf',
+      push: () => {},
+      newId: () => 'h1',
+      look: (_files, _signal, told) => {
+        tell = told;
+      },
+    });
+    held.hold(['/a/Scan.pdf'], 'finder');
+    const marked = (rows: readonly HeldRow[] = []) =>
+      rows.filter((row) => row.last).map(({ toolId }) => toolId);
+    // Before the scan is learnt, what was done last is selected.
+    assert.deepEqual(marked(held.state()?.rows), ['compress-pdf']);
+    tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
+    const after = held.state()?.rows ?? [];
+    assert.equal(after[0]?.toolId, 'extract-text');
+    assert.deepEqual(marked(after), []);
+    // Compress PDF is still offered, and still runs.
+    const compress = after.find(({ toolId }) => toolId === 'compress-pdf');
+    assert.equal(compress?.blocked, undefined);
+    // A PDF with text keeps what was done last selected.
+    held.hold(['/a/Text.pdf'], 'finder');
+    tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: false })] });
+    assert.deepEqual(marked(held.state()?.rows), ['compress-pdf']);
+  });
+
   test('of a PDF that opens are offered to run at once from a search', () => {
     const pdfReady = ready.filter(({ accepts }) => accepts.includes('pdf'));
     const found = quickActions(pdfReady, launchOf, [

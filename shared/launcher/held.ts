@@ -93,7 +93,8 @@ export interface HeldRow {
   /** Shown only once something is typed: there are more rows than fit. */
   typed?: true;
   /** What was done last to a file of this kind: selected to begin with.
-   *  Never on a row refused for these files. */
+   *  Never on a row refused for these files, nor on any other once a row
+   *  the files need first leads (a scan's Extract Text, see leadRows). */
   last?: true;
   /** For a folder held: holds instead the files inside of this kind, or
    *  (`all`) every file inside it and its subfolders. */

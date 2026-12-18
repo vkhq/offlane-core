@@ -624,7 +624,9 @@ function dimEach(
  *
  * The one move made to rows already shown: what tells it (a scan) is
  * learnt only after they are, and until it is done nothing else offered
- * for the files can help.
+ * for the files can help. So where one leads for all the files, no other
+ * row is selected to begin with, even if it was done last: the first row
+ * that can run is.
  */
 export function leadRows(
   rows: readonly HeldRow[],
@@ -645,6 +647,14 @@ export function leadRows(
     const { typed: _typed, ...rest } = row;
     return rest;
   };
+  // One for the files of one kind, of several, leaves what was done last
+  // to them all where it was: it still helps the others.
+  const forAll = leading.some((row) => heldKindOf(row.id) === null);
+  const unmarked = (row: HeldRow): HeldRow => {
+    if (!forAll || !row.last) return row;
+    const { last: _last, ...rest } = row;
+    return rest;
+  };
   const placed = new Set<HeldRow['section']>();
   const out: HeldRow[] = [];
   for (const row of rows) {
@@ -654,7 +664,7 @@ export function leadRows(
         ...leading.filter(({ section }) => section === row.section).map(shown),
       );
     }
-    if (!leading.includes(row)) out.push(row);
+    if (!leading.includes(row)) out.push(unmarked(row));
   }
   return out.every((row, at) => row === rows[at]) ? rows : out;
 }
