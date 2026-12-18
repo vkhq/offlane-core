@@ -211,8 +211,10 @@ export function stateAtStart(found: FolderFound): FolderState {
 
 /** Whether what is private can be saved: the folder's key is on this Mac,
  *  the folder has no password yet, or it has one this Mac hasn't been
- *  given. */
-export type PrivateState = 'saved' | 'no-password' | 'locked';
+ *  given. `unknown` until the folder's own file has been read, which a
+ *  folder just chosen may not be yet: an older core said `no-password`
+ *  then, and an app that doesn't know `unknown` leaves what it showed. */
+export type PrivateState = 'saved' | 'no-password' | 'locked' | 'unknown';
 
 /** What to say of each. */
 export const PRIVATE_WORDS: Readonly<Record<PrivateState, string>> = {
@@ -221,6 +223,8 @@ export const PRIVATE_WORDS: Readonly<Record<PrivateState, string>> = {
     'Snippets, notes, recipes, signatures and History aren’t saved to the folder until you set a password.',
   locked:
     'Type your Offlane folder’s password on this Mac to save what’s private.',
+  unknown:
+    'Offlane is still checking whether your Offlane folder has a password.',
 };
 
 // ---- The folder's own file

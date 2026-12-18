@@ -38,7 +38,11 @@ import {
   FORGOTTEN_PASSWORD_NOTE,
 } from '../../../shared/folder/password';
 import { PICK_REFUSALS, within } from '../../../shared/folder/pick';
-import { KEY_LOCK, USED_BY } from '../../../shared/folder/saving';
+import {
+  KEY_LOCK,
+  PRIVATE_WORDS,
+  USED_BY,
+} from '../../../shared/folder/saving';
 import {
   catchUp,
   copyFolder,
@@ -335,7 +339,14 @@ describe('the Offlane folder’s service', () => {
   test('a new folder is made, used, compared and kept in mind', async () => {
     quicklinks.items.set('q1', { value: { title: 'Mail' }, changed: 5 });
     const { service } = made();
-    const root = await chooseNew(service);
+    const root = path.join(home, 'Offlane');
+    const chosen = await service.choose(root, 'make');
+    assert.ok(chosen.done);
+    // Answered before the folder is read: whether it has a password isn't
+    // known yet, and is never said to be none.
+    assert.equal(chosen.view.private, 'unknown');
+    assert.equal(chosen.view.privateWords, PRIVATE_WORDS.unknown);
+    await settled();
     const view = service.view();
     assert.equal(view.path, root);
     assert.equal(view.state, 'ready');
@@ -474,6 +485,8 @@ describe('the Offlane folder’s service', () => {
     await again.service.start();
     await settled();
     assert.equal(again.service.view().state, 'elsewhere');
+    // Its own file isn't read for this Mac yet, so its password isn't known.
+    assert.equal(again.service.view().private, 'unknown');
     await again.service.saveNow();
     assert.equal(
       await exists(path.join(root, 'support', 'quicklinks', 'q2.json')),

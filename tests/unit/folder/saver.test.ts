@@ -925,6 +925,8 @@ describe('what is private', () => {
     snippets.put('ab12', 'a secret');
     links.put('cd34', 'Readable');
     const { saver } = make([snippets, links]);
+    // Not known before the folder is read: never said to have none.
+    assert.equal(saver.status().private, 'unknown');
     await saver.start();
     assert.equal(saver.status().private, 'no-password');
     assert.equal(saver.status().state, 'ready');

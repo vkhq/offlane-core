@@ -21,7 +21,9 @@ export interface FolderView {
   state: FolderState;
   /** What to say of `state`. */
   words: string;
-  /** Whether what is private is saved. */
+  /** Whether what is private is saved: `unknown` while the folder hasn't
+   *  been read yet, as just after it is chosen, which an older core told as
+   *  `no-password`. */
   private: PrivateState;
   /** What to say of `private`. */
   privateWords: string;

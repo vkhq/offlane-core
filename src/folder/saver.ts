@@ -517,7 +517,9 @@ export class FolderSaver {
   readonly #listeners = new Set<(status: FolderStatus) => void>();
 
   #state: FolderState = 'none';
-  #private: PrivateState = 'no-password';
+  /** Not known until the folder's own file is read: a folder that isn't
+   *  read yet is never said to have no password. */
+  #private: PrivateState = 'unknown';
   #savedAt: number | null = null;
   #folder: FolderFile | null = null;
   /** What the version file said at the last look that read it. */
