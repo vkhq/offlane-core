@@ -230,9 +230,10 @@ export const GETTING_READY = 'Getting text recognition ready…';
 export const GETTING_READY_MS = 1000;
 
 /**
- * Says on the run's card that recognition is getting ready, if it hasn't
- * told of any progress within GETTING_READY_MS. `stop` takes the words
- * away again: once progress moves, or recognition has ended either way.
+ * Says on the run's card that recognition is getting ready, if its
+ * progress hasn't moved past 0 within GETTING_READY_MS. `stop` takes the
+ * words away again: once progress moves, or recognition has ended either
+ * way.
  */
 function readyWords(context: Context): () => void {
   let said = false;
@@ -316,7 +317,9 @@ async function recognizePages(
             signal,
             (fraction) => {
               if (fraction === null) return;
-              ready();
+              // The helper tells 0 before it reads its first picture, and
+              // only then gets ready: progress has moved once past it.
+              if (fraction > 0) ready();
               step(0.5 + fraction / 2);
             },
             (code) => pdfRecognitionProblem(code, name),
@@ -590,7 +593,8 @@ export default defineHandler({
           values,
           context.signal,
           (fraction) => {
-            if (fraction !== null) ready();
+            // As for a PDF's pages: 0 is told before it gets ready.
+            if (fraction !== null && fraction > 0) ready();
             context.progress(fraction === null ? null : fraction * 95);
           },
           (code) => recognitionProblem(code, name),

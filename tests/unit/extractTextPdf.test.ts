@@ -780,6 +780,30 @@ describe('Extract Text, run on a PDF', () => {
     assert.equal(job.step, undefined);
   });
 
+  test('a first recognition that has only said it is starting is getting ready', async () => {
+    // macOS's helper tells 0 before it reads its first picture, then loads
+    // its models: 0 isn't progress moving, so the card still says why it
+    // waits.
+    const { input, save, log } = setup(
+      await made.scan(1, made.sizes.poster, 72),
+    );
+    const { job, steps } = await extract(
+      input,
+      save,
+      log,
+      {},
+      {
+        FAKE_HELPER_FIRST_MARK: `${log}.first`,
+        FAKE_HELPER_FIRST_FRACTION: '0',
+        FAKE_HELPER_FIRST_SLOW_MS: String(GETTING_READY_MS + 2500),
+      },
+      { helper: { timeoutMs: 300, coldTimeoutMs: 20_000 } },
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(steps, [GETTING_READY]);
+    assert.equal(job.step, undefined);
+  });
+
   test('why recognition failed is logged, and never shown', async (t) => {
     const warned = t.mock.method(console, 'warn', () => {});
     const { input, save, log } = setup(
