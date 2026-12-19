@@ -105,7 +105,11 @@ const options = {
 } as unknown as Options;
 
 /** The feature, over a queue whose jobs end when told to. */
-function setup({ open = false, saves = true } = {}) {
+function setup({
+  open = false,
+  saves = true,
+  launch = mute,
+}: { open?: boolean; saves?: boolean; launch?: Launch } = {}) {
   const events = new EventEmitter();
   const asked: unknown[] = [];
   const cancelled: string[] = [];
@@ -153,7 +157,7 @@ function setup({ open = false, saves = true } = {}) {
   const quick = new QuickRuns({
     queue,
     ready: (toolId) => toolId === 'mute-video',
-    launchOf,
+    launchOf: (toolId) => (toolId === 'mute-video' ? launch : undefined),
     visible: () => state.open,
     changed: () => void (state.changes += 1),
     notify: ({ title, body, outputs }) => notes.push({ title, body, outputs }),
@@ -312,6 +316,44 @@ describe('running', () => {
     assert.deepEqual(
       [job.state, job.title, job.detail],
       ['failed', 'Mute failed', 'clip.mov: No video.'],
+    );
+  });
+
+  test('a failure that names its file says the name once', () => {
+    const { quick, end } = setup({ open: true });
+    quick.start({ toolId: 'mute-video', paths: ['/v/scan.png'] });
+    end('0', { status: 'failed', error: 'No text was found in scan.png.' });
+    assert.equal(quick.list()[0].detail, 'No text was found in scan.png.');
+    // Named at the start of its words too.
+    const start = setup({ open: true });
+    start.quick.start({ toolId: 'mute-video', paths: ['/v/scan.png'] });
+    start.end('0', {
+      status: 'failed',
+      error: 'scan.png can’t be read as a picture.',
+    });
+    assert.equal(
+      start.quick.list()[0].detail,
+      'scan.png can’t be read as a picture.',
+    );
+    // Only the whole name names it: one inside another doesn't.
+    const inside = setup({ open: true });
+    inside.quick.start({ toolId: 'mute-video', paths: ['/v/a.png'] });
+    inside.end('0', { status: 'failed', error: 'No text in data.png.' });
+    assert.equal(inside.quick.list()[0].detail, 'a.png: No text in data.png.');
+    // Among several, the first failure is said the same way.
+    const several = setup({ open: true });
+    several.quick.start({
+      toolId: 'mute-video',
+      paths: ['/v/a.png', '/v/b.png'],
+    });
+    several.end('0', {
+      status: 'failed',
+      error: 'No text was found in a.png.',
+    });
+    several.end('1', { status: 'done' });
+    assert.equal(
+      several.quick.list()[0].detail,
+      '1 failed. No text was found in a.png.',
     );
   });
 
@@ -947,6 +989,49 @@ describe('a run that saved nothing', () => {
     assert.equal(row.subtitle, note);
     assert.equal(row.label, FINISHED_LABELS.nothing);
     assert.notEqual(row.label, FINISHED_LABELS.failed);
+  });
+
+  // Compress, as Compress PDF's launch says it.
+  const compress: Launch = {
+    kind: 'instant',
+    action: 'Compress',
+    words: { doing: 'Compressing', done: 'Compressed' },
+  };
+
+  test('compressed to no smaller, its title says so, not that it was compressed', () => {
+    const { quick, end, notes } = setup({ saves: false, launch: compress });
+    quick.start({ toolId: 'mute-video', paths: ['/p/tiny.pdf'] });
+    end('0', { status: 'done', note });
+    assert.deepEqual(notes, [
+      {
+        title: 'tiny.pdf: already as small as it gets',
+        body: note,
+        outputs: [],
+      },
+    ]);
+    const [shown] = quick.list();
+    assert.equal(shown.title, 'tiny.pdf: already as small as it gets');
+    assert.equal(shown.detail, note);
+
+    const several = setup({ saves: false, launch: compress });
+    several.quick.start({
+      toolId: 'mute-video',
+      paths: ['/p/a.pdf', '/p/b.pdf'],
+    });
+    several.end('0', { status: 'done', note });
+    several.end('1', { status: 'done', note });
+    assert.equal(
+      several.notes[0].title,
+      '2 files: already as small as they get',
+    );
+  });
+
+  test('compressed smaller, it is still "Compressed"', () => {
+    const { quick, end, notes } = setup({ launch: compress });
+    quick.start({ toolId: 'mute-video', paths: ['/p/big.pdf'] });
+    end('0', { status: 'done' });
+    assert.equal(notes[0].title, 'Compressed big.pdf');
+    assert.equal(quick.list()[0].title, 'Compressed big.pdf');
   });
 
   test('its notification has nothing to show in Finder', () => {

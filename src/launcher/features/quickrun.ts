@@ -1419,14 +1419,22 @@ function showEnded(batch: Batch): Shown {
     saved: batch.saved,
     smaller: action === 'Compress',
   });
+  // A file made no smaller is saved as nothing: its title says so, not
+  // that it was compressed.
+  const unchanged =
+    action === 'Compress' && failed === 0 && batch.outputs.length === 0;
   const title =
     worked === 0
       ? `${action} failed`
-      : ended.length === 1
-        ? `${words.done} ${ended[0].input}`
-        : failed > 0
-          ? `${words.done} ${filesOf(worked)}, ${failed} failed`
-          : `${words.done} ${filesOf(worked)}`;
+      : unchanged
+        ? ended.length === 1
+          ? `${ended[0].input}: already as small as it gets`
+          : `${filesOf(worked)}: already as small as they get`
+        : ended.length === 1
+          ? `${words.done} ${ended[0].input}`
+          : failed > 0
+            ? `${words.done} ${filesOf(worked)}, ${failed} failed`
+            : `${words.done} ${filesOf(worked)}`;
   return { title, detail, state, progress: null };
 }
 
@@ -1452,8 +1460,7 @@ export function endedDetail({ jobs, outputs, saved, smaller }: RunEnd): {
   const failed = jobs.filter(({ status }) => status === 'failed');
   const worked = jobs.length - failed.length;
   const [first] = failed;
-  const why =
-    first && `${first.input}: ${first.error ?? 'Something went wrong.'}`;
+  const why = first && failedSaid(first.input, first.error);
   if (worked === 0) {
     return {
       state: 'failed',
@@ -1523,6 +1530,20 @@ export function endedDetail({ jobs, outputs, saved, smaller }: RunEnd): {
     // first, as a failure's name can be long.
     detail: away ? withLine(away, said) : said,
   };
+}
+
+/**
+ * What is said of a file whose run failed: its error after its name, or
+ * its error alone where that names the file already ("No text was found
+ * in scan.png."), so the name isn't said twice.
+ */
+function failedSaid(input: string, error: string | undefined): string {
+  const said = error ?? 'Something went wrong.';
+  // The name as a word of its own: "a.png" isn't named by "data.png".
+  const named = new RegExp(
+    `(^|[\\s‘“"(])${input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[\\s.,:;!?’”")])`,
+  );
+  return input && named.test(said) ? said : `${input}: ${said}`;
 }
 
 /** `detail` with `line` under it, if there is one: part of the same text,
