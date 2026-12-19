@@ -1026,6 +1026,24 @@ describe('a run that saved nothing', () => {
     );
   });
 
+  test('compressed to no smaller beside a failure, its title says so too', () => {
+    const { quick, end, notes } = setup({ saves: false, launch: compress });
+    quick.start({
+      toolId: 'mute-video',
+      paths: ['/p/tiny.pdf', '/p/broken.pdf'],
+    });
+    end('0', { status: 'done', note });
+    end('1', { status: 'failed', error: 'This PDF is damaged.' });
+    assert.equal(
+      notes[0].title,
+      '1 file: already as small as it gets, 1 failed',
+    );
+    assert.equal(
+      quick.list()[0].title,
+      '1 file: already as small as it gets, 1 failed',
+    );
+  });
+
   test('compressed smaller, it is still "Compressed"', () => {
     const { quick, end, notes } = setup({ launch: compress });
     quick.start({ toolId: 'mute-video', paths: ['/p/big.pdf'] });

@@ -1420,16 +1420,18 @@ function showEnded(batch: Batch): Shown {
     smaller: action === 'Compress',
   });
   // A file made no smaller is saved as nothing: its title says so, not
-  // that it was compressed.
-  const unchanged =
-    action === 'Compress' && failed === 0 && batch.outputs.length === 0;
+  // that it was compressed, whether or not others failed beside it.
+  const unchanged = action === 'Compress' && batch.outputs.length === 0;
+  const asSmall = `already as small as ${worked === 1 ? 'it gets' : 'they get'}`;
   const title =
     worked === 0
       ? `${action} failed`
       : unchanged
         ? ended.length === 1
-          ? `${ended[0].input}: already as small as it gets`
-          : `${filesOf(worked)}: already as small as they get`
+          ? `${ended[0].input}: ${asSmall}`
+          : failed > 0
+            ? `${filesOf(worked)}: ${asSmall}, ${failed} failed`
+            : `${filesOf(worked)}: ${asSmall}`
         : ended.length === 1
           ? `${words.done} ${ended[0].input}`
           : failed > 0
