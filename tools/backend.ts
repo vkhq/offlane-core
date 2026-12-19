@@ -951,6 +951,7 @@ export { turnOf, widthOf, type ImageOp } from '../src/images/plan';
 // (src/engines): a handler names the work, never a program.
 export {
   EngineError,
+  engineHasAnswered,
   engineOffersFor,
   firstEngineFor,
   runEngine,

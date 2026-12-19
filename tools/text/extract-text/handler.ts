@@ -31,6 +31,7 @@ import {
   type HandlerContext,
   HelperError,
   defineHandler,
+  engineHasAnswered,
   helperPaths,
   imageKindOf,
   imageRunner,
@@ -266,6 +267,12 @@ type Context = HandlerContext<OptionValues<typeof options>>;
  *  to count, which would otherwise look stuck. */
 export const GETTING_READY = 'Getting text recognition ready…';
 
+/** As GETTING_READY, until the engine chosen has recognized text once
+ *  since the core started: that wait is the long one, and saying it is
+ *  only the first tells the person it won't be there each time. No time is
+ *  named, as how long it takes differs from Mac to Mac. */
+export const GETTING_READY_FIRST = `${GETTING_READY} This takes longer the first time.`;
+
 /** How long recognition may go without word of its progress before the
  *  card says it is getting ready: one that is ready answers well within
  *  it, so the words don't flash past. */
@@ -273,15 +280,23 @@ export const GETTING_READY_MS = 1000;
 
 /**
  * Says on the run's card that recognition is getting ready, if its
- * progress hasn't moved past 0 within GETTING_READY_MS. `stop` takes the
- * words away again: once progress moves, or recognition has ended either
- * way.
+ * progress hasn't moved past 0 within GETTING_READY_MS, and that it takes
+ * longer the first time while the engine chosen hasn't recognized text
+ * yet. `stop` takes the words away again: once progress moves, or
+ * recognition has ended either way.
  */
 function readyWords(context: Context): () => void {
   let said = false;
   const timer = setTimeout(() => {
     said = true;
-    context.step?.(GETTING_READY);
+    // Asked as the words are said: another run may have got the engine
+    // ready since this one began.
+    const before = engineHasAnswered(
+      'text',
+      context.values.engine,
+      'recognize-text',
+    );
+    context.step?.(before ? GETTING_READY : GETTING_READY_FIRST);
   }, GETTING_READY_MS);
   timer.unref?.();
   return () => {

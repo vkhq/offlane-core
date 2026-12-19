@@ -24,7 +24,11 @@ import { after, afterEach, describe, test } from 'node:test';
 import sharp from 'sharp';
 
 import { Engines, setEngines } from '../../src/engines';
-import { type HelperDeps, HelperRunner } from '../../src/helper/run';
+import {
+  type HelperDeps,
+  type HelperRun,
+  HelperRunner,
+} from '../../src/helper/run';
 import {
   PAGES_COPY_LIMITED,
   PAGES_LOCKED,
@@ -65,6 +69,7 @@ import { layoutText } from '../../shared/text/layout';
 import { type ToolJob, defaultValues } from '../../shared/tools';
 import handler, {
   GETTING_READY,
+  GETTING_READY_FIRST,
   GETTING_READY_MS,
   pdfRecognitionProblem,
 } from '../../tools/text/extract-text/handler';
@@ -445,7 +450,13 @@ describe('Extract Text, run on a PDF', () => {
     {
       cancelOnJob = false,
       helper: helperDeps = {},
-    }: { cancelOnJob?: boolean; helper?: Partial<HelperDeps> } = {},
+      recognizedBefore = false,
+    }: {
+      cancelOnJob?: boolean;
+      helper?: Partial<HelperDeps>;
+      /** The engine has recognized text once already, as on a later run. */
+      recognizedBefore?: boolean;
+    } = {},
   ) {
     setPdfReader(
       new PdfReader({
@@ -459,11 +470,24 @@ describe('Extract Text, run on a PDF', () => {
       env: { FAKE_HELPER_LOG: log, ...env },
       ...helperDeps,
     });
+    // The earlier run's answer is made up here, so the fake helper's
+    // first request, the slow one, is still this run's.
+    let earlier = recognizedBefore;
     const engines = new Engines({
       tools: [{ id: 'extract-text', name: 'Extract Text', area: 'text' }],
       mac: () => mac,
-      run: (command, request, more) => helper.run(command, request, more),
+      run: ((command, request, more) =>
+        earlier
+          ? Promise.resolve({ pages: [] })
+          : helper.run(command, request, more)) as HelperRun,
     });
+    if (recognizedBefore) {
+      await engines.run('text', 'macos', {
+        command: 'recognize-text',
+        input: { images: [], languages: 'auto' },
+      });
+      earlier = false;
+    }
     setEngines(engines);
     const queue = new ToolQueue({
       handlers: new Map([['extract-text', handler as unknown as ToolHandler]]),
@@ -774,8 +798,37 @@ describe('Extract Text, run on a PDF', () => {
     );
     assert.equal(job.status, 'done', job.error ?? '');
     assert.equal(readFileSync(outputs[0], 'utf8'), 'Offlane\non this Mac\n');
-    // Its card said what it waited for, so it didn't look stuck, and the
-    // words went as the job ended.
+    // Its card said what it waited for, and that the wait is the first
+    // run's, so it didn't look stuck, and the words went as the job ended.
+    assert.deepEqual(steps, [GETTING_READY_FIRST]);
+    assert.equal(
+      GETTING_READY_FIRST,
+      'Getting text recognition ready… This takes longer the first time.',
+    );
+    assert.equal(job.step, undefined);
+  });
+
+  test('a later recognition that waits isn’t said to be the first', async () => {
+    // The engine has recognized text since the core started: a wait now
+    // (macOS has let its models go) is said, but not as the first time.
+    const { input, save, log } = setup(
+      await made.scan(1, made.sizes.poster, 72),
+    );
+    const { job, steps } = await extract(
+      input,
+      save,
+      log,
+      {},
+      {
+        FAKE_HELPER_FIRST_MARK: `${log}.first`,
+        FAKE_HELPER_FIRST_SLOW_MS: String(GETTING_READY_MS + 2500),
+      },
+      {
+        helper: { timeoutMs: 20_000 },
+        recognizedBefore: true,
+      },
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
     assert.deepEqual(steps, [GETTING_READY]);
     assert.equal(job.step, undefined);
   });
@@ -800,7 +853,7 @@ describe('Extract Text, run on a PDF', () => {
       { helper: { timeoutMs: 300, coldTimeoutMs: 20_000 } },
     );
     assert.equal(job.status, 'done', job.error ?? '');
-    assert.deepEqual(steps, [GETTING_READY]);
+    assert.deepEqual(steps, [GETTING_READY_FIRST]);
     assert.equal(job.step, undefined);
   });
 
