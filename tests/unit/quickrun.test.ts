@@ -31,7 +31,7 @@ import {
 } from '../../shared/launcher/quickJobs';
 import { namedFacts, quickActions } from '../../shared/launcher/heldRows';
 import type { Launch } from '../../shared/launcher/launch';
-import { SessionStore } from '../../src/storage/sessions';
+import { NOTHING_SAVED, SessionStore } from '../../src/storage/sessions';
 import {
   CLEARED_NOTE,
   SPLIT_NOTE,
@@ -1072,6 +1072,78 @@ describe('a run that saved nothing', () => {
       },
     );
     assert.equal(sessions.list().length, 1);
+  });
+
+  test('in History it says nothing was saved, once every run of it has', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'quick-none-'));
+    const sessions = new SessionStore(path.join(dir, 'sessions.db'));
+    after(() => {
+      sessions.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const tiny = path.join(dir, 'tiny.pdf');
+    const big = path.join(dir, 'big.pdf');
+    writeFileSync(tiny, 'x');
+    writeFileSync(big, 'x');
+    const deps = {
+      sessions,
+      preview: async () => ({ thumbnail: null, duration: null }),
+      aspectOf: () => null,
+      changed: () => {},
+    };
+    const record = (files: string[], ids: string[], session: string) =>
+      recordQuickRun(
+        {
+          toolId: 'compress-pdf',
+          files,
+          jobs: ids.map(
+            (id) =>
+              ({ id, status: 'running', outputs: [] }) as unknown as ToolJob,
+          ),
+          options,
+          values: { muted: true },
+          done: 'Compressed',
+          session,
+        },
+        deps,
+      );
+    /** As the core records a run's end: its results, then its status. */
+    const ended = (id: string, results: string[]) => {
+      sessions.setResults(id, results);
+      sessions.setJobStatus(id, 'done');
+    };
+    const word = (id: string) => sessions.get(id)?.meta.done;
+
+    await record([tiny], ['j1'], 'one');
+    ended('j1', []);
+    assert.equal(sessions.noteNothingSaved('j1'), true);
+    assert.equal(word('one'), NOTHING_SAVED);
+    // Said once.
+    assert.equal(sessions.noteNothingSaved('j1'), false);
+
+    // Its page, saving it again with the same runs, knows only its tool's
+    // word: History's stays. A new run of the page's own starts over.
+    const saved = sessions.get('one')!;
+    sessions.save({ ...saved, meta: { ...saved.meta, done: 'Compressed' } });
+    assert.equal(word('one'), NOTHING_SAVED);
+    sessions.save({
+      ...saved,
+      meta: {
+        ...saved.meta,
+        jobs: { ...saved.meta.jobs, j9: 'running' },
+        done: 'Compressed',
+      },
+    });
+    assert.equal(word('one'), 'Compressed');
+
+    // Of two runs, one that saved a file keeps the tool's word; and none is
+    // said before every run has ended.
+    await record([tiny, big], ['j2', 'j3'], 'two');
+    ended('j2', []);
+    assert.equal(sessions.noteNothingSaved('j2'), false);
+    ended('j3', [path.join(dir, 'big-compressed.pdf')]);
+    assert.equal(sessions.noteNothingSaved('j2'), false);
+    assert.equal(word('two'), 'Compressed');
   });
 });
 

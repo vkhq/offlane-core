@@ -151,6 +151,11 @@ const MAX_REMOVED = 10_000;
 /** How a run stands once it is over. */
 const ENDED = new Set<SessionStatus>(['done', 'failed', 'cancelled']);
 
+/** What History says of a session whose every run worked and saved
+ *  nothing, in place of its tool's word: a file already as small as it
+ *  gets wasn't compressed. */
+export const NOTHING_SAVED = 'Nothing saved';
+
 export class SessionStore {
   private db: DatabaseSync;
   private listeners = new Set<(change: HistoryChange) => void>();
@@ -350,6 +355,7 @@ export class SessionStore {
       this.db
         .prepare('DELETE FROM removed_sessions WHERE id = ?')
         .run(input.id);
+      const meta = this.keptWord(input.id, input.meta);
       return this.db
         .prepare(
           `INSERT INTO sessions
@@ -372,7 +378,7 @@ export class SessionStore {
           input.toolId,
           input.title,
           input.summary,
-          JSON.stringify(input.meta),
+          JSON.stringify(meta),
           this.clean(input.toolId, input.state),
           now,
           now,
@@ -381,6 +387,26 @@ export class SessionStore {
     const saved = this.get(input.id)!;
     this.tell([saved.createdAt], false);
     return saved;
+  }
+
+  /**
+   * `meta` as a page saves it for session `id`, keeping History's word
+   * that nothing was saved where the page has the same runs as when that
+   * was said: the page only knows its tool's word, and a run of its own
+   * starts over with it.
+   */
+  private keptWord(id: string, meta: SessionMeta): SessionMeta {
+    const row = this.db
+      .prepare('SELECT meta FROM sessions WHERE id = ?')
+      .get(id) as Pick<Row, 'meta'> | undefined;
+    if (!row) return meta;
+    const before = parseMeta(row.meta);
+    if (before.done !== NOTHING_SAVED || meta.done === NOTHING_SAVED) {
+      return meta;
+    }
+    const runs = (of: SessionMeta) => Object.keys(of.jobs ?? {}).sort();
+    const same = JSON.stringify(runs(before)) === JSON.stringify(runs(meta));
+    return same ? { ...meta, done: NOTHING_SAVED } : meta;
   }
 
   /** The latest sessions first, without their state. */
@@ -493,6 +519,44 @@ export class SessionStore {
           )
           .all(key, kept, jobKey, key, kept) as { created_at: number }[],
       (found) => found.length > 0,
+    );
+    this.tell(
+      rows.map((row) => row.created_at),
+      false,
+    );
+    return rows.length > 0;
+  }
+
+  /**
+   * Notes that run `jobId` worked and saved nothing: once every run of its
+   * session has ended done with no results kept, History says so of it
+   * (NOTHING_SAVED). Its status and results are to be recorded first.
+   * True when a session changed.
+   */
+  noteNothingSaved(jobId: string): boolean {
+    const key = `$.jobs."${jobId.replace(/"/g, '')}"`;
+    const rows = this.counted(
+      () => {
+        const found = this.db
+          .prepare(
+            `SELECT id, meta, results, created_at FROM sessions
+               WHERE json_extract(meta, ?) IS NOT NULL`,
+          )
+          .all(key) as Pick<Row, 'id' | 'meta' | 'results' | 'created_at'>[];
+        const update = this.db.prepare(
+          `UPDATE sessions SET meta = json_set(meta, '$.done', ?)
+             WHERE id = ?`,
+        );
+        return found.filter((row) => {
+          const meta = parseMeta(row.meta);
+          if (meta.done === NOTHING_SAVED || !savedNothing(meta, row.results)) {
+            return false;
+          }
+          update.run(NOTHING_SAVED, row.id);
+          return true;
+        });
+      },
+      (changed) => changed.length > 0,
     );
     this.tell(
       rows.map((row) => row.created_at),
@@ -1001,6 +1065,33 @@ export class SessionStore {
       }
     }
   }
+}
+
+/**
+ * Whether every run of a session with `meta` and the results kept as
+ * `results` ended done, with none of them having saved anything: each has
+ * its results noted, and none holds a file.
+ */
+function savedNothing(meta: SessionMeta, results: string | null | undefined) {
+  const jobs = Object.entries(meta.jobs ?? {});
+  if (jobs.length === 0 || jobs.some(([, status]) => status !== 'done')) {
+    return false;
+  }
+  let kept: unknown;
+  try {
+    kept = JSON.parse(results ?? '{}');
+  } catch {
+    return false;
+  }
+  if (typeof kept !== 'object' || kept === null || Array.isArray(kept)) {
+    return false;
+  }
+  return jobs.every(([job]) => {
+    const paths: unknown = Object.hasOwn(kept, job)
+      ? (kept as Record<string, unknown>)[job]
+      : undefined;
+    return Array.isArray(paths) && paths.length === 0;
+  });
 }
 
 /** A session's results, by run, as kept; only well-formed entries. */

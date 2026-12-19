@@ -745,6 +745,18 @@ export class ToolQueue extends EventEmitter<{
     return entry?.job.status === 'done' ? entry.outputs : [];
   }
 
+  /** Whether a job ended done having saved nothing, as a file already as
+   *  small as it gets does. Never one that works in place, which changes
+   *  files without saving new ones. */
+  savedNothing(id: string): boolean {
+    const entry = this.entries.get(id);
+    return (
+      entry?.job.status === 'done' &&
+      entry.outputs.length === 0 &&
+      !entry.handler.inPlace
+    );
+  }
+
   /** What Show in Finder shows of a finished job: its outputs, or for one
    *  that renamed in place, the files it renamed, where they are now. */
   shownFiles(id: string): string[] {

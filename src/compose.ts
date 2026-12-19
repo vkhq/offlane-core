@@ -970,6 +970,15 @@ export function composeCore(options: ComposeOptions): Core {
         sessions.setResults(id, output ? [output] : tools.outputsOf(id));
       }
       if (sessions.setJobStatus(id, status)) sessionsChanged();
+      // A tool's run that worked and saved nothing, as a file already as
+      // small as it gets: History says so, once all of its session's have.
+      if (
+        status === 'done' &&
+        tools.savedNothing(id) &&
+        sessions.noteNothingSaved(id)
+      ) {
+        sessionsChanged();
+      }
     } catch (error) {
       console.error('[sessions] status update failed:', error);
     }
