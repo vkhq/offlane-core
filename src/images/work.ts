@@ -353,6 +353,12 @@ async function work(job: ImageJob, given: WorkDeps): Promise<ImageResult> {
   const { pixels, facts, timing } = decoded;
   checkCancelled(deps.signal);
   deps.progress?.(25);
+  // Nothing is in front of nothing: a picture with no transparency is
+  // read as it is.
+  if (op.kind === 'flatten' && !facts.hasAlpha) {
+    deps.progress?.(100);
+    return { file: null, ext: 'png' };
+  }
   const plan = planImage(op, facts);
   const note = (extra: string[] = []) => {
     const notes = [...(plan.notes ?? []), ...extra];

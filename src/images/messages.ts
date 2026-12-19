@@ -146,6 +146,8 @@ export function checkOp(
             flip: op.flip,
           }
         : null;
+    case 'flatten':
+      return Object.keys(op).length === 1 ? { kind: 'flatten' } : null;
     case 'strip': {
       const drop = record(op.drop);
       if (!drop) return null;

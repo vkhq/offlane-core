@@ -19,8 +19,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import sharp from 'sharp';
+
 import { Engines, setEngines } from '../../src/engines';
 import { type OsImage, RAW_UNREADABLE } from '../../src/images/os-image';
+import { checkOp } from '../../src/images/messages';
 import { ImageError } from '../../src/images/plan';
 import { setImageRunner } from '../../src/images/pool';
 import { processImage } from '../../src/images/work';
@@ -472,6 +475,103 @@ describe('Extract Text, run on the fake helper', () => {
     } finally {
       setImageRunner(null);
     }
+  });
+
+  test('a picture with a transparent background is read on white', async () => {
+    // Black text on nothing, as a screenshot of a label often is: read as
+    // it is, it is black on black.
+    const black = { r: 0, g: 0, b: 0, alpha: 1 };
+    const clear = { r: 0, g: 0, b: 0, alpha: 0 };
+    const label = path.join(root, 'Label.png');
+    await sharp({
+      create: { width: 40, height: 20, channels: 4, background: clear },
+    })
+      .composite([
+        {
+          input: {
+            create: { width: 20, height: 6, channels: 4, background: black },
+          },
+          left: 10,
+          top: 7,
+        },
+      ])
+      .png()
+      .toFile(label);
+    const noOs: OsImage = {
+      available: () => false,
+      decode: () => Promise.reject(new Error('Not this.')),
+      decodeRaw: () => Promise.reject(new Error('Not this.')),
+      encodeHeic: () => Promise.reject(new Error('Not this.')),
+    };
+    // What the engine is given, looked at before it is deleted.
+    const made: { file: string; corner: number[]; middle: number[] }[] = [];
+    setImageRunner({
+      run: async (job, { signal }) => {
+        const result = await processImage(job, { os: noOs, signal });
+        if (result.file) {
+          const { data, info } = await sharp(result.file)
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+          const at = (x: number, y: number) => {
+            const start = (y * info.width + x) * info.channels;
+            return [...data.subarray(start, start + info.channels)];
+          };
+          made.push({
+            file: result.file,
+            corner: at(0, 0),
+            middle: at(20, 10),
+          });
+        }
+        return result;
+      },
+    });
+    try {
+      const { job, outputs, sent } = await extract(label);
+      assert.equal(job.status, 'done', job.error ?? '');
+      assert.equal(job.note, undefined);
+      assert.equal(made.length, 1);
+      const [one] = made;
+      assert.deepEqual(sent[0].request.images, [one.file]);
+      // White where it was clear, black where the text was, and nothing
+      // left see-through.
+      assert.deepEqual(one.corner.slice(0, 3), [255, 255, 255]);
+      assert.deepEqual(one.middle.slice(0, 3), [0, 0, 0]);
+      assert.ok(one.corner.length === 3 || one.corner[3] === 255);
+      // The copy is gone once read; the picture is as it was.
+      assert.ok(!existsSync(one.file));
+      assert.ok(existsSync(label));
+      assert.deepEqual(
+        outputs.map((file) => path.basename(file)),
+        ['Label.txt'],
+      );
+
+      // One with nothing see-through is read as it is.
+      const opaque = path.join(root, 'Opaque.png');
+      await sharp({
+        create: { width: 40, height: 20, channels: 3, background: '#fff' },
+      })
+        .png()
+        .toFile(opaque);
+      const plain = await extract(opaque);
+      assert.equal(plain.job.status, 'done', plain.job.error ?? '');
+      assert.deepEqual(plain.sent[0].request.images, [opaque]);
+      assert.equal(made.length, 1);
+
+      // And so is one the worker can't open, for the engine to judge.
+      setImageRunner({
+        run: () => Promise.reject(new ImageError('This image is damaged.')),
+      });
+      const unopened = await extract(label);
+      assert.equal(unopened.job.status, 'done', unopened.job.error ?? '');
+      assert.deepEqual(unopened.sent[0].request.images, [label]);
+    } finally {
+      setImageRunner(null);
+    }
+  });
+
+  test('the worker takes white behind a picture only as it is asked', () => {
+    assert.deepEqual(checkOp({ kind: 'flatten' }), { kind: 'flatten' });
+    assert.equal(checkOp({ kind: 'flatten', format: 'jpeg' }), null);
   });
 
   test('Markdown, in the language chosen', async () => {

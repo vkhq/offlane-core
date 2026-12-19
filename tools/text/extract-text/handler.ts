@@ -117,17 +117,24 @@ async function checkPictureSize(input: string, name: string): Promise<void> {
  * once it is read: a camera RAW file, which neither engine should open
  * itself, is first made into a PNG by the image worker, upright, in a
  * folder of the run's own that `done` deletes, with the worker's note on
- * how it was made, if any; any other picture is checked for size and given
- * as it is.
+ * how it was made, if any; any other picture is checked for size, and one
+ * with transparent parts is put on white (see onWhite); the rest are given
+ * as they are.
  */
 async function readablePicture(
   input: string,
   name: string,
   signal: AbortSignal,
 ): Promise<{ file: string; done: () => Promise<void>; note?: string }> {
-  if ((await imageKindOf(input)).format !== 'raw') {
+  const { format } = await imageKindOf(input);
+  if (format !== 'raw') {
     await checkPictureSize(input, name);
-    return { file: input, done: async () => {} };
+    // A JPEG holds no transparency, and what isn't known as a picture is
+    // left for the engine to judge.
+    if (format === null || format === 'jpeg') {
+      return { file: input, done: async () => {} };
+    }
+    return onWhite(input, signal);
   }
   const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
   const done = () =>
@@ -147,6 +154,41 @@ async function readablePicture(
     await done();
     throw error;
   }
+}
+
+/**
+ * The picture `input` with white put behind its transparent parts, by the
+ * image worker, in a folder of the run's own that `done` deletes: black
+ * text on a transparent background is otherwise read as black on black,
+ * and nothing is found. A picture with no transparency is given as it is,
+ * and so is one the worker can't open, for the engine to judge as before.
+ */
+async function onWhite(
+  input: string,
+  signal: AbortSignal,
+): Promise<{ file: string; done: () => Promise<void> }> {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
+  const done = () =>
+    rm(folder, { recursive: true, force: true }).catch(() => {});
+  try {
+    const made = await imageRunner().run(
+      { input: path.resolve(input), dir: folder, op: { kind: 'flatten' } },
+      { signal },
+    );
+    if (made.file) return { file: made.file, done };
+  } catch (error) {
+    if (signal.aborted) {
+      await done();
+      throw error;
+    }
+    // Only told: the picture is still read, as it is.
+    console.warn(
+      '[extract-text] A picture couldn’t be put on white:',
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  await done();
+  return { file: input, done: async () => {} };
 }
 
 type Values = { engine: string; language: string };

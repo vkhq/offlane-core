@@ -34,7 +34,11 @@ export type ImageOp =
    *  never under the smallest side fitting a size allows. */
   | { kind: 'compress'; quality: number; scale?: number }
   | { kind: 'rotate'; turn: 0 | 90 | 180 | 270; flip: boolean }
-  | { kind: 'strip'; drop: ExifDrop };
+  | { kind: 'strip'; drop: ExifDrop }
+  /** White put behind its transparent parts, as a PNG to read text in:
+   *  text drawn on nothing is read as on black, and found by nobody. A
+   *  picture with no transparency gives nothing, and is read as it is. */
+  | { kind: 'flatten' };
 
 /** What is known of the picture before any work on it. */
 export type ImageFacts = {
@@ -424,6 +428,18 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
         ],
       };
     }
+    case 'flatten':
+      // Only the first frame, upright, and quickly written: it is read
+      // once and then deleted.
+      return {
+        ...base,
+        out: 'png',
+        animated: false,
+        flatten: true,
+        keep: 'none',
+        encodings: [{ format: 'png', options: { compressionLevel: 1 } }],
+        notes: [],
+      };
   }
 }
 
