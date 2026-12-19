@@ -9,7 +9,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Engines, EngineError, runEngine, setEngines } from '../../src/engines';
+import {
+  Engines,
+  EngineError,
+  engineHasAnswered,
+  runEngine,
+  setEngines,
+} from '../../src/engines';
 import { HelperRunner } from '../../src/helper/run';
 import type { HelperRun } from '../../src/helper/run';
 import { ToolSettings } from '../../src/storage/tool-settings';
@@ -682,6 +688,52 @@ describe('running work on an engine', () => {
       EngineError,
     );
     assert.deepEqual(sent, []);
+  });
+
+  test('an engine has answered a command only once a request of it succeeds', async () => {
+    let fails = true;
+    const tesseract = (() =>
+      Promise.resolve({ pages: [] })) as unknown as HelperRun;
+    const some = new Engines({
+      tools: [],
+      mac: () => mac(),
+      run: (() =>
+        fails
+          ? Promise.reject(new Error('As asked.'))
+          : Promise.resolve({ pages: [] })) as unknown as HelperRun,
+      downloaded: (id) => (id === 'tesseract' ? tesseract : null),
+    });
+    const recognize = (engine: string) =>
+      some.run('text', engine, {
+        command: 'recognize-text',
+        input: { images: [], languages: 'auto' },
+      });
+    const answered = (engine: string) =>
+      some.hasAnswered('text', engine, 'recognize-text');
+    assert.equal(answered('macos'), false);
+    // One that failed hasn't got the engine ready.
+    await assert.rejects(recognize('macos'));
+    assert.equal(answered('macos'), false);
+    fails = false;
+    await recognize('macos');
+    assert.equal(answered('macos'), true);
+    // Each engine gets ready on its own, and only for what it was asked.
+    assert.equal(answered('tesseract'), false);
+    assert.equal(some.hasAnswered('model', 'macos', 'generate'), false);
+    await recognize('tesseract');
+    assert.equal(answered('tesseract'), true);
+    // One that isn't an engine of the area never has.
+    for (const forged of ['', 'whisper-small', '../macos', 'macos ']) {
+      assert.equal(answered(forged), false, forged);
+    }
+    // Another core's engines start anew, and none have while there are none.
+    assert.equal(engineHasAnswered('text', 'macos', 'recognize-text'), false);
+    setEngines(some);
+    try {
+      assert.equal(engineHasAnswered('text', 'macos', 'recognize-text'), true);
+    } finally {
+      setEngines(null);
+    }
   });
 
   test('runEngine goes through the app’s engines, on the fake helper', async () => {

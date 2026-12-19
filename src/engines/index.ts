@@ -77,6 +77,11 @@ export class EngineError extends Error {
 }
 
 export class Engines {
+  /** The engine and command of each request answered since these engines
+   *  were made: an engine's first answer to a command is where it gets
+   *  ready, which later ones don't wait for. */
+  private readonly answered = new Set<string>();
+
   constructor(private readonly deps: EnginesDeps) {}
 
   /** The engines tool `toolId` offers now; none for a tool without an
@@ -132,18 +137,37 @@ export class Engines {
         new EngineError(`${engine.name} can’t do that here.`),
       );
     }
+    let run: HelperRun | null | undefined = this.deps.run;
     if (engine.id !== MACOS) {
-      const run = this.deps.downloaded?.(engine.id);
+      run = this.deps.downloaded?.(engine.id);
       if (!run) {
         return Promise.reject(
           new EngineError(`${engine.name} isn’t downloaded yet.`),
         );
       }
-      return run(request.command, request.input, options);
     }
-    return this.deps.run(request.command, request.input, options);
+    return run(request.command, request.input, options).then((result) => {
+      this.answered.add(answeredKey(engine.id, request.command));
+      return result;
+    });
+  }
+
+  /**
+   * Whether `area`'s engine `choice` has answered `command` since these
+   * engines were made: false until its first answer, the one it may have
+   * to get ready for, and for an engine that isn't known.
+   */
+  hasAnswered(area: EngineArea, choice: string, command: HelperCommand) {
+    const engine = engineDefinition(area, choice);
+    return (
+      engine !== undefined && this.answered.has(answeredKey(engine.id, command))
+    );
   }
 }
+
+/** How an engine's answered command is kept: neither holds a space. */
+const answeredKey = (engineId: string, command: HelperCommand) =>
+  `${engineId} ${command}`;
 
 let current: Engines | null = null;
 
@@ -168,6 +192,19 @@ export function runEngine<C extends HelperCommand>(
     return Promise.reject(new EngineError('Engines aren’t ready yet.'));
   }
   return current.run(area, choice, request, options);
+}
+
+/**
+ * Whether the engine a run chose has answered `command` before, since the
+ * core started (see Engines.hasAnswered): a handler asks to say that a
+ * first run's wait is only the first's. False while engines aren't ready.
+ */
+export function engineHasAnswered(
+  area: EngineArea,
+  choice: string,
+  command: HelperCommand,
+): boolean {
+  return current ? current.hasAnswered(area, choice, command) : false;
 }
 
 /**
