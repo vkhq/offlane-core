@@ -4433,6 +4433,10 @@ export function createLauncherService(
     // A folder a run owned whole: only a real folder, not a link to one.
     realFolder: async (dir) =>
       (await lstat(dir).catch(() => null))?.isDirectory() ?? false,
+    // What a run made was undone: History says so of it.
+    undone: (jobs) => {
+      if (deps.sessions.noteUndone(jobs)) deps.sessionsChanged();
+    },
     // The conversion goes on, whether or not it can be listed.
     record: (run) =>
       void recordQuickRun(run, {

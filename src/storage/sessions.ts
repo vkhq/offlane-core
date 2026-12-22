@@ -156,6 +156,11 @@ const ENDED = new Set<SessionStatus>(['done', 'failed', 'cancelled']);
  *  gets wasn't compressed. */
 export const NOTHING_SAVED = 'Nothing saved';
 
+/** What History says of a session whose every run was undone, in place of
+ *  its tool's word: what it made is in the Trash, so "Rotated" no longer
+ *  holds. */
+export const UNDONE = 'Undone';
+
 export class SessionStore {
   private db: DatabaseSync;
   private listeners = new Set<(change: HistoryChange) => void>();
@@ -355,7 +360,7 @@ export class SessionStore {
       this.db
         .prepare('DELETE FROM removed_sessions WHERE id = ?')
         .run(input.id);
-      const meta = this.keptWord(input.id, input.meta);
+      const meta = this.kept(input.id, input.meta);
       return this.db
         .prepare(
           `INSERT INTO sessions
@@ -390,17 +395,32 @@ export class SessionStore {
   }
 
   /**
-   * `meta` as a page saves it for session `id`, keeping History's word
-   * that nothing was saved where the page has the same runs as when that
-   * was said: the page only knows its tool's word, and a run of its own
-   * starts over with it.
+   * `meta` as a page saves it for session `id`, keeping what only History
+   * knows of its runs. Which of them were undone is taken from what is
+   * kept, never from the page, and only for runs the page still has; once
+   * that is all of them, History's word says so. Its word that nothing was
+   * saved is kept where the page has the same runs as when that was said:
+   * the page only knows its tool's word, and a run of its own starts over
+   * with it.
    */
-  private keptWord(id: string, meta: SessionMeta): SessionMeta {
+  private kept(id: string, given: SessionMeta): SessionMeta {
+    const meta = { ...given };
+    delete meta.undone;
     const row = this.db
       .prepare('SELECT meta FROM sessions WHERE id = ?')
       .get(id) as Pick<Row, 'meta'> | undefined;
     if (!row) return meta;
     const before = parseMeta(row.meta);
+    const undone = undoneOf(before).filter((run) =>
+      Object.hasOwn(meta.jobs ?? {}, run),
+    );
+    if (undone.length > 0) {
+      return {
+        ...meta,
+        undone,
+        ...(allUndone(meta, undone) && { done: UNDONE }),
+      };
+    }
     if (before.done !== NOTHING_SAVED || meta.done === NOTHING_SAVED) {
       return meta;
     }
@@ -553,6 +573,68 @@ export class SessionStore {
             return false;
           }
           update.run(NOTHING_SAVED, row.id);
+          return true;
+        });
+      },
+      (changed) => changed.length > 0,
+    );
+    this.tell(
+      rows.map((row) => row.created_at),
+      false,
+    );
+    return rows.length > 0;
+  }
+
+  /**
+   * Notes that the results of runs `jobIds` were undone, in the sessions
+   * they belong to: each such run is listed as undone, and once every run
+   * of a session is, History says so of it (UNDONE). How each run ended
+   * stays as it was. True when a session changed.
+   */
+  noteUndone(jobIds: readonly string[]): boolean {
+    // An id that couldn't be named in a JSON path is no run's: left out,
+    // so it can't fail the ones beside it.
+    const runs = [...new Set(jobIds)].filter(
+      (run) => typeof run === 'string' && run.length > 0 && !/["\\]/.test(run),
+    );
+    const rows = this.counted(
+      () => {
+        const holds = this.db.prepare(
+          `SELECT id, meta, created_at FROM sessions
+             WHERE json_extract(meta, ?) IS NOT NULL`,
+        );
+        const found = new Map<
+          string,
+          Pick<Row, 'id' | 'meta' | 'created_at'>
+        >();
+        for (const run of runs) {
+          const key = `$.jobs."${run}"`;
+          for (const row of holds.all(key) as Pick<
+            Row,
+            'id' | 'meta' | 'created_at'
+          >[]) {
+            found.set(row.id, row);
+          }
+        }
+        const list = this.db.prepare(
+          `UPDATE sessions SET meta = json_set(meta, '$.undone', json(?))
+             WHERE id = ?`,
+        );
+        const word = this.db.prepare(
+          `UPDATE sessions SET meta = json_set(meta, '$.done', ?)
+             WHERE id = ?`,
+        );
+        return [...found.values()].filter((row) => {
+          const meta = parseMeta(row.meta);
+          const before = undoneOf(meta);
+          const added = runs.filter(
+            (run) =>
+              Object.hasOwn(meta.jobs ?? {}, run) && !before.includes(run),
+          );
+          if (added.length === 0) return false;
+          const undone = [...before, ...added];
+          list.run(JSON.stringify(undone), row.id);
+          if (allUndone(meta, undone)) word.run(UNDONE, row.id);
           return true;
         });
       },
@@ -1092,6 +1174,21 @@ function savedNothing(meta: SessionMeta, results: string | null | undefined) {
       : undefined;
     return Array.isArray(paths) && paths.length === 0;
   });
+}
+
+/** The runs `meta` lists as undone; none where it lists none, or what is
+ *  kept there isn't a list of ids. */
+function undoneOf(meta: SessionMeta): string[] {
+  const kept: unknown = meta.undone;
+  return Array.isArray(kept)
+    ? kept.filter((run): run is string => typeof run === 'string')
+    : [];
+}
+
+/** Whether a session with `meta` has runs, and `undone` names them all. */
+function allUndone(meta: SessionMeta, undone: readonly string[]): boolean {
+  const runs = Object.keys(meta.jobs ?? {});
+  return runs.length > 0 && runs.every((run) => undone.includes(run));
 }
 
 /** A session's results, by run, as kept; only well-formed entries. */

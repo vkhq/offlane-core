@@ -131,7 +131,8 @@ const statuses = new Set<SessionStatus>([
 export function checkMeta(value: unknown): SessionMeta {
   const input = (value ?? {}) as Record<string, unknown>;
   const meta: SessionMeta = {};
-  const { thumbnail, duration, aspect, jobs, doing, done, playlist } = input;
+  const { thumbnail, duration, aspect, jobs, doing, done, playlist, undone } =
+    input;
   if (
     isString(thumbnail, 512 * 1024) &&
     /^data:image\/(jpeg|png|webp);base64,/.test(thumbnail)
@@ -152,6 +153,19 @@ export function checkMeta(value: unknown): SessionMeta {
       )
       .slice(0, 1000);
     meta.jobs = Object.fromEntries(entries);
+  }
+  // Only runs it has can be listed as undone. A page's list is dropped as
+  // the session is saved, as History keeps its own; one read back from the
+  // Offlane folder is kept.
+  if (Array.isArray(undone) && meta.jobs) {
+    const { jobs: has } = meta;
+    const listed = (undone as unknown[])
+      .slice(0, 1000)
+      .filter(
+        (run): run is string =>
+          typeof run === 'string' && Object.hasOwn(has, run),
+      );
+    if (listed.length > 0) meta.undone = [...new Set(listed)];
   }
   if (isString(doing, 64)) meta.doing = doing;
   if (isString(done, 64)) meta.done = done;

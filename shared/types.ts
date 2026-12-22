@@ -390,8 +390,16 @@ export type SessionMeta = {
   jobs?: Record<string, SessionStatus>;
   /** What its runs are called while under way: Downloading. */
   doing?: string;
-  /** And once finished: Downloaded, Compressed. */
+  /** And once finished: Downloaded, Compressed. The core says "Nothing
+   *  saved" here for a session whose runs all worked and saved nothing, and
+   *  "Undone" for one whose runs were all undone. */
   done?: string;
+  /**
+   * Those of its runs, by id, whose results Undo moved to the Trash. Only
+   * the core sets it, whatever a page saves; a session from before there
+   * was one has none, and none of its runs counts as undone.
+   */
+  undone?: string[];
   /** For a playlist, how many videos it has. */
   playlist?: number;
 };

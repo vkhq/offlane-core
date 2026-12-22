@@ -132,6 +132,8 @@ export interface QuickDeps {
   notify: (note: QuickNote) => void;
   /** Puts it in History. */
   record?: (run: QuickRecord) => void;
+  /** Tells History that what these jobs of a run made was undone. */
+  undone?: (jobs: readonly string[]) => void;
   /** What a file is now, not following a link; null if it is gone. A fake
    *  in tests. */
   look?: (file: string) => Promise<Fingerprint | null>;
@@ -1138,6 +1140,14 @@ export class QuickRuns {
       return { said: undoNote(0, left, name), moved, left };
     }
     this.drop(batch);
+    // History no longer says its tool's word of it: what it made is gone.
+    if (batch.session) {
+      try {
+        this.deps.undone?.([...batch.jobs.keys()]);
+      } catch (error) {
+        console.error('[launcher] History wasn’t told of an undo:', error);
+      }
+    }
     this.tell({ kind: 'undone', id: batch.id, moved, left });
     return { said: undoNote(moved, left, name), moved, left };
   }
