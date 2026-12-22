@@ -388,6 +388,13 @@ export type SessionMeta = {
    * main process keeps these current as runs finish.
    */
   jobs?: Record<string, SessionStatus>;
+  /**
+   * How many files its runs were on, where that is fewer than its runs: a
+   * file run twice is two runs and one file. Only the core sets it,
+   * whatever a page saves. A count said of a session is of its files (see
+   * filesCounted), never of its runs.
+   */
+  files?: number;
   /** What its runs are called while under way: Downloading. */
   doing?: string;
   /** And once finished: Downloaded, Compressed. The core says "Nothing
@@ -403,6 +410,22 @@ export type SessionMeta = {
   /** For a playlist, how many videos it has. */
   playlist?: number;
 };
+
+/**
+ * How many files History says a session's runs were on, as in "All 2
+ * extracted text": the files where the core counted them, else its runs,
+ * one to a file. A file run twice is counted once.
+ */
+export function filesCounted(meta: SessionMeta): number {
+  const runs = Object.keys(meta.jobs ?? {}).length;
+  const { files } = meta;
+  return typeof files === 'number' &&
+    Number.isInteger(files) &&
+    files > 0 &&
+    files < runs
+    ? files
+    : runs;
+}
 
 /** A file's picture and length, for History; null where it has none. */
 export type FilePreview = {

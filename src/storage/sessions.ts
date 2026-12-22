@@ -360,7 +360,7 @@ export class SessionStore {
       this.db
         .prepare('DELETE FROM removed_sessions WHERE id = ?')
         .run(input.id);
-      const meta = this.kept(input.id, input.meta);
+      const meta = this.kept(input.id, input.meta, input.state);
       return this.db
         .prepare(
           `INSERT INTO sessions
@@ -401,11 +401,15 @@ export class SessionStore {
    * that is all of them, History's word says so. Its word that nothing was
    * saved is kept where the page has the same runs as when that was said:
    * the page only knows its tool's word, and a run of its own starts over
-   * with it.
+   * with it. How many files its runs were on is counted here from `state`,
+   * what the page holds, never taken from the page's word.
    */
-  private kept(id: string, given: SessionMeta): SessionMeta {
+  private kept(id: string, given: SessionMeta, state: string): SessionMeta {
     const meta = { ...given };
     delete meta.undone;
+    delete meta.files;
+    const files = filesRunOn(meta, state);
+    if (files !== null) meta.files = files;
     const row = this.db
       .prepare('SELECT meta FROM sessions WHERE id = ?')
       .get(id) as Pick<Row, 'meta'> | undefined;
@@ -1174,6 +1178,31 @@ function savedNothing(meta: SessionMeta, results: string | null | undefined) {
       : undefined;
     return Array.isArray(paths) && paths.length === 0;
   });
+}
+
+/**
+ * How many files the runs of a session with `meta` were on, where that is
+ * fewer than its runs: the files its page holds (`state`, as a tool's page
+ * keeps it), each of which may have been run more than once. Null where
+ * the runs say it already (a run to a file, or one run on several), or
+ * where the page holds no list of files, as a download's doesn't.
+ */
+function filesRunOn(meta: SessionMeta, state: string): number | null {
+  const runs = Object.keys(meta.jobs ?? {}).length;
+  if (runs < 2) return null;
+  let held: unknown;
+  try {
+    held = JSON.parse(state);
+  } catch {
+    return null;
+  }
+  const items: unknown =
+    typeof held === 'object' && held !== null && !Array.isArray(held)
+      ? (held as Record<string, unknown>).items
+      : undefined;
+  return Array.isArray(items) && items.length > 0 && items.length < runs
+    ? items.length
+    : null;
 }
 
 /** The runs `meta` lists as undone; none where it lists none, or what is
