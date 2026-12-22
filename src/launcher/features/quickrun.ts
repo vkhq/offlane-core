@@ -1003,8 +1003,16 @@ export class QuickRuns {
    * after that, only its row in ⌘K can. Says what was done.
    */
   async undoLatest(): Promise<string> {
+    return (await this.undoNewest()).said;
+  }
+
+  /** As undoLatest, with how many files went to the Trash and how many
+   *  were left: what the log says of it, which names no file. */
+  async undoNewest(): Promise<{ said: string; moved: number; left: number }> {
     const newest = this.forKey();
-    return newest ? (await this.undo(newest)).said : undoNote(0, 0);
+    return newest
+      ? this.undo(newest)
+      : { said: undoNote(0, 0), moved: 0, left: 0 };
   }
 
   /**
@@ -1066,10 +1074,12 @@ export class QuickRuns {
    * made; the rest are left, and said. Once: a second Undo does nothing.
    * The run is then put away.
    */
-  private async undo(batch: Batch): Promise<{ said: string; left: number }> {
+  private async undo(
+    batch: Batch,
+  ): Promise<{ said: string; moved: number; left: number }> {
     const { look, trash } = this.deps;
     if (batch.undone || !look || !trash) {
-      return { said: undoNote(0, 0), left: 0 };
+      return { said: undoNote(0, 0), moved: 0, left: 0 };
     }
     batch.undone = true;
     await Promise.all(batch.looking);
@@ -1125,11 +1135,11 @@ export class QuickRuns {
     // undone later.
     if (moved === 0) {
       batch.undone = false;
-      return { said: undoNote(0, left, name), left };
+      return { said: undoNote(0, left, name), moved, left };
     }
     this.drop(batch);
     this.tell({ kind: 'undone', id: batch.id, moved, left });
-    return { said: undoNote(moved, left, name), left };
+    return { said: undoNote(moved, left, name), moved, left };
   }
 
   /** Moves to the Trash those of `folders`, each owned whole by a run,

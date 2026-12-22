@@ -40,6 +40,8 @@ function setUp(poke: () => void = () => {}) {
   const files = new Map<string, Fingerprint>();
   const trashed: string[] = [];
   const notesGone: string[] = [];
+  /** What each ⌘Z wrote to the log. */
+  const lines: string[] = [];
   const parts = runs({
     look: async (file) => files.get(file) ?? null,
     trash: async (file) => {
@@ -120,7 +122,8 @@ function setUp(poke: () => void = () => {}) {
     trashed,
     notesGone,
     next: () => undoNext(steps),
-    undo: () => undoFirst(steps),
+    undo: () => undoFirst(steps, (line) => lines.push(line)),
+    lines,
   };
 }
 
@@ -373,5 +376,108 @@ describe('told as it changes', () => {
     next = { what: 'quickAdd', until: 5 };
     watch.poke();
     assert.deepEqual(told, [next]);
+  });
+});
+
+describe('what the log says of each ⌘Z', () => {
+  test('nothing asked: refused, as there is nothing to undo', async () => {
+    const { undo, lines } = setUp();
+    await undo();
+    assert.deepEqual(lines, [
+      'Undo asked: nothing. Answered: refused (nothing to undo).',
+    ]);
+  });
+
+  test('a run undone: which run, and how many files went', async () => {
+    const { undo, run, lines } = setUp();
+    const runId = run('/in/a.mov');
+    await undo();
+    assert.deepEqual(lines, [
+      `Undo asked: run ${runId}. Answered: undone (1 file moved to the Trash, 0 left).`,
+    ]);
+    // Once a request: the second finds nothing.
+    await undo();
+    assert.equal(lines.length, 2);
+    assert.equal(
+      lines[1],
+      'Undo asked: nothing. Answered: refused (nothing to undo).',
+    );
+  });
+
+  test('a run whose file changed: refused, with why, and no file’s name', async () => {
+    const { undo, run, files, lines } = setUp();
+    const runId = run('/in/secret plan.mov');
+    files.set('/out/secret plan-muted.mov', {
+      size: 99,
+      mtimeMs: 6,
+      ino: 0,
+      file: true,
+    });
+    assert.match(await undo(), /secret plan-muted\.mov/);
+    assert.deepEqual(lines, [
+      `Undo asked: run ${runId}. Answered: refused (1 file changed since the run).`,
+    ]);
+    assert.doesNotMatch(lines.join('\n'), /secret|\/out\/|\/in\//);
+  });
+
+  test('a hide and a Quick Add are named by what they are, never by what was typed', async () => {
+    const { undo, hide, note, lines } = setUp();
+    hide();
+    await undo();
+    await note();
+    await undo();
+    assert.deepEqual(lines, [
+      'Undo asked: a hide. Answered: undone.',
+      'Undo asked: a Quick Add. Answered: undone.',
+    ]);
+  });
+
+  test('a step that fails is noted as refused, and still fails', async () => {
+    const lines: string[] = [];
+    const failing = {
+      next: () => ({ what: 'run' as const, runId: 'r1', until: 5 }),
+      undo: () => Promise.reject(new Error('/private/path went wrong')),
+    };
+    await assert.rejects(
+      undoFirst([failing], (line) => lines.push(line)),
+      /went wrong/,
+    );
+    assert.deepEqual(lines, [
+      'Undo asked: run r1. Answered: refused (it failed).',
+    ]);
+  });
+
+  test('a step with nothing by the time it is asked gives way, in one line', async () => {
+    const lines: string[] = [];
+    const gone = {
+      next: () => ({ what: 'hide' as const, until: 5 }),
+      undo: () => null,
+    };
+    const there = {
+      next: () => ({ what: 'quickAdd' as const, until: 5 }),
+      undo: () => ({ said: 'Removed', undone: true }),
+    };
+    assert.equal(
+      await undoFirst([gone, there], (line) => lines.push(line)),
+      'Removed',
+    );
+    assert.equal(
+      await undoFirst([gone], (line) => lines.push(line)),
+      'Nothing to undo',
+    );
+    assert.deepEqual(lines, [
+      'Undo asked: a Quick Add. Answered: undone.',
+      'Undo asked: a hide. Answered: refused (nothing to undo).',
+    ]);
+  });
+
+  test('a log that fails changes nothing of the undo', async () => {
+    const { steps, run, trashed } = setUp();
+    run('/in/a.mov');
+    const said = await undoFirst(steps, () => {
+      throw new Error('The log is full');
+    });
+    assert.equal(said, 'Moved 1 file to the Trash');
+    assert.equal(trashed.length, 1);
   });
 });

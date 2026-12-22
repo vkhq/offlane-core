@@ -4,8 +4,9 @@
 // same steps say what ⌘Z would undo now and until when, without doing it,
 // so `launcher.undo` and `launcher.undoNext` can't disagree. UndoWatch tells
 // a face each time that answer changes, also when a window of ten seconds
-// runs out. No Electron import: the steps and the clock are passed in, so
-// tests run it with the real parts and fakes.
+// runs out. Each ⌘Z leaves one line in the log: what was asked, and how it
+// was answered, in counts and ids only. No Electron import: the steps and
+// the clock are passed in, so tests run it with the real parts and fakes.
 import {
   sameUndoNext,
   undoNote,
@@ -25,8 +26,21 @@ export interface UndoStep {
   next(): UndoFound | null;
   /** Takes it back, and says what was done; null if by now there is
    *  nothing, so the next step is tried, as before. */
-  undo(): Promise<string | null> | string | null;
+  undo(): Promise<UndoDone | null> | UndoDone | null;
 }
+
+/** What a step did: what the person is told, and for the log whether
+ *  anything was taken back and why or how much, never with a file's name. */
+export interface UndoDone {
+  said: string;
+  undone: boolean;
+  why?: string;
+}
+
+/** A step's words to the person as what it did, where saying anything at
+ *  all means it was taken back. */
+const taken = (said: string | null): UndoDone | null =>
+  said === null ? null : { said, undone: true };
 
 /**
  * The launcher's steps, in the order ⌘Z tries them. A hide first, while
@@ -41,7 +55,7 @@ export function launcherUndoSteps(parts: {
   pins: Pick<Pins, 'undoableHide' | 'undoHide'>;
   /** Quick Add's view; none where there is no Quick Add. */
   quickAdd?: Pick<QuickAddView, 'undoable' | 'undoLatest'>;
-  runs: Pick<QuickRuns, 'undoable' | 'undoLatest'>;
+  runs: Pick<QuickRuns, 'undoable' | 'undoNewest'>;
 }): readonly UndoStep[] {
   const { visible, pins, quickAdd, runs } = parts;
   return [
@@ -50,21 +64,40 @@ export function launcherUndoSteps(parts: {
         const found = visible() ? pins.undoableHide() : null;
         return found && { what: 'hide', until: found.until };
       },
-      undo: () => (visible() ? pins.undoHide() : null),
+      undo: () => taken(visible() ? pins.undoHide() : null),
     },
     {
       next: () => {
         const found = quickAdd?.undoable() ?? null;
         return found && { what: 'quickAdd', until: found.until };
       },
-      undo: async () => (await quickAdd?.undoLatest()) ?? null,
+      undo: async () => taken((await quickAdd?.undoLatest()) ?? null),
     },
     {
       next: () => {
         const found = runs.undoable();
         return found && { what: 'run', ...found };
       },
-      undo: () => runs.undoLatest(),
+      undo: async () => {
+        const { said, moved, left } = await runs.undoNewest();
+        const files = (count: number) =>
+          count === 1 ? '1 file' : `${count} files`;
+        if (moved > 0) {
+          return {
+            said,
+            undone: true,
+            why: `${files(moved)} moved to the Trash, ${left} left`,
+          };
+        }
+        return {
+          said,
+          undone: false,
+          why:
+            left > 0
+              ? `${files(left)} changed since the run`
+              : 'nothing of it to undo',
+        };
+      },
     },
   ];
 }
@@ -80,14 +113,59 @@ export function undoNext(steps: readonly UndoStep[]): UndoNext {
   return NOTHING;
 }
 
-/** ⌘Z: the first step with something takes it back, and what was done is
- *  said; "Nothing to undo" where none had anything. */
-export async function undoFirst(steps: readonly UndoStep[]): Promise<string> {
+/** What was asked of ⌘Z, for the log: a run by its id, as its card has. */
+const askedOf = (found: UndoFound | null): string =>
+  found === null
+    ? 'nothing'
+    : found.what === 'run'
+      ? `run ${found.runId}`
+      : found.what === 'hide'
+        ? 'a hide'
+        : 'a Quick Add';
+
+/** The log's line for one ⌘Z: what was asked, and how it was answered. */
+export const undoLine = (found: UndoFound | null, done: UndoDone | null) => {
+  const answered = done?.undone ? 'undone' : 'refused';
+  const why = done ? done.why : 'nothing to undo';
+  return `Undo asked: ${askedOf(found)}. Answered: ${answered}${why ? ` (${why})` : ''}.`;
+};
+
+/**
+ * ⌘Z: the first step with something takes it back, and what was done is
+ * said; "Nothing to undo" where none had anything. `info` is given one
+ * line each time, of what was asked and how it was answered; a step that
+ * throws is noted as refused, and still throws.
+ */
+export async function undoFirst(
+  steps: readonly UndoStep[],
+  info?: (line: string) => void,
+): Promise<string> {
+  const note = (found: UndoFound | null, done: UndoDone | null) => {
+    try {
+      info?.(undoLine(found, done));
+    } catch {
+      // A log that fails tells no one less.
+    }
+  };
+  /** The first thing a step said it would take back, though none did. */
+  let asked: UndoFound | null = null;
   for (const step of steps) {
-    if (!step.next()) continue;
-    const said = await step.undo();
-    if (said !== null) return said;
+    const found = step.next();
+    if (!found) continue;
+    asked ??= found;
+    let done: UndoDone | null;
+    try {
+      done = await step.undo();
+    } catch (error) {
+      note(found, { said: '', undone: false, why: 'it failed' });
+      throw error;
+    }
+    if (done !== null) {
+      note(found, done);
+      return done.said;
+    }
   }
+  note(asked, null);
   return undoNote(0, 0);
 }
 

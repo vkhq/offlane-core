@@ -6393,7 +6393,9 @@ export function createLauncherService(
     // it back. What it would take back next is told once it has.
     undo: async () => {
       try {
-        return await undoFirst(undoSteps);
+        return await undoFirst(undoSteps, (line) =>
+          console.info(`[launcher] ${line}`),
+        );
       } finally {
         undoWatch?.poke();
       }
