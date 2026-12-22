@@ -5,11 +5,22 @@
 // as the launcher turns on. Each try is a new process (child.ts), as that
 // is the only core that hasn't been typed into, over the launcher's test
 // fixtures. The whole suite runs at once, so the first letter is judged by
-// the best of several tries, against the middle of every later key's time,
-// and may take half again as long as a later key or a little longer, as on
-// a shared machine a millisecond either way is noise. A first letter that
-// pays for making things ready runs to many times a later key, far past
-// either.
+// the best of several tries, and may take half again as long as a later key
+// or a little longer, as on a shared machine a millisecond either way is
+// noise. A first letter that pays for making things ready runs to many
+// times a later key, far past either.
+// Like is compared with like, in two ways. The later key is the same
+// letter, typed first into later shows of the same core: one letter finds
+// more than a longer word does, so it takes longer than the keys after it
+// however long the core has run. And each core runs with the engine's
+// compilers turned off, so every key is run the same way: left on, they
+// compile the search's code after it has run a few times, so the later
+// keys are compiled and the first letter is not, which is no cost of
+// making anything ready. Between them the two made the first letter, on a
+// slow machine, twice the later keys it was held to.
+// What the first letter pays for that a later key doesn't (code read for
+// the first time, lists built, patterns compiled) is paid just the same
+// with them off.
 // What each search finds is checked against what it found before any of it
 // was made ready, so making it ready changes nothing found, nor its order.
 
@@ -37,6 +48,21 @@ const WORDS = [
   'zz',
   's',
 ];
+
+/** How many more times the first word's first letter is typed, each in a
+ *  show of its own after the words: the later keys the first is held to. */
+const AGAIN = 4;
+
+/** Everything typed into each core. */
+const TYPED = [
+  ...WORDS,
+  ...Array.from({ length: AGAIN }, () => WORDS[0].slice(0, 1)),
+];
+
+/** Turns off each of the engine's compilers, so that a key typed late is
+ *  run as the first one is. Not `--jitless`, which also turns off what the
+ *  core itself needs. */
+const NO_COMPILERS = ['--no-opt', '--no-maglev', '--no-sparkplug'];
 
 /** How many new cores are typed into: enough that a busy machine is
  *  unlikely to slow every one of them. */
@@ -150,10 +176,11 @@ async function typeInto(): Promise<Searched[][]> {
   const { stdout } = await run(
     process.execPath,
     [
+      ...NO_COMPILERS,
       '--import',
       'tsx',
       path.join(__dirname, 'child.ts'),
-      JSON.stringify(WORDS),
+      JSON.stringify(TYPED),
     ],
     { cwd: path.resolve(__dirname, '..', '..'), timeout: 120_000 },
   );
@@ -179,7 +206,7 @@ test('the first letter is answered about as fast as a later key, and finds the s
     const shows = await typeInto();
     assert.deepEqual(
       shows.map((show) => show.map(({ query }) => query)),
-      WORDS.map((word) =>
+      TYPED.map((word) =>
         Array.from({ length: word.length + 1 }, (_, at) => word.slice(0, at)),
       ),
     );
@@ -190,10 +217,9 @@ test('the first letter is answered about as fast as a later key, and finds the s
     }
     // The first show's first letter is the one a new core pays for.
     firsts.push(shows[0][1].ms);
-    for (const show of shows) {
-      for (const { query, ms } of show.slice(2)) {
-        if (query.trim().length > 1) laters.push(ms);
-      }
+    // The same letter, typed first into a later show, is a later key.
+    for (const show of shows.slice(1)) {
+      if (show[1].query === shows[0][1].query) laters.push(show[1].ms);
     }
   }
   const first = Math.min(...firsts);
