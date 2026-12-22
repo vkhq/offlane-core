@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -590,6 +592,82 @@ describe('stopping it', () => {
     assert.deepEqual(trashed, [path.join(save, 'a-compress-pdf.pdf')]);
     assert.deepEqual(filesIn(inbox), ['a.pdf', 'b.pdf']);
     assert.deepEqual(await runner.undo(id), { moved: 0, left: 0 });
+  });
+
+  /** A file as the disk has it, so that one put in another's place is
+   *  told from it. */
+  const onDisk: RecipeRunnerDeps['look'] = async (file) => {
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    return info
+      ? {
+          size: info.size,
+          mtimeMs: info.mtimeMs,
+          ino: info.ino,
+          file: info.isFile(),
+        }
+      : null;
+  };
+  /** Saves a result over whatever has its name, which a run never does:
+   *  for two runs to save under one name with the first's result still
+   *  there. */
+  const over: RecipeRunnerDeps['place'] = async (from, to) =>
+    renameSync(from, to);
+
+  test('a run saved under the names of an earlier run’s results, gone since, is undone', async () => {
+    const { runner, run, given, save, inbox, trashed } = setup({
+      look: onDisk,
+    });
+    const paths = given('a.pdf', 'b.pdf');
+    const results = ['a-compress-pdf.pdf', 'b-compress-pdf.pdf'].map((name) =>
+      path.join(save, name),
+    );
+    const first = await run(recipe([step('compress-pdf')]), paths);
+    assert.deepEqual(first.results, results);
+    // Moved away as the Trash takes a file: each is still a file, elsewhere.
+    for (const file of results) {
+      renameSync(file, path.join(inbox, `binned-${path.basename(file)}`));
+    }
+    const second = await run(recipe([step('compress-pdf')]), paths);
+    assert.deepEqual(second.results, results);
+    assert.deepEqual(await runner.undo(second.id), { moved: 2, left: 0 });
+    assert.deepEqual(trashed, results);
+  });
+
+  test('and with the earlier run’s results replaced since', async () => {
+    const { runner, run, given, save, trashed } = setup({
+      look: onDisk,
+      place: over,
+    });
+    const paths = given('a.pdf', 'b.pdf');
+    const first = await run(recipe([step('compress-pdf')]), paths);
+    const second = await run(recipe([step('compress-pdf')]), paths);
+    assert.deepEqual(second.results, first.results);
+    // The earlier run's results are no longer its own: changed, and not
+    // said to be another's.
+    assert.deepEqual(await runner.undo(first.id), { moved: 0, left: 2 });
+    assert.deepEqual(await runner.undo(second.id), { moved: 2, left: 0 });
+    assert.deepEqual(trashed, [
+      path.join(save, 'a-compress-pdf.pdf'),
+      path.join(save, 'b-compress-pdf.pdf'),
+    ]);
+  });
+
+  test('never a result another run recorded that is still as both left it', async () => {
+    // Told apart by size alone here, so the second run's result, of the
+    // same size under the same name, is the very file the first recorded.
+    const { runner, run, given, trashed } = setup({ place: over });
+    const paths = given('a.pdf');
+    const first = await run(recipe([step('compress-pdf')]), paths);
+    const second = await run(recipe([step('compress-pdf')]), paths);
+    assert.deepEqual(second.results, first.results);
+    for (const { id } of [second, first]) {
+      assert.deepEqual(await runner.undo(id), {
+        moved: 0,
+        left: 1,
+        theirs: 1,
+      });
+    }
+    assert.deepEqual(trashed, []);
   });
 
   test('one progress across every step and file', async () => {

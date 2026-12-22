@@ -30,7 +30,11 @@ import path from 'node:path';
 
 import { fileKindOf } from '../../shared/fileKinds';
 import { RECIPE_KEPT_OUT } from '../../shared/folder/keptOut';
-import { type Fingerprint, undoPlan } from '../../shared/launcher/undo';
+import {
+  claimedByOthers,
+  type Fingerprint,
+  undoPlan,
+} from '../../shared/launcher/undo';
 import { checkRecipe, type RecipeTools } from '../../shared/recipes/check';
 import {
   nextFreeName,
@@ -767,10 +771,13 @@ export class RecipeRunner extends EventEmitter<{
 
   /**
    * Moves to the Trash what a run saved: only those files, unchanged since,
-   * never one it was run on nor one another run saved. Once. Says how many
-   * went and how many were left.
+   * never one it was run on nor one another run saved and still claims.
+   * Once. Says how many went and how many were left, and how many of those
+   * left are as the run left them, kept only as another run's too.
    */
-  async undo(id: string): Promise<{ moved: number; left: number }> {
+  async undo(
+    id: string,
+  ): Promise<{ moved: number; left: number; theirs?: number }> {
     const run = this.runs.find((one) => one.id === id);
     const { look, trash } = this.deps;
     if (!run || !run.endedAt || run.undone || !look || !trash) {
@@ -793,11 +800,14 @@ export class RecipeRunner extends EventEmitter<{
           chains.flatMap(({ originals }) => originals),
         ),
       ),
-      others: new Set(
-        this.runs
-          .filter((one) => one !== run)
-          .flatMap(({ results }) => results),
-      ),
+      // Another run claims a result only while it is still as that run
+      // saved it: one whose result has gone or been replaced since doesn't
+      // hold back a later run saved under the same names.
+      others: claimedByOthers({
+        made: run.results,
+        now,
+        others: this.runs.filter((one) => one !== run).map(({ made }) => made),
+      }),
     });
     let moved = 0;
     for (const file of plan.trash) {
@@ -809,7 +819,14 @@ export class RecipeRunner extends EventEmitter<{
       }
     }
     if (moved === 0) run.undone = false;
-    return { moved, left: run.results.length - moved };
+    // Those left as another run's haven't changed, and are told apart so
+    // that a face never says they have.
+    const theirs = plan.theirs.length;
+    return {
+      moved,
+      left: run.results.length - moved,
+      ...(theirs > 0 && { theirs }),
+    };
   }
 
   /**
