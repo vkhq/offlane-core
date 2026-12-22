@@ -1016,13 +1016,19 @@ export class QuickRuns {
     return (await this.undoNewest()).said;
   }
 
-  /** As undoLatest, with how many files went to the Trash and how many
-   *  were left: what the log says of it, which names no file. */
-  async undoNewest(): Promise<{ said: string; moved: number; left: number }> {
+  /** As undoLatest, with how many files went to the Trash, how many were
+   *  left, and how many of those as another run's too, not changed: what
+   *  the log says of it, which names no file. */
+  async undoNewest(): Promise<{
+    said: string;
+    moved: number;
+    left: number;
+    theirs: number;
+  }> {
     const newest = this.forKey();
     return newest
       ? this.undo(newest)
-      : { said: undoNote(0, 0), moved: 0, left: 0 };
+      : { said: undoNote(0, 0), moved: 0, left: 0, theirs: 0 };
   }
 
   /**
@@ -1091,10 +1097,10 @@ export class QuickRuns {
    */
   private async undo(
     batch: Batch,
-  ): Promise<{ said: string; moved: number; left: number }> {
+  ): Promise<{ said: string; moved: number; left: number; theirs: number }> {
     const { look, trash } = this.deps;
     if (batch.undone || !look || !trash) {
-      return { said: undoNote(0, 0), moved: 0, left: 0 };
+      return { said: undoNote(0, 0), moved: 0, left: 0, theirs: 0 };
     }
     batch.undone = true;
     // Every run's look at what it made as it ended, this one's and the
@@ -1168,7 +1174,12 @@ export class QuickRuns {
     // undone later.
     if (moved === 0) {
       batch.undone = false;
-      return { said: undoNote(0, left, name, also), moved, left };
+      return {
+        said: undoNote(0, left, name, also),
+        moved,
+        left,
+        theirs: also.count,
+      };
     }
     this.drop(batch);
     // History no longer says its tool's word of it: what it made is gone.
@@ -1186,7 +1197,12 @@ export class QuickRuns {
       left,
       ...(also.count > 0 && { theirs: also.count }),
     });
-    return { said: undoNote(moved, left, name, also), moved, left };
+    return {
+      said: undoNote(moved, left, name, also),
+      moved,
+      left,
+      theirs: also.count,
+    };
   }
 
   /** Moves to the Trash those of `folders`, each owned whole by a run,

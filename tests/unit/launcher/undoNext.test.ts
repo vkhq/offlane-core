@@ -420,6 +420,25 @@ describe('what the log says of each ⌘Z', () => {
     assert.doesNotMatch(lines.join('\n'), /secret|\/out\/|\/in\//);
   });
 
+  test('a run whose file is another run’s too: refused, and not as changed', async () => {
+    const { undo, run, quick, end, lines } = setUp();
+    run('/in/a.mov');
+    // A second run records the very file the first made, still as both
+    // left it.
+    const runId = quick.start({
+      toolId: 'mute-video',
+      paths: ['/elsewhere/a.mov'],
+    });
+    end('1', { status: 'done' });
+    assert.equal(
+      await undo(),
+      'Didn’t undo: “a-muted.mov” is also another run’s.',
+    );
+    assert.deepEqual(lines, [
+      `Undo asked: run ${runId}. Answered: refused (1 file also another run’s).`,
+    ]);
+  });
+
   test('a hide and a Quick Add are named by what they are, never by what was typed', async () => {
     const { undo, hide, note, lines } = setUp();
     hide();

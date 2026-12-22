@@ -79,7 +79,7 @@ export function launcherUndoSteps(parts: {
         return found && { what: 'run', ...found };
       },
       undo: async () => {
-        const { said, moved, left } = await runs.undoNewest();
+        const { said, moved, left, theirs } = await runs.undoNewest();
         const files = (count: number) =>
           count === 1 ? '1 file' : `${count} files`;
         if (moved > 0) {
@@ -89,13 +89,17 @@ export function launcherUndoSteps(parts: {
             why: `${files(moved)} moved to the Trash, ${left} left`,
           };
         }
+        // One left as another run's too hasn't changed, and isn't said
+        // to have.
+        const changed = left - theirs;
+        const why = [
+          changed > 0 ? `${files(changed)} changed since the run` : null,
+          theirs > 0 ? `${files(theirs)} also another run’s` : null,
+        ].filter(Boolean);
         return {
           said,
           undone: false,
-          why:
-            left > 0
-              ? `${files(left)} changed since the run`
-              : 'nothing of it to undo',
+          why: why.length > 0 ? why.join(', ') : 'nothing of it to undo',
         };
       },
     },
