@@ -369,7 +369,8 @@ export function recipeMethods(
       },
     }),
     // Moves to the Trash what a run saved, unchanged since; says how many
-    // went and how many were left.
+    // went and how many were left, and in `theirs`, when there are any, how
+    // many of those left haven't changed and are only another run's too.
     defineMethod({
       name: 'recipes.undoRun',
       scope: 'launcher',
