@@ -78,13 +78,13 @@ export const TITLE_NAME_MAX = 32;
 /**
  * A file's name short enough for a title beside others: a long one is cut
  * in the middle, keeping more of its start, and its end whole enough that
- * its extension shows: "Holiday in the hil….final.png".
+ * its extension shows: "Holiday in the hill…ly.final.png".
  */
-export function nameInTitle(name: string, most = TITLE_NAME_MAX): string {
+export function nameInTitle(name: string): string {
   const letters = Array.from(name);
-  if (letters.length <= most) return name;
-  const end = Math.floor((most - 1) * 0.4);
-  const start = most - 1 - end;
+  if (letters.length <= TITLE_NAME_MAX) return name;
+  const end = Math.floor((TITLE_NAME_MAX - 1) * 0.4);
+  const start = TITLE_NAME_MAX - 1 - end;
   return `${letters.slice(0, start).join('')}…${letters.slice(-end).join('')}`;
 }
 
