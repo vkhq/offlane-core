@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
+  claimedByOthers,
   type Fingerprint,
   undoNote,
   undoPlan,
@@ -72,6 +73,41 @@ describe('what Undo may move to the Trash', () => {
         now: new Map([['/out/a.mov', print({ size: 11 })]]),
       }),
       { trash: [], left: ['/out/a.mov'], theirs: [] },
+    );
+  });
+
+  test('another run claims a file only while its record of it still matches', () => {
+    const claimed = (
+      now: Fingerprint | null,
+      ...others: (Fingerprint | null)[]
+    ) => [
+      ...claimedByOthers({
+        made: ['/out/a.mov'],
+        now: new Map([['/out/a.mov', now]]),
+        others: others.map((was) => new Map([['/out/a.mov', was]])),
+      }),
+    ];
+    // Still as another run left it: one's or several's.
+    assert.deepEqual(claimed(print(), print()), ['/out/a.mov']);
+    assert.deepEqual(claimed(print(), print({ ino: 2 }), print()), [
+      '/out/a.mov',
+    ]);
+    // Gone, replaced or changed since that run, or never looked at by it.
+    assert.deepEqual(claimed(null, print()), []);
+    assert.deepEqual(claimed(print({ ino: 2 }), print()), []);
+    assert.deepEqual(claimed(print({ size: 11 }), print()), []);
+    assert.deepEqual(claimed(print(), null), []);
+    // No other run made it, or none made anything of that name.
+    assert.deepEqual(claimed(print()), []);
+    assert.deepEqual(
+      [
+        ...claimedByOthers({
+          made: ['/out/a.mov'],
+          now: new Map([['/out/a.mov', print()]]),
+          others: [new Map([['/out/b.mov', print()]])],
+        }),
+      ],
+      [],
     );
   });
 

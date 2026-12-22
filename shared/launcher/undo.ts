@@ -46,6 +46,36 @@ export const unchanged = (was: Fingerprint, now: Fingerprint | null) =>
   now.ino === was.ino;
 
 /**
+ * Which of what a run made other runs still claim. Another run claims a
+ * file only while its own record of it is of the very file there now: one
+ * whose result has gone since, or been replaced (by this run's own of the
+ * same name, say), no longer does, so a run saved under the names of an
+ * earlier one's results can be undone. Two runs whose records are both of
+ * the file still there both claim it, and neither's Undo takes it.
+ */
+export function claimedByOthers({
+  made,
+  now,
+  others,
+}: {
+  /** What the run being undone made. */
+  made: readonly string[];
+  /** Each as it is now; null if it is gone. */
+  now: ReadonlyMap<string, Fingerprint | null>;
+  /** What each other run recorded of what it made, as it ended. */
+  others: readonly ReadonlyMap<string, Fingerprint | null>[];
+}): Set<string> {
+  return new Set(
+    made.filter((file) =>
+      others.some((recorded) => {
+        const theirs = recorded.get(file);
+        return !!theirs && unchanged(theirs, now.get(file) ?? null);
+      }),
+    ),
+  );
+}
+
+/**
  * Which of what a run made Undo moves to the Trash, and which it leaves:
  * one never recorded, one that is a file some run was run on, one another
  * run also made, and one changed or gone since are left. Of those left,
@@ -67,7 +97,7 @@ export function undoPlan({
   now: ReadonlyMap<string, Fingerprint | null>;
   /** Every file any run was run on. */
   originals: ReadonlySet<string>;
-  /** What other runs made. */
+  /** What other runs made and still claim: see claimedByOthers. */
   others: ReadonlySet<string>;
 }): { trash: string[]; left: string[]; theirs: string[] } {
   const trash: string[] = [];

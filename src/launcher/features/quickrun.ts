@@ -24,9 +24,9 @@ import {
 } from '../../../shared/launcher/launch';
 import { Confirm } from '../../../shared/launcher/confirm';
 import {
+  claimedByOthers,
   type Fingerprint,
   UNDO_KEY_MS,
-  unchanged,
   undoNote,
   undoPlan,
 } from '../../../shared/launcher/undo';
@@ -1122,19 +1122,15 @@ export class QuickRuns {
       ),
     );
     // Another run claims a file only while it is still as that run left
-    // it. One whose result has gone since, or been replaced (by this run's
-    // own of the same name, say), no longer does, so a run saved under the
-    // names of an earlier one's results can be undone. Two runs whose
-    // record is of the very file still there both claim it, and neither's
-    // Undo takes it.
-    const others = new Set(
-      batch.outputs.filter((file) =>
-        this.batches.some((one) => {
-          const theirs = one === batch ? undefined : one.made.get(file);
-          return !!theirs && unchanged(theirs, now.get(file) ?? null);
-        }),
-      ),
-    );
+    // it, so a run saved under the names of an earlier one's results,
+    // gone or replaced since, can be undone.
+    const others = claimedByOthers({
+      made: batch.outputs,
+      now,
+      others: this.batches
+        .filter((one) => one !== batch)
+        .map(({ made }) => made),
+    });
     const plan = undoPlan({
       made: batch.outputs,
       recorded: batch.made,
