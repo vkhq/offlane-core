@@ -824,15 +824,48 @@ describe('converting a document, with a fake worker', () => {
     shared.stop();
   });
 
-  test('the worker is let go of once idle', async () => {
+  test('the worker is let go of once idle', async (t) => {
+    // The clock is the test's own, so a slow machine can't run the idle
+    // time out before the worker is looked at: the fake worker's answer
+    // and the idle time pass only when the test says so.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const idleMs = 1_000;
     const { engine, workers } = converter(
       () => ({ answer: done, files: { 'output.rtf': '{\\rtf1 a}' } }),
-      { idleMs: 20 },
+      { idleMs },
     );
-    const { dir, input } = job('Idle.docx');
-    await engine.convert(input, path.join(dir, 'Idle.rtf'));
+    /** Converts one document, the worker answering 5 ms after it is asked
+     *  for the `nth` time. */
+    const convert = async (name: string, nth: number) => {
+      const { dir, input } = job(`${name}.docx`);
+      const converting = engine.convert(input, path.join(dir, `${name}.rtf`));
+      // Ours to await below; until then a failure must not go unhandled.
+      let ended = false;
+      const settled = () => {
+        ended = true;
+      };
+      converting.then(settled, settled);
+      while (workers.started[0]?.sent.length !== nth) {
+        // One that ended before the worker was asked says why, rather
+        // than being waited on for ever: no time limit runs out here.
+        if (ended) return converting;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(workers.started[0].killed, false, 'kept while it runs');
+      t.mock.timers.tick(5);
+      await converting;
+    };
+    await convert('Idle', 1);
+    t.mock.timers.tick(idleMs - 1);
+    assert.equal(workers.started[0].killed, false, 'kept for the idle time');
+    // A run that starts before the time is up keeps the worker, and the
+    // idle time begins anew once it ends.
+    await convert('Again', 2);
+    assert.equal(workers.started.length, 1);
     assert.equal(workers.started[0].killed, false);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    t.mock.timers.tick(idleMs - 1);
+    assert.equal(workers.started[0].killed, false, 'the idle time began anew');
+    t.mock.timers.tick(1);
     assert.equal(workers.started[0].killed, true);
   });
 
