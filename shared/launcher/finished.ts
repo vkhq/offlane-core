@@ -14,7 +14,8 @@ export const MAX_FINISHED = 3;
 /** An ended run, as far as its row needs it. */
 export interface FinishedRun {
   id: string;
-  /** "Muted clip.mov", "Muted 5 files". */
+  /** "Muted clip.mov", "Muted a.mov and 2 more"; of one that saved
+   *  nothing, its tool and its files: "Compress PDF: tiny.pdf". */
   title: string;
   detail: string;
   state: 'done' | 'failed';
@@ -37,7 +38,9 @@ export interface FinishedRun {
 
 /** What a run's row says at its right of how it ended, where its tool's
  *  usual word wouldn't say it: it failed, or it worked with nothing to
- *  save, which is never said as failed. */
+ *  save, which is never said as failed. This is the one place a row says
+ *  that nothing was saved: its title names its tool and files, and its
+ *  line says why. */
 export const FINISHED_LABELS = {
   failed: 'Failed',
   nothing: 'Nothing Saved',

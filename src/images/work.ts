@@ -17,6 +17,7 @@ import {
   type CutoutOp,
   subjectBox,
 } from '../../shared/images/cutout';
+import { ALREADY_SMALL } from '../../shared/pdf/compress';
 import { redactExif } from './exif';
 import { markupWork } from './markup';
 import {
@@ -467,7 +468,7 @@ async function work(job: ImageJob, given: WorkDeps): Promise<ImageResult> {
     return {
       file: null,
       ext,
-      ...note(['Already as small as it gets.', ...extra]),
+      ...note([ALREADY_SMALL, ...extra]),
     };
   }
   deps.progress?.(100);

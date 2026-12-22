@@ -20,7 +20,10 @@ export interface QuickJob {
   toolId: string;
   /** What it runs on: "demo.mov" or "5 videos". */
   label: string;
-  /** "Muting clip.mov", then "Muted clip.mov". */
+  /** "Muting clip.mov", then "Muted clip.mov": of several files, "Muted
+   *  a.mov and b.mov", "Muted a.mov and 2 more". One that worked and saved
+   *  nothing names its tool and its files, and claims nothing was done:
+   *  "Compress PDF: tiny.pdf"; why is in `detail`, once. */
   title: string;
   /** A line under it: how far it is, what it made, or what went wrong.
    *  While it runs, a second line, after a line break, says it can take a
@@ -67,6 +70,37 @@ export function sizesSaid(
     if (saved > 0) return `${said}, ${saved}% smaller`;
   }
   return known.length > 1 ? `${known.length} files, ${said}` : said;
+}
+
+/** The longest a file's name is in a run's title, in characters. */
+export const TITLE_NAME_MAX = 32;
+
+/**
+ * A file's name short enough for a title beside others: a long one is cut
+ * in the middle, keeping more of its start, and its end whole enough that
+ * its extension shows: "Holiday in the hil….final.png".
+ */
+export function nameInTitle(name: string, most = TITLE_NAME_MAX): string {
+  const letters = Array.from(name);
+  if (letters.length <= most) return name;
+  const end = Math.floor((most - 1) * 0.4);
+  const start = most - 1 - end;
+  return `${letters.slice(0, start).join('')}…${letters.slice(-end).join('')}`;
+}
+
+/**
+ * The files a run was on, as its title names them, so that two runs of one
+ * tool don't read alike: one by its name, two by both ("pond.png and
+ * hill.png"), more as the first and how many besides ("pond.png and 2
+ * more"). "0 files" for none.
+ */
+export function namesSaid(names: readonly string[]): string {
+  const [first, second] = names.map((name) => nameInTitle(name));
+  if (first === undefined) return '0 files';
+  if (second === undefined) return first;
+  return names.length === 2
+    ? `${first} and ${second}`
+    : `${first} and ${names.length - 1} more`;
 }
 
 /** What can be done to one. */
@@ -193,7 +227,11 @@ export function jobAnnouncement(
     if (was === job.state) continue;
     before.set(job.id, job.state);
     if (job.state === 'running') said.push(`Started: ${job.title}`);
-    else said.push(job.title);
+    // One that worked and saved nothing is titled by its tool and file
+    // alone: why is in the first line under it, and is said with it.
+    else if (job.state === 'done' && job.made === 0 && job.detail) {
+      said.push(`${job.title}. ${job.detail.split('\n')[0]}`);
+    } else said.push(job.title);
   }
   for (const id of before.keys()) {
     if (!jobs.some((job) => job.id === id)) before.delete(id);

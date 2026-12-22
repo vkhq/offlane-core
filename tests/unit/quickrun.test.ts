@@ -10,7 +10,6 @@ import {
   recordQuickRun,
 } from '../../src/launcher/features/quickHistory';
 import {
-  leftAsWas,
   type QuickNote,
   type QuickQueue,
   QuickRuns,
@@ -26,13 +25,21 @@ import {
 } from '../../shared/launcher/finished';
 import { heldRowId } from '../../shared/launcher/held';
 import {
+  jobAnnouncement,
+  namesSaid,
+  nameInTitle,
   quickJobActions,
   quickJobTitles,
   sizesSaid,
+  TITLE_NAME_MAX,
 } from '../../shared/launcher/quickJobs';
 import { namedFacts, quickActions } from '../../shared/launcher/heldRows';
 import type { Launch } from '../../shared/launcher/launch';
-import { ALREADY_SMALL } from '../../shared/pdf/compress';
+import {
+  ALREADY_SMALL,
+  ALREADY_SMALL_ALL,
+  saidOfSeveral,
+} from '../../shared/pdf/compress';
 import { NOTHING_SAVED, SessionStore } from '../../src/storage/sessions';
 import {
   CLEARED_NOTE,
@@ -111,7 +118,14 @@ function setup({
   open = false,
   saves = true,
   launch = mute,
-}: { open?: boolean; saves?: boolean; launch?: Launch } = {}) {
+  tool,
+}: {
+  open?: boolean;
+  saves?: boolean;
+  launch?: Launch;
+  /** The tool's title, as the catalog gives it. */
+  tool?: string;
+} = {}) {
   const events = new EventEmitter();
   const asked: unknown[] = [];
   const cancelled: string[] = [];
@@ -163,6 +177,7 @@ function setup({
     visible: () => state.open,
     changed: () => void (state.changes += 1),
     notify: ({ title, body, outputs }) => notes.push({ title, body, outputs }),
+    ...(tool && { titleOf: () => tool }),
   });
   return { quick, asked, notes, end, events, state, cancelled };
 }
@@ -307,7 +322,12 @@ describe('running', () => {
     const [ended] = quick.list();
     assert.deepEqual(
       [ended.state, ended.title, ended.detail, ended.made],
-      ['done', 'Muted 2 files, 1 failed', '1 failed. b.mov: Broken.', 2],
+      [
+        'done',
+        'Muted a.mov and d.mov, 1 failed',
+        '1 failed. b.mov: Broken.',
+        2,
+      ],
     );
   });
 
@@ -964,6 +984,82 @@ describe('in History', () => {
   });
 });
 
+describe('a run names the files it was on', () => {
+  /** The row of a run of Mute on `paths`, all of which worked. */
+  function rowOf(paths: string[]) {
+    const { quick, end, state } = setup({ open: true });
+    quick.start({ toolId: 'mute-video', paths });
+    for (const at of paths.keys()) end(`${at}`, { status: 'done' });
+    quick.list();
+    quick.closed();
+    state.open = true;
+    return quick.finished()[0];
+  }
+
+  test('one by its name, two by both, more as the first and a count', () => {
+    assert.equal(rowOf(['/p/pond.png']).title, 'Muted pond.png');
+    assert.equal(
+      rowOf(['/p/pond.png', '/p/hill.png']).title,
+      'Muted pond.png and hill.png',
+    );
+    assert.equal(
+      rowOf(['/p/pond.png', '/p/hill.png', '/p/sky.png']).title,
+      'Muted pond.png and 2 more',
+    );
+    assert.equal(
+      rowOf(['/1.png', '/2.png', '/3.png', '/4.png', '/5.png']).title,
+      'Muted 1.png and 4 more',
+    );
+  });
+
+  test('two runs of one tool on different files are two different rows', () => {
+    const { quick, end, state } = setup({ open: true });
+    quick.start({
+      toolId: 'mute-video',
+      paths: ['/p/pond.png', '/p/hill.png'],
+    });
+    quick.start({ toolId: 'mute-video', paths: ['/p/sky.png', '/p/sea.png'] });
+    for (const at of [0, 1, 2, 3]) end(`${at}`, { status: 'done' });
+    quick.list();
+    quick.closed();
+    state.open = true;
+    const titles = quick.finished().map(({ title }) => title);
+    assert.deepEqual(titles.sort(), [
+      'Muted pond.png and hill.png',
+      'Muted sky.png and sea.png',
+    ]);
+  });
+
+  test('only the files that worked are named, beside how many failed', () => {
+    const { quick, end } = setup({ open: true });
+    quick.start({
+      toolId: 'mute-video',
+      paths: ['/a.mov', '/b.mov', '/c.mov'],
+    });
+    end('0', { status: 'failed', error: 'Broken.' });
+    end('1', { status: 'done' });
+    end('2', { status: 'done' });
+    assert.equal(quick.list()[0].title, 'Muted b.mov and c.mov, 1 failed');
+  });
+
+  test('a long name is cut in the middle, so its extension shows', () => {
+    const long = 'Holiday in the hills, the whole family.final.png';
+    const cut = nameInTitle(long);
+    assert.equal(Array.from(cut).length, TITLE_NAME_MAX);
+    assert.equal(cut, 'Holiday in the hill…ly.final.png');
+    assert.ok(cut.endsWith('.png'));
+    assert.equal(nameInTitle('pond.png'), 'pond.png');
+    // Never through the middle of a character made of two.
+    const faces = `${'😀'.repeat(40)}.png`;
+    assert.equal(Array.from(nameInTitle(faces)).length, TITLE_NAME_MAX);
+    assert.ok(!/[\uD800-\uDBFF]…|…[\uDC00-\uDFFF]/.test(nameInTitle(faces)));
+    assert.equal(namesSaid([long, 'hill.png']), `${cut} and hill.png`);
+    assert.equal(namesSaid([long, 'b', 'c']), `${cut} and 2 more`);
+    assert.equal(namesSaid([]), '0 files');
+    assert.equal(rowOf([`/p/${long}`]).title, `Muted ${cut}`);
+  });
+});
+
 describe('a run that saved nothing', () => {
   // A picture already as small as it gets ends done, with no file.
   const note = 'Already as small as it gets.';
@@ -980,7 +1076,11 @@ describe('a run that saved nothing', () => {
   });
 
   test('its row says it worked with nothing to save, never that it failed', () => {
-    const { quick, end, state } = setup({ open: true, saves: false });
+    const { quick, end, state } = setup({
+      open: true,
+      saves: false,
+      tool: 'Mute Video',
+    });
     const id = quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
     end('0', { status: 'done', note });
     quick.list();
@@ -988,7 +1088,9 @@ describe('a run that saved nothing', () => {
     state.open = true;
     const [row] = quick.finished();
     assert.equal(row.id, runItemId(id));
-    assert.equal(row.title, 'Muted clip.mov');
+    // Nothing was muted: the title names the tool and the file, and claims
+    // nothing.
+    assert.equal(row.title, 'Mute Video: clip.mov');
     assert.equal(row.subtitle, note);
     assert.equal(row.label, FINISHED_LABELS.nothing);
     assert.notEqual(row.label, FINISHED_LABELS.failed);
@@ -1000,111 +1102,132 @@ describe('a run that saved nothing', () => {
     action: 'Compress',
     words: { doing: 'Compressing', done: 'Compressed' },
   };
+  const compressing = (more: Parameters<typeof setup>[0] = {}) =>
+    setup({ saves: false, launch: compress, tool: 'Compress PDF', ...more });
 
-  test('compressed to no smaller, its title says so, not that it was compressed', () => {
+  /** How often `words` are said in `text`, whatever their case. */
+  const times = (text: string, words: string) =>
+    text.toLowerCase().split(words.toLowerCase()).length - 1;
+
+  test('compressed to no smaller, it is said once: on its card, its row and its notification', () => {
+    const { quick, end, notes, state } = compressing();
+    quick.start({ toolId: 'mute-video', paths: ['/p/tiny.pdf'] });
+    end('0', { status: 'done', note });
+    // The title names the tool and the file; the reason is the body.
+    assert.deepEqual(notes, [
+      { title: 'Compress PDF: tiny.pdf', body: note, outputs: [] },
+    ]);
+    state.open = true;
+    const [card] = quick.list();
+    assert.equal(card.title, 'Compress PDF: tiny.pdf');
+    assert.equal(card.detail, note);
+    quick.closed();
+    state.open = true;
+    const [row] = quick.finished();
+    assert.equal(row.title, 'Compress PDF: tiny.pdf');
+    assert.equal(row.subtitle, note);
+    assert.equal(row.label, 'Nothing Saved');
+    // Each thing once in all the row says: the reason, and that nothing
+    // was saved, which is only its state at its right.
+    const all = [row.title, row.subtitle, row.label].join(' / ');
+    assert.equal(times(all, 'as small as'), 1);
+    assert.equal(times(all, 'nothing saved'), 1);
+    assert.equal(times(`${card.title} / ${card.detail}`, 'as small as'), 1);
+    assert.equal(times(`${card.title} / ${card.detail}`, 'nothing saved'), 0);
+  });
+
+  test('without a tool’s title, its title is the file alone', () => {
     const { quick, end, notes } = setup({ saves: false, launch: compress });
     quick.start({ toolId: 'mute-video', paths: ['/p/tiny.pdf'] });
     end('0', { status: 'done', note });
+    assert.deepEqual(notes, [{ title: 'tiny.pdf', body: note, outputs: [] }]);
+  });
+
+  test('several compressed to no smaller are named, and why is said of them all', () => {
+    const { quick, end, notes } = compressing();
+    quick.start({ toolId: 'mute-video', paths: ['/p/a.pdf', '/p/b.pdf'] });
+    end('0', { status: 'done', note });
+    end('1', { status: 'done', note });
     assert.deepEqual(notes, [
       {
-        title: 'tiny.pdf: already as small as it gets',
-        // Not the title's words again: what that leaves.
-        body: 'Nothing saved: the original is as it was.',
+        title: 'Compress PDF: a.pdf and b.pdf',
+        body: 'Already as small as they get.',
         outputs: [],
       },
     ]);
-    const [shown] = quick.list();
-    assert.equal(shown.title, 'tiny.pdf: already as small as it gets');
-    assert.equal(shown.detail, leftAsWas(1));
-    assert.ok(!shown.title.toLowerCase().includes(shown.detail.toLowerCase()));
-
-    const several = setup({ saves: false, launch: compress });
-    several.quick.start({
-      toolId: 'mute-video',
-      paths: ['/p/a.pdf', '/p/b.pdf'],
-    });
-    several.end('0', { status: 'done', note });
-    several.end('1', { status: 'done', note });
-    assert.equal(
-      several.notes[0].title,
-      '2 files: already as small as they get',
-    );
-    assert.equal(
-      several.notes[0].body,
-      'Nothing saved: the originals are as they were.',
-    );
+    assert.equal(ALREADY_SMALL_ALL, 'Already as small as they get.');
   });
 
-  test('compressed to no smaller, whatever else its note says stays', () => {
-    const { quick, end } = setup({
-      open: true,
-      saves: false,
-      launch: compress,
-    });
+  test('every tool that saves nothing is said alike', () => {
+    // A picture's note, from Compress Images, or any other tool's.
+    for (const tool of ['Compress Images', 'Mute Video']) {
+      const { quick, end, notes } = setup({ saves: false, tool });
+      quick.start({ toolId: 'mute-video', paths: ['/p/tiny.png'] });
+      end('0', { status: 'done', note });
+      assert.deepEqual(notes, [
+        { title: `${tool}: tiny.png`, body: note, outputs: [] },
+      ]);
+    }
+  });
+
+  test('whatever else its note says stays, as the tool wrote it', () => {
+    const { quick, end } = compressing({ open: true });
     quick.start({ toolId: 'mute-video', paths: ['/p/tiny.png'] });
     end('0', { status: 'done', note: `${note} Its colours were kept.` });
-    assert.equal(
-      quick.list()[0].detail,
-      'Nothing saved: the original is as it was. Its colours were kept.',
-    );
+    assert.equal(quick.list()[0].detail, `${note} Its colours were kept.`);
 
-    // A note that says something else already is left as it is.
-    const under = setup({ open: true, saves: false, launch: compress });
-    under.quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
-    const left = 'Already under 10 MB, so it was left as it is.';
-    under.end('0', { status: 'done', note: left });
-    assert.equal(under.quick.list()[0].detail, left);
-  });
-
-  test('compressed to no smaller, a note that says something first keeps it', () => {
     // A picture's note says what its format loses before it says that
     // nothing was saved.
-    const { quick, end } = setup({
-      open: true,
-      saves: false,
-      launch: compress,
-    });
-    quick.start({ toolId: 'mute-video', paths: ['/p/tiny.gif'] });
+    const first = compressing({ open: true });
+    first.quick.start({ toolId: 'mute-video', paths: ['/p/tiny.gif'] });
     const lost = 'GIF files made here don’t keep the camera details and dates.';
-    end('0', { status: 'done', note: `${lost} ${note}` });
-    const [shown] = quick.list();
-    assert.equal(shown.title, 'tiny.gif: already as small as it gets');
-    assert.equal(shown.detail, `${lost} ${leftAsWas(1)}`);
+    first.end('0', { status: 'done', note: `${lost} ${note}` });
+    const [shown] = first.quick.list();
+    assert.equal(shown.title, 'Compress PDF: tiny.gif');
+    assert.equal(shown.detail, `${lost} ${note}`);
+  });
 
+  test('of several, a shared note is said of them all; differing notes are not guessed at', () => {
+    assert.equal(saidOfSeveral(note), ALREADY_SMALL_ALL);
+    assert.equal(saidOfSeveral(`Kept. ${note}`), `Kept. ${ALREADY_SMALL_ALL}`);
+    assert.equal(
+      saidOfSeveral(`${note} Its colours were kept.`),
+      `${ALREADY_SMALL_ALL} Its colours were kept.`,
+    );
     // Only as a sentence of its own: words that merely end alike stay.
-    const other = setup({ open: true, saves: false, launch: compress });
-    other.quick.start({ toolId: 'mute-video', paths: ['/p/tiny.gif'] });
-    const alike = `Not ${note}`;
-    other.end('0', { status: 'done', note: alike });
-    assert.equal(other.quick.list()[0].detail, alike);
+    assert.equal(saidOfSeveral(`Not ${note}`), `Not ${note}`);
+    assert.equal(saidOfSeveral('Left as it is.'), 'Left as it is.');
+
+    const { quick, end, notes } = compressing();
+    quick.start({ toolId: 'mute-video', paths: ['/p/a.png', '/p/b.png'] });
+    end('0', { status: 'done', note });
+    end('1', { status: 'done', note: 'Already under 10 MB.' });
+    assert.equal(notes[0].title, 'Compress PDF: a.png and b.png');
+    assert.equal(notes[0].body, 'Nothing needed saving.');
   });
 
   test('its note is the tools’ own, word for word', () => {
-    // The card looks for these words: a tool that says them differently
-    // would have its card say them twice again.
     assert.equal(ALREADY_SMALL, note);
   });
 
-  test('compressed to no smaller beside a failure, its title says so too', () => {
-    const { quick, end, notes } = setup({ saves: false, launch: compress });
+  test('compressed to no smaller beside a failure, both are said, once each', () => {
+    const { quick, end, notes } = compressing();
     quick.start({
       toolId: 'mute-video',
       paths: ['/p/tiny.pdf', '/p/broken.pdf'],
     });
     end('0', { status: 'done', note });
     end('1', { status: 'failed', error: 'This PDF is damaged.' });
+    assert.equal(notes[0].title, 'Compress PDF: tiny.pdf, 1 failed');
     assert.equal(
-      notes[0].title,
-      '1 file: already as small as it gets, 1 failed',
+      notes[0].body,
+      `${note} 1 failed. broken.pdf: This PDF is damaged.`,
     );
-    assert.equal(
-      quick.list()[0].title,
-      '1 file: already as small as it gets, 1 failed',
-    );
+    assert.equal(quick.list()[0].title, 'Compress PDF: tiny.pdf, 1 failed');
   });
 
   test('compressed smaller, it is still "Compressed"', () => {
-    const { quick, end, notes } = setup({ launch: compress });
+    const { quick, end, notes } = compressing({ saves: true });
     quick.start({ toolId: 'mute-video', paths: ['/p/big.pdf'] });
     end('0', { status: 'done' });
     assert.equal(notes[0].title, 'Compressed big.pdf');
@@ -1112,13 +1235,35 @@ describe('a run that saved nothing', () => {
   });
 
   test('its notification has nothing to show in Finder', () => {
-    const { quick, end, notes } = setup({ saves: false });
+    const { quick, end, notes } = setup({ saves: false, tool: 'Mute Video' });
     quick.start({ toolId: 'mute-video', paths: ['/v/a.mov', '/v/b.mov'] });
-    end('0', { status: 'done', note });
-    end('1', { status: 'done', note });
+    end('0', { status: 'done' });
+    end('1', { status: 'done' });
     assert.deepEqual(notes, [
-      { title: 'Muted 2 files', body: 'Nothing needed saving.', outputs: [] },
+      {
+        title: 'Mute Video: a.mov and b.mov',
+        body: 'Nothing needed saving.',
+        outputs: [],
+      },
     ]);
+  });
+
+  test('VoiceOver is told why with its title, as the title alone no longer says', () => {
+    const { quick, end } = compressing({ open: true });
+    quick.start({ toolId: 'mute-video', paths: ['/p/tiny.pdf'] });
+    end('0', { status: 'done', note });
+    assert.equal(
+      jobAnnouncement(new Map(), quick.list()),
+      `Compress PDF: tiny.pdf. ${note}`,
+    );
+    // One that saved something is said by its title, as before.
+    const saved = setup({ open: true });
+    saved.quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    saved.end('0', { status: 'done' });
+    assert.equal(
+      jobAnnouncement(new Map(), saved.quick.list()),
+      'Muted clip.mov',
+    );
   });
 
   test('in History it is still a run', async () => {

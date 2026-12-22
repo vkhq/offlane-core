@@ -37,6 +37,28 @@ export const MAX_TARGET_TRIES = 4;
 /** Said when a PDF can't be made enough smaller to be worth a new file. */
 export const ALREADY_SMALL = 'Already as small as it gets.';
 
+/** The same, said once of several files of a run that were all so. */
+export const ALREADY_SMALL_ALL = 'Already as small as they get.';
+
+/**
+ * What one file's note says, as said of several files that all have it:
+ * ALREADY_SMALL becomes ALREADY_SMALL_ALL, alone or as a sentence of its
+ * own at either end of the note; anything else is as it was.
+ */
+export function saidOfSeveral(note: string): string {
+  if (note === ALREADY_SMALL) return ALREADY_SMALL_ALL;
+  if (
+    note.endsWith(` ${ALREADY_SMALL}`) &&
+    /[.!?]$/.test(note.slice(0, -ALREADY_SMALL.length - 1))
+  ) {
+    return `${note.slice(0, -ALREADY_SMALL.length)}${ALREADY_SMALL_ALL}`;
+  }
+  if (note.startsWith(`${ALREADY_SMALL} `)) {
+    return `${ALREADY_SMALL_ALL}${note.slice(ALREADY_SMALL.length)}`;
+  }
+  return note;
+}
+
 /** A picture's size in pixels. */
 export type Pixels = readonly [width: number, height: number];
 

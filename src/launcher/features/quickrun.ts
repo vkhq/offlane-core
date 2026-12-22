@@ -40,13 +40,14 @@ import {
   allText,
   CANCEL_ASKS_MS,
   cancelQuestion,
+  namesSaid,
   type QuickJob,
   type QuickJobAction,
   quickJobAsks,
   sizesSaid,
 } from '../../../shared/launcher/quickJobs';
 import type { LauncherItem } from '../../../shared/launcher/types';
-import { ALREADY_SMALL } from '../../../shared/pdf/compress';
+import { saidOfSeveral } from '../../../shared/pdf/compress';
 import { type RecipeRunView, recipeValues } from '../../../shared/recipes/run';
 import { SAVE_FOLDER_NAME } from '../../../shared/saveFolder';
 import { type SavedPlace, savedAwayLine } from '../../../shared/saveTargets';
@@ -220,6 +221,10 @@ interface Batch {
   /** Its card's words, and its tool's action. */
   words: { doing: string; done: string };
   action: string;
+  /** What it is known by where its verb can't be said, as of a run that
+   *  saved nothing: its tool's title ("Compress PDF"), or its recipe's
+   *  name; none where the tool has no title to give. */
+  named?: string;
   /** Each as it last stood. */
   jobs: Map<string, ToolJob>;
   waiting: Set<string>;
@@ -395,6 +400,7 @@ export class QuickRuns {
       this.starting = null;
     }
     this.deps.ran?.(toolId, values);
+    const title = this.deps.titleOf?.(toolId);
     const batch: Batch = {
       id: randomUUID(),
       startedAt: (this.deps.now ?? Date.now)(),
@@ -410,6 +416,7 @@ export class QuickRuns {
         done: pastTense(launch.action),
       },
       action: launch.action,
+      ...(title && { named: title }),
       jobs: new Map(jobs.map((job) => [job.id, begun.get(job.id) ?? job])),
       waiting: new Set(jobs.map(({ id }) => id)),
       outputs: [],
@@ -463,7 +470,6 @@ export class QuickRuns {
       session: batch.session,
     });
     changed();
-    const title = this.deps.titleOf?.(toolId);
     this.tell({
       kind: 'started',
       id: batch.id,
@@ -833,6 +839,7 @@ export class QuickRuns {
       label,
       words: run.words ?? { doing: 'Working on', done: 'Finished' },
       action: run.name,
+      named: run.name,
       jobs: new Map([[runId, job]]),
       waiting: new Set([runId]),
       outputs: [],
@@ -1483,71 +1490,51 @@ function showRunning({ words, jobs, waiting }: Batch): Shown {
 }
 
 function showEnded(batch: Batch): Shown {
-  const { words, action } = batch;
+  const { words, action, named } = batch;
   const ended = endedOf(batch);
-  const failed = ended.filter(({ status }) => status === 'failed').length;
-  const worked = ended.length - failed;
+  const did = ended.filter(({ status }) => status === 'done');
+  const failed = ended.length - did.length;
   const { state, detail } = endedDetail({
     jobs: ended,
     outputs: batch.outputs,
     saved: batch.saved,
     smaller: action === 'Compress',
   });
-  // A file made no smaller is saved as nothing: its title says so, not
-  // that it was compressed, whether or not others failed beside it.
-  const unchanged = action === 'Compress' && batch.outputs.length === 0;
-  const asSmall = `already as small as ${worked === 1 ? 'it gets' : 'they get'}`;
-  // Its title then says why nothing was saved, so the line under it says
-  // what that leaves, not the same words again.
-  const under = unchanged && worked > 0 ? besideTitle(detail, worked) : detail;
+  if (did.length === 0) {
+    return { title: `${action} failed`, detail, state, progress: null };
+  }
+  // The files that worked, by name, so two runs of one tool on different
+  // files don't read alike.
+  const files = namesSaid(did.map(({ input }) => input));
+  const beside = failed > 0 ? `, ${failed} failed` : '';
+  // A run that saved nothing did nothing its verb could claim (a file made
+  // no smaller wasn't compressed): its title names its tool and its files,
+  // and the line under it says why, once.
   const title =
-    worked === 0
-      ? `${action} failed`
-      : unchanged
-        ? ended.length === 1
-          ? `${ended[0].input}: ${asSmall}`
-          : failed > 0
-            ? `${filesOf(worked)}: ${asSmall}, ${failed} failed`
-            : `${filesOf(worked)}: ${asSmall}`
-        : ended.length === 1
-          ? `${words.done} ${ended[0].input}`
-          : failed > 0
-            ? `${words.done} ${filesOf(worked)}, ${failed} failed`
-            : `${words.done} ${filesOf(worked)}`;
-  return { title, detail: under, state, progress: null };
+    batch.outputs.length === 0
+      ? `${named ? `${named}: ` : ''}${files}${beside}`
+      : `${words.done} ${files}${beside}`;
+  return { title, detail, state, progress: null };
 }
 
-/** What is said of files made no smaller, under a title that says so. */
-export const leftAsWas = (files: number) =>
-  files === 1
-    ? 'Nothing saved: the original is as it was.'
-    : 'Nothing saved: the originals are as they were.';
+/** Said of several files that all worked and saved nothing, where their
+ *  notes don't share one reason to say instead. */
+const NOTHING_NEEDED = 'Nothing needed saving.';
 
 /**
- * The line of a run that saved nothing because `worked` files were as small
- * as they get, for under a title that says so: the sentence that says it
- * again gives way to what it means for the files; anything else the line
- * says (another note, what failed) stays, before it or after: a picture's
- * note says what its format loses first.
+ * Why the jobs of a run that worked saved nothing, said once: the one
+ * job's own note; of several, the note they all share, as it is said of
+ * several; NOTHING_NEEDED where they share none.
  */
-function besideTitle(detail: string, worked: number): string {
-  for (const one of [ALREADY_SMALL, NOTHING_NEEDED]) {
-    // Only as a sentence of its own, never as the end of another's words.
-    let at = detail.indexOf(one);
-    while (at !== -1) {
-      const before = detail.slice(0, at);
-      const after = detail.slice(at + one.length);
-      if (/(^|[.!?] |\n)$/.test(before) && /^($| |\n)/.test(after)) {
-        return `${before}${leftAsWas(worked)}${after}`;
-      }
-      at = detail.indexOf(one, at + 1);
-    }
-  }
-  return detail;
+function nothingSavedWhy(worked: readonly ToolJob[]): string {
+  const [first] = worked;
+  if (worked.length === 1) return first.note ?? '';
+  const shared =
+    first?.note && worked.every(({ note }) => note === first.note)
+      ? first.note
+      : null;
+  return shared ? saidOfSeveral(shared) : NOTHING_NEEDED;
 }
-
-/** Said of several files that all worked and saved nothing. */
-const NOTHING_NEEDED = 'Nothing needed saving.';
 
 /** What a run had come to once every job of it ended: its jobs that were
  *  done or failed (none cancelled), what they made in order, where each
@@ -1628,13 +1615,19 @@ export function endedDetail({ jobs, outputs, saved, smaller }: RunEnd): {
       ),
     };
   }
+  // Where nothing was saved, why comes first: beside a failure too, as
+  // nothing else says what became of the files that worked.
+  const nothing =
+    outputs.length === 0
+      ? nothingSavedWhy(jobs.filter(({ status }) => status === 'done'))
+      : '';
   const said = first
-    ? `${failed.length} failed. ${why}`
+    ? [nothing, `${failed.length} failed. ${why}`].filter(Boolean).join(' ')
     : outputs.length > 0
       ? sizes
         ? `All saved${folderSaid}: ${sizes}.`
         : `All saved${folderSaid}.`
-      : NOTHING_NEEDED;
+      : nothing;
   return {
     state: 'done',
     // No job's note is shown here, so where they went is always said, and
