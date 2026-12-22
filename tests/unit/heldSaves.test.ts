@@ -215,6 +215,7 @@ function world({ place = 'folder' as SavePlace } = {}) {
     look,
     list,
     askListed,
+    listedDeps,
     dir,
     save,
     inbox,
@@ -524,6 +525,33 @@ describe('where a file listed for a tool picked first would save', () => {
     await assert.rejects(w.askListed('compress-video', 'file:/folder'), {
       message: NOT_TAKEN,
     });
+  });
+
+  test('a package is one file no tool takes, as it is once held', async () => {
+    const w = world();
+    // Found as a file, not a folder, and offered to a tool that takes any
+    // file and runs as it is.
+    const at = w.file(w.inbox, 'Holiday.photoslibrary');
+    const id = w.list(at);
+    const anyFile = {
+      ...w.listedDeps,
+      rows: {
+        ...w.listedDeps.rows,
+        toolsFor: (): ToolInfo[] => [
+          { id: 'compress-video', name: 'Compress Video', accepts: ['file'] },
+        ],
+      },
+    };
+    await assert.rejects(
+      listedSaveTargets('compress-video', id, false, anyFile),
+      { message: NOT_TAKEN },
+    );
+    // ↵ holds it and finds no row of any tool to do.
+    w.held.hold([at], 'search');
+    assert.deepEqual(
+      w.held.state()?.rows.filter((row) => row.toolId),
+      [],
+    );
   });
 
   test('a row that isn’t listed is refused, whatever path its id holds', async () => {

@@ -26,6 +26,7 @@ import {
   heldFilesOf,
   type HeldRow,
   type HeldSaveInput,
+  isPackage,
   selectionLabel,
 } from '../../shared/launcher/held';
 import {
@@ -442,8 +443,9 @@ export async function listedSaveTargets(
 ): Promise<SaveTargets<HeldSaveInput>> {
   const file = deps.fileOf(itemId);
   if (!file) throw new Error('That isn’t offered any more');
-  // A folder is never listed for a tool, and none takes one.
-  if (file.folder) throw new Error(NOT_TAKEN);
+  // A folder is never listed for a tool, and none takes one; nor a
+  // package (an app, a photo library), which a hold offers no tool for.
+  if (file.folder || isPackage(file.path)) throw new Error(NOT_TAKEN);
   const [kind = 'file'] = await deps.kindsOf([file.path]);
   // Hidden, or searched anew, meanwhile: the row was of what was listed
   // before.
