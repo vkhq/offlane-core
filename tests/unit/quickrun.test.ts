@@ -1056,6 +1056,29 @@ describe('a run that saved nothing', () => {
     assert.equal(under.quick.list()[0].detail, left);
   });
 
+  test('compressed to no smaller, a note that says something first keeps it', () => {
+    // A picture's note says what its format loses before it says that
+    // nothing was saved.
+    const { quick, end } = setup({
+      open: true,
+      saves: false,
+      launch: compress,
+    });
+    quick.start({ toolId: 'mute-video', paths: ['/p/tiny.gif'] });
+    const lost = 'GIF files made here don’t keep the camera details and dates.';
+    end('0', { status: 'done', note: `${lost} ${note}` });
+    const [shown] = quick.list();
+    assert.equal(shown.title, 'tiny.gif: already as small as it gets');
+    assert.equal(shown.detail, `${lost} ${leftAsWas(1)}`);
+
+    // Only as a sentence of its own: words that merely end alike stay.
+    const other = setup({ open: true, saves: false, launch: compress });
+    other.quick.start({ toolId: 'mute-video', paths: ['/p/tiny.gif'] });
+    const alike = `Not ${note}`;
+    other.end('0', { status: 'done', note: alike });
+    assert.equal(other.quick.list()[0].detail, alike);
+  });
+
   test('its note is the tools’ own, word for word', () => {
     // The card looks for these words: a tool that says them differently
     // would have its card say them twice again.

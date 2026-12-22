@@ -1474,16 +1474,23 @@ export const leftAsWas = (files: number) =>
  * The line of a run that saved nothing because `worked` files were as small
  * as they get, for under a title that says so: the sentence that says it
  * again gives way to what it means for the files; anything else the line
- * says (another note, what failed) stays.
+ * says (another note, what failed) stays, before it or after: a picture's
+ * note says what its format loses first.
  */
 function besideTitle(detail: string, worked: number): string {
-  const said = [ALREADY_SMALL, NOTHING_NEEDED];
-  const again = said.find(
-    (one) => detail === one || detail.startsWith(`${one} `),
-  );
-  return again === undefined
-    ? detail
-    : `${leftAsWas(worked)}${detail.slice(again.length)}`;
+  for (const one of [ALREADY_SMALL, NOTHING_NEEDED]) {
+    // Only as a sentence of its own, never as the end of another's words.
+    let at = detail.indexOf(one);
+    while (at !== -1) {
+      const before = detail.slice(0, at);
+      const after = detail.slice(at + one.length);
+      if (/(^|[.!?] |\n)$/.test(before) && /^($| |\n)/.test(after)) {
+        return `${before}${leftAsWas(worked)}${after}`;
+      }
+      at = detail.indexOf(one, at + 1);
+    }
+  }
+  return detail;
 }
 
 /** Said of several files that all worked and saved nothing. */
