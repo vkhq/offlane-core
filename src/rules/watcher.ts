@@ -38,7 +38,11 @@ import {
 import path from 'node:path';
 
 import { RULE_KEPT_OUT } from '../../shared/folder/keptOut';
-import { type Fingerprint, undoPlan } from '../../shared/launcher/undo';
+import {
+  claimedByOthers,
+  type Fingerprint,
+  undoPlan,
+} from '../../shared/launcher/undo';
 import type { RecipeTools } from '../../shared/recipes/check';
 import { nextFreeName, type RecipeRunView } from '../../shared/recipes/run';
 import type { Recipe } from '../../shared/recipes/types';
@@ -1408,8 +1412,9 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
 
   /**
    * Undoes one action: what it saved goes to the Trash, if unchanged since
-   * and no other action's or file's; a file it moved is put back where it
-   * was, under a free name, and remembered so no rule takes it again. Once.
+   * and not a file a rule ran on nor one another action still claims; a
+   * file it moved is put back where it was, under a free name, and
+   * remembered so no rule takes it again. Once.
    */
   async undo(actionId: string): Promise<RuleUndo> {
     await this.ready();
@@ -1435,11 +1440,16 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       recorded: new Map(action.prints),
       now,
       originals: new Set(this.state.log.map(({ file }) => file)),
-      others: new Set(
-        this.state.log
+      // Another action claims a result only while it is still as that
+      // action saved it: one whose result has gone or been replaced since
+      // doesn't hold back a later action saved under the same names.
+      others: claimedByOthers({
+        made: action.results,
+        now,
+        others: this.state.log
           .filter((one) => one !== action)
-          .flatMap(({ results }) => results),
-      ),
+          .map(({ prints }) => new Map(prints)),
+      }),
     });
     for (const file of plan.trash) {
       try {
@@ -1451,6 +1461,9 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       }
     }
     said.left = action.results.length - said.moved;
+    // Those left as another action's haven't changed, and are told apart
+    // so that a face never says they have.
+    if (plan.theirs.length > 0) said.theirs = plan.theirs.length;
     if (action.original === 'moved' && action.movedTo && action.movedPrint) {
       const there = await lookFile(action.movedTo);
       const was = action.movedPrint;

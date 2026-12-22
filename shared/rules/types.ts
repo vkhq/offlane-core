@@ -131,9 +131,13 @@ export interface DryRunFile {
 
 /** What `rules.undo` did. */
 export interface RuleUndo {
-  /** Results moved to the Trash, and those left as changed since. */
+  /** Results moved to the Trash, and those left. */
   moved: number;
   left: number;
+  /** How many of those left are as the rule saved them, left only as
+   *  another run's too: they haven't changed, and are never said to have.
+   *  The rest have changed since. Not there when none are. */
+  theirs?: number;
   /** The file it ran on was put back where it was. */
   restored: boolean;
   /** It is in the Trash, where Finder's Put Back returns it. */

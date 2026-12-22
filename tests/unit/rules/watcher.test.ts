@@ -16,6 +16,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,6 +56,9 @@ function fakeRunner(save: () => string) {
     fail: null as null | ((file: string) => string | null),
     hold: false,
     held: [] as (() => void)[],
+    /** The time each result is given, for two runs to leave the very
+     *  same file. */
+    stamp: null as null | Date,
   };
   const runner = {
     state,
@@ -70,7 +74,10 @@ function fakeRunner(save: () => string) {
         const why = state.fail?.(file) ?? null;
         const { name, ext } = path.parse(file);
         const out = path.join(save(), `${name}-small${ext}`);
-        if (!why) writeFileSync(out, 'small');
+        if (!why) {
+          writeFileSync(out, 'small');
+          if (state.stamp) utimesSync(out, state.stamp, state.stamp);
+        }
         events.emit('run-updated', {
           id,
           recipeId: recipe.id,
@@ -523,6 +530,90 @@ describe('the log, with Undo', () => {
     const [action] = (await t.rules.log()).actions;
     assert.equal(action.original, 'kept');
     assert.match(action.error ?? '', /changed while/);
+  });
+
+  /** One file run twice by a rule, with `between` done to the first
+   *  run's result before the second saves under its name: the two
+   *  actions, newest first. */
+  const twice = async (
+    t: ReturnType<typeof setUp>,
+    between: (result: string) => void,
+  ) => {
+    await t.rules.start();
+    await t.saveRule();
+    const result = path.join(t.out, 'clip-small.mov');
+    await t.arrive('clip.mov');
+    between(result);
+    // The file it ran on is put aside, not deleted, so the one that comes
+    // next under its name is surely another file.
+    renameSync(
+      path.join(t.downloads, 'clip.mov'),
+      path.join(t.home, 'first.mov'),
+    );
+    await t.arrive('clip.mov');
+    const { actions } = await t.rules.log();
+    assert.deepEqual(
+      actions.map(({ results }) => results),
+      [[result], [result]],
+    );
+    return { result, later: actions[0], earlier: actions[1] };
+  };
+
+  test('an action saved under the names of an earlier one’s results, gone since, is undone', async () => {
+    const t = setUp();
+    // Moved away as the Trash takes a file: it is still a file, elsewhere.
+    const { result, later } = await twice(t, (made) =>
+      renameSync(made, path.join(t.home, 'binned.mov')),
+    );
+    assert.deepEqual(await t.rules.undo(later.id), {
+      moved: 1,
+      left: 0,
+      restored: false,
+      inTrash: false,
+    });
+    assert.deepEqual(t.trashed, [result]);
+  });
+
+  test('and with the earlier one’s results replaced since', async () => {
+    const t = setUp();
+    const { result, later, earlier } = await twice(t, (made) => {
+      const other = path.join(t.home, 'other.mov');
+      writeFileSync(other, 'put there by hand');
+      renameSync(other, made);
+    });
+    // The earlier action's result is no longer its own: changed, and not
+    // said to be another's.
+    assert.deepEqual(await t.rules.undo(earlier.id), {
+      moved: 0,
+      left: 1,
+      restored: false,
+      inTrash: false,
+    });
+    assert.deepEqual(await t.rules.undo(later.id), {
+      moved: 1,
+      left: 0,
+      restored: false,
+      inTrash: false,
+    });
+    assert.deepEqual(t.trashed, [result]);
+  });
+
+  test('never a result another action recorded that is still as both left it', async () => {
+    const t = setUp();
+    // Both runs leave the very same file: written in place, with the same
+    // size and time.
+    t.runner.state.stamp = new Date(1_700_000_000_000);
+    const { later, earlier } = await twice(t, () => {});
+    for (const { id } of [later, earlier]) {
+      assert.deepEqual(await t.rules.undo(id), {
+        moved: 0,
+        left: 1,
+        theirs: 1,
+        restored: false,
+        inTrash: false,
+      });
+    }
+    assert.deepEqual(t.trashed, []);
   });
 
   test('keeps the latest thousand, a page at a time', async () => {
