@@ -129,6 +129,25 @@ describe('the built core', { timeout: 120_000 }, () => {
     }
   });
 
+  test('opens a zip without the call Node warns of', () => {
+    // The zip reader made its buffer with `new Buffer(size)`, which Node
+    // warns of once in every process that runs it from a bundle; the build
+    // writes it the newer way.
+    let changed = 0;
+    for (const entry of ENTRIES) {
+      const code = readFileSync(path.join(dist, entry.to), 'utf8');
+      assert.ok(!code.includes('new Buffer(toRead)'), entry.to);
+      if (code.includes('Buffer.alloc(toRead)')) changed += 1;
+    }
+    // The core installs toolkits from zips, so it at least carries it.
+    assert.ok(changed > 0);
+    assert.ok(
+      readFileSync(path.join(dist, 'core.js'), 'utf8').includes(
+        'Buffer.alloc(toRead)',
+      ),
+    );
+  });
+
   test('keeps core.js small', () => {
     const { size } = statSync(path.join(dist, 'core.js'));
     // Room for everything the core does, the Offlane folder's updates included.

@@ -15,6 +15,7 @@ import {
   ENTRIES,
   insideDist,
   officialBuild,
+  withoutOldBuffer,
 } from '../scripts/build';
 import { WRITER_THREAD_FILE } from '../src/folder/writer';
 import { INDEX_WORKER_FILE } from '../src/launcher/fileIndex/client';
@@ -218,4 +219,25 @@ test('only a build the release asks for is official', () => {
       .define,
     { __OFFLANE_OFFICIAL_BUILD__: 'true' },
   );
+});
+
+test('the zip reader is bundled without the call Node warns of', () => {
+  // The reader as it is installed: its one old call is the one changed.
+  const source = readFileSync(
+    path.join(root, 'node_modules', 'fd-slicer', 'index.js'),
+    'utf8',
+  );
+  const built = withoutOldBuffer(source);
+  assert.ok(!/\bnew Buffer\(/.test(built));
+  assert.equal(built.split('Buffer.alloc(toRead)').length, 2);
+  assert.equal(
+    built.replace('Buffer.alloc(toRead)', 'new Buffer(toRead)'),
+    source,
+  );
+  // A reader that changed stops the build rather than going out unlooked at.
+  assert.throws(() => withoutOldBuffer('var buffer = Buffer.alloc(toRead);'));
+  assert.throws(() =>
+    withoutOldBuffer('new Buffer(toRead); new Buffer(toRead);'),
+  );
+  assert.throws(() => withoutOldBuffer('new Buffer(toRead); new Buffer(n);'));
 });

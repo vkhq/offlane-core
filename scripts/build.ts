@@ -9,7 +9,7 @@
 // builds them and puts them in dist/native/ afterwards.
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { build, type BuildOptions, type Plugin } from 'esbuild';
@@ -172,6 +172,42 @@ export function coreBesidePlugin(root: string): Plugin {
   };
 }
 
+/** The zip reader's file that reads a zip's bytes from an open file. */
+const ZIP_SLICER = /\/node_modules\/fd-slicer\/index\.js$/;
+
+/** How that file makes room for what it reads, and how it does once built. */
+const OLD_BUFFER = 'new Buffer(toRead)';
+const NEW_BUFFER = 'Buffer.alloc(toRead)';
+
+/**
+ * The zip reader's source with its one `new Buffer(size)` written as
+ * `Buffer.alloc(size)`, which gives the same zeroed bytes. Node warns of
+ * the old form (DEP0005) in any code outside node_modules, which is where
+ * a bundle puts the reader, so every core and worker that opened a zip
+ * wrote that warning to the log. A source without exactly that one call
+ * throws: a reader that changed is looked at again, not built unnoticed.
+ */
+export function withoutOldBuffer(source: string): string {
+  const parts = source.split(OLD_BUFFER);
+  if (parts.length !== 2 || /\bnew Buffer\(/.test(parts.join(''))) {
+    throw new Error('The zip reader no longer makes its buffer as expected.');
+  }
+  return parts.join(NEW_BUFFER);
+}
+
+/** Bundles the zip reader without its deprecated call (see above). */
+export function zipBufferPlugin(): Plugin {
+  return {
+    name: 'zip-buffer',
+    setup(build) {
+      build.onLoad({ filter: ZIP_SLICER }, async (args) => ({
+        contents: withoutOldBuffer(await readFile(args.path, 'utf8')),
+        loader: 'js',
+      }));
+    },
+  };
+}
+
 /** The esbuild settings for one entry, kept apart so a test can read them. */
 export function bundleOptions(
   root: string,
@@ -208,6 +244,7 @@ export function bundleOptions(
     logLevel: 'warning',
     plugins: [
       ...(entry.coreBeside ? [coreBesidePlugin(root)] : []),
+      zipBufferPlugin(),
       asciiPlugin(),
     ],
     ...(entry.program && { banner: { js: '#!/usr/bin/env node' } }),
