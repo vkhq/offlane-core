@@ -4,6 +4,7 @@
 // streams the core may have outlived, and once the core stops each one
 // still running is ended and no other starts.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -16,6 +17,7 @@ import { composeCore } from '../../src/compose';
 import {
   coreWorkers,
   insideFolder,
+  isNodeWarning,
   lineSplitter,
 } from '../../src/electron/fork';
 import type { CoreElectron, CoreFork } from '../../src/electron/types';
@@ -137,7 +139,7 @@ test('what a worker writes goes to the core’s log, line by line, with its name
   const lines: [string, string][] = [];
   const workers = coreWorkers(start, {
     coreDir,
-    log: (line, stream) => lines.push([line, stream]),
+    log: (line, level) => lines.push([line, level]),
   });
   workers.fork(path.join(coreDir, 'pdf-worker.cjs'), ['job'], {
     serviceName: 'Offlane PDF',
@@ -149,13 +151,121 @@ test('what a worker writes goes to the core’s log, line by line, with its name
   worker.stderr.write('The PDF engine didn’t load (ENOENT).\nhalf a line');
   await settle();
   assert.deepEqual(lines, [
-    ['[Offlane PDF] PDF engine loaded in 12 ms.', 'out'],
-    ['[Offlane PDF] The PDF engine didn’t load (ENOENT).', 'err'],
+    ['[Offlane PDF] PDF engine loaded in 12 ms.', 'info'],
+    ['[Offlane PDF] The PDF engine didn’t load (ENOENT).', 'error'],
   ]);
   // What is left is told when the worker ends.
   worker.end();
-  assert.deepEqual(lines.at(-1), ['[Offlane PDF] half a line', 'err']);
+  assert.deepEqual(lines.at(-1), ['[Offlane PDF] half a line', 'error']);
   assert.equal(workers.running(), 0);
+});
+
+test('a warning Node prints for a worker is logged as a warning, and an error still as an error', async () => {
+  const { start, started } = fakeStart();
+  const lines: [string, string][] = [];
+  const workers = coreWorkers(start, {
+    coreDir,
+    log: (line, level) => lines.push([line, level]),
+  });
+  workers.fork(path.join(coreDir, 'pdf-worker.cjs'), [], {
+    serviceName: 'Offlane PDF',
+  });
+  const { worker } = started[0];
+  worker.spawn();
+  const deprecation =
+    '(electron:412) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues.';
+  const hint =
+    '(Use `Offlane Helper --trace-deprecation ...` to show where the warning was created)';
+  const experimental =
+    '(node:413) ExperimentalWarning: WASI is an experimental feature and might change at any time';
+  worker.stderr.write(`${deprecation}\n${hint}\n${experimental}\n`);
+  worker.stderr.write('Error: The PDF engine didn’t load (ENOENT).\n');
+  worker.stderr.write('    at load (pdf-worker.cjs:1:1)\n');
+  // The same words where a worker prints what it is doing are no warning
+  // of Node's: Node writes its own to the error stream only.
+  worker.stdout.write(`${experimental}\n`);
+  await settle();
+  assert.deepEqual(lines, [
+    [`[Offlane PDF] ${deprecation}`, 'warn'],
+    [`[Offlane PDF] ${hint}`, 'warn'],
+    [`[Offlane PDF] ${experimental}`, 'warn'],
+    ['[Offlane PDF] Error: The PDF engine didn’t load (ENOENT).', 'error'],
+    ['[Offlane PDF]     at load (pdf-worker.cjs:1:1)', 'error'],
+    [`[Offlane PDF] ${experimental}`, 'info'],
+  ]);
+});
+
+test('only Node’s own form of a warning is taken for one', () => {
+  for (const line of [
+    '(node:1) Warning: Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to 0 is unsafe.',
+    '(node:98123) [DEP0040] DeprecationWarning: The `punycode` module is deprecated.',
+    '(electron:7) MaxListenersExceededWarning: Possible EventEmitter memory leak detected.',
+    '(Use `node --trace-warnings ...` to show where the warning was created)',
+    '(Use `Offlane Helper (Plugin) --trace-deprecation ...` to show where the warning was created)',
+  ]) {
+    assert.equal(isNodeWarning(line), true, line);
+  }
+  for (const line of [
+    'Error: DeprecationWarning: this is an error that quotes a warning',
+    '(node:1) Error: something broke',
+    '(node:1) [DEP0005] DeprecationError: not a warning',
+    ' (node:1) Warning: not at the start of the line',
+    'Warning: a worker’s own words, not Node’s',
+    '(node:x) Warning: no process number',
+    '(Use `node --inspect ...` to show where the warning was created)',
+    '(Use `node --trace-warnings ...` to show where the warning was created) and more',
+    '',
+  ]) {
+    assert.equal(isNodeWarning(line), false, line);
+  }
+});
+
+test('what this Node prints for a warning is taken for one, line by line', async () => {
+  // A real process, so the form looked for is the one Node writes.
+  const script = [
+    "process.emitWarning('Old.', 'DeprecationWarning', 'DEP0005');",
+    "process.emitWarning('New.', 'ExperimentalWarning');",
+    "process.emitWarning('Plain.');",
+  ].join('');
+  const stderr = await new Promise<string>((resolve, reject) => {
+    execFile(process.execPath, ['-e', script], (error, _stdout, written) =>
+      error ? reject(error) : resolve(written),
+    );
+  });
+  const lines = stderr.split('\n').filter((line) => line.trim() !== '');
+  assert.ok(lines.length >= 3, stderr);
+  for (const line of lines) assert.equal(isNodeWarning(line), true, line);
+});
+
+test('the core’s own console takes each level a worker’s line is logged at', async () => {
+  const { start, started } = fakeStart();
+  const said: [string, string][] = [];
+  const kept = { log: console.log, warn: console.warn, error: console.error };
+  console.log = (line: string) => void said.push(['log', line]);
+  console.warn = (line: string) => void said.push(['warn', line]);
+  console.error = (line: string) => void said.push(['error', line]);
+  try {
+    const workers = coreWorkers(start, { coreDir });
+    workers.fork(path.join(coreDir, 'pandoc-worker.cjs'), [], {
+      serviceName: 'Offlane Documents',
+    });
+    const { worker } = started[0];
+    worker.spawn();
+    worker.stdout.write('Ready.\n');
+    worker.stderr.write('(node:5) ExperimentalWarning: WASI is experimental\n');
+    worker.stderr.write('The converter stopped.\n');
+    await settle();
+  } finally {
+    Object.assign(console, kept);
+  }
+  assert.deepEqual(said, [
+    ['log', '[Offlane Documents] Ready.'],
+    [
+      'warn',
+      '[Offlane Documents] (node:5) ExperimentalWarning: WASI is experimental',
+    ],
+    ['error', '[Offlane Documents] The converter stopped.'],
+  ]);
 });
 
 test('a line with no end is cut, so a worker can’t fill the core’s memory', () => {
