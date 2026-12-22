@@ -598,6 +598,52 @@ describe('the launcher as methods', () => {
         'launcher.saveTargets',
         { row: 'held:h1:compress-video', path: '/Users/someone/a.mp4' },
       ],
+      // A listed file's: the tool and the row together, each an id.
+      ['launcher.saveTargets', { tool: 'compress-video' }],
+      ['launcher.saveTargets', { file: 'file:/Users/someone/a.mp4' }],
+      ['launcher.saveTargets', { tool: 5, file: 'file:/Users/someone/a.mp4' }],
+      [
+        'launcher.saveTargets',
+        { tool: 'Compress Video', file: 'file:/Users/someone/a.mp4' },
+      ],
+      [
+        'launcher.saveTargets',
+        { tool: 'a'.repeat(65), file: 'file:/Users/someone/a.mp4' },
+      ],
+      [
+        'launcher.saveTargets',
+        { tool: 'compress-video', file: '/Users/someone/a.mp4' },
+      ],
+      ['launcher.saveTargets', { tool: 'compress-video', file: 'file:' }],
+      ['launcher.saveTargets', { tool: 'compress-video', file: 'run:1' }],
+      [
+        'launcher.saveTargets',
+        { tool: 'compress-video', file: 'held:h1:compress-video' },
+      ],
+      [
+        'launcher.saveTargets',
+        { tool: 'compress-video', file: `file:/${'a'.repeat(1100)}` },
+      ],
+      [
+        'launcher.saveTargets',
+        {
+          tool: 'compress-video',
+          file: 'file:/Users/someone/a.mp4',
+          elsewhere: 1,
+        },
+      ],
+      [
+        'launcher.saveTargets',
+        {
+          row: 'held:h1:compress-video',
+          tool: 'compress-video',
+          file: 'file:/Users/someone/a.mp4',
+        },
+      ],
+      [
+        'launcher.saveTargets',
+        { row: 'held:h1:compress-video', tool: 'compress-video' },
+      ],
     ];
     for (const [name, params] of refused) {
       test(`${name} ${JSON.stringify(params).slice(0, 60)}`, async () => {
@@ -857,6 +903,35 @@ describe('the launcher as methods', () => {
       {
         name: 'heldSaveTargets',
         args: [`held:h1:recipe-${'a'.repeat(32)}`, true],
+      },
+    ]);
+  });
+
+  test('where a file listed for a tool picked first saves is asked by the tool’s id and the row’s', async () => {
+    const { registry, calls } = made();
+    const asked = await registry.call('launcher.saveTargets', app, {
+      tool: 'compress-video',
+      file: 'file:/Users/someone/a.mp4',
+    });
+    assert.deepEqual(asked, {
+      result: {
+        items: [{ input: { held: 0, name: 'a.mp4' }, to: 'beside' }],
+        summary: 'beside',
+      },
+    });
+    await registry.call('launcher.saveTargets', app, {
+      tool: 'compress-video',
+      file: 'output:/Users/someone/a small.mp4',
+      elsewhere: true,
+    });
+    assert.deepEqual(calls, [
+      {
+        name: 'listedSaveTargets',
+        args: ['compress-video', 'file:/Users/someone/a.mp4', false],
+      },
+      {
+        name: 'listedSaveTargets',
+        args: ['compress-video', 'output:/Users/someone/a small.mp4', true],
       },
     ]);
   });

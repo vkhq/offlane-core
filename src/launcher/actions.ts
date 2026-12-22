@@ -535,6 +535,16 @@ const fileOf = (itemId: string, deps: ActionDeps): FoundFile | undefined =>
   deps.edgeTray?.lookup(itemId) ??
   deps.permissionCheck?.lookup(itemId);
 
+/** The file behind a row of the files found or of Offlane's outputs, by
+ *  its id, if main handed it out this show: the rows holdItems holds. */
+export const listedFile = (
+  itemId: string,
+  deps: ActionDeps,
+): FoundFile | undefined =>
+  itemId.startsWith('file:') || itemId.startsWith('output:')
+    ? fileOf(itemId, deps)
+    : undefined;
+
 /** Where one of the folders everyone has is, by its row's id, if it is
  *  one and it is on this Mac. */
 const commonFolderPath = (

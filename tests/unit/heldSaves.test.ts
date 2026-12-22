@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { FileKind } from '../../shared/fileKinds';
+import { type FileKind, fileKindOf } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import type { HeldState } from '../../shared/launcher/held';
 import type { Launch } from '../../shared/launcher/launch';
@@ -25,6 +25,9 @@ import { Held } from '../../src/launcher/held';
 import {
   type HeldSavesDeps,
   heldSaveTargets,
+  type ListedSavesDeps,
+  listedSaveTargets,
+  NOT_TAKEN,
   SAVES_NOTHING,
 } from '../../src/launcher/heldRun';
 import { RecipeRunner, type RunnerQueue } from '../../src/recipes/runner';
@@ -182,7 +185,36 @@ function world({ place = 'folder' as SavePlace } = {}) {
   };
   const ask = (id: string, elsewhere = false) =>
     heldSaveTargets(id, elsewhere, deps);
+  // The rows listed this show, by id, as main keeps them; a kind looked
+  // at may be told to wait (`look`).
+  const listed = new Map<string, { path: string; folder: boolean }>();
+  const look: { wait?: Promise<void> } = {};
+  const listedDeps: ListedSavesDeps = {
+    fileOf: (itemId) => listed.get(itemId),
+    kindsOf: async (paths) => {
+      await look.wait;
+      return paths.map((one) => fileKindOf(path.basename(one)));
+    },
+    rows: { toolsFor, launchOf: (id) => launches.get(id) },
+    get elsewhere(): SavePlace {
+      return deps.elsewhere;
+    },
+    toolSavesTo: deps.toolSavesTo,
+  };
+  /** Lists a file, as a search for a tool's files would, and gives its
+   *  row's id. */
+  const list = (at: string, source: 'file' | 'output' = 'file') => {
+    const id = `${source}:${at}`;
+    listed.set(id, { path: at, folder: false });
+    return id;
+  };
+  const askListed = (tool: string, id: string, elsewhere = false) =>
+    listedSaveTargets(tool, id, elsewhere, listedDeps);
   return {
+    listed,
+    look,
+    list,
+    askListed,
     dir,
     save,
     inbox,
@@ -395,5 +427,120 @@ describe('where a held row’s run would save', () => {
     assert.deepEqual(listed(), there);
     // Not claimed either: ↵ on the row can still take it.
     assert.ok(w.held.claim(w.row('Compress Video')));
+  });
+});
+
+describe('where a file listed for a tool picked first would save', () => {
+  test('as the tool’s row says once the file is held, without holding it', async () => {
+    const w = world();
+    const at = w.file(w.inbox, 'a.mov');
+    const id = w.list(at);
+    const asked = await w.askListed('compress-video', id);
+    assert.deepEqual(asked, {
+      items: [
+        {
+          input: { held: 0, name: 'a.mov' },
+          to: 'download-folder',
+          why: 'setting',
+        },
+      ],
+      summary: 'download-folder',
+    });
+    // Nothing was held to answer, and nothing answered is a path.
+    assert.equal(w.held.state(), null);
+    assert.deepEqual(w.pushed, []);
+    assert.ok(!JSON.stringify(asked).includes(w.dir));
+    // ↵ holds the file alone and does the tool's row: the same answer.
+    w.held.hold([at], 'search');
+    assert.deepEqual(await w.ask(w.row('Compress Video')), asked);
+    w.setting.place = 'beside';
+    assert.deepEqual(await w.askListed('compress-video', id), {
+      items: [{ input: { held: 0, name: 'a.mov' }, to: 'beside' }],
+      summary: 'beside',
+    });
+  });
+
+  test('saving the other way once, and a file Offlane made', async () => {
+    const w = world();
+    const id = w.list(w.file(w.inbox, 'a small.mov'), 'output');
+    assert.deepEqual(await w.askListed('compress-video', id, true), {
+      items: [{ input: { held: 0, name: 'a small.mov' }, to: 'beside' }],
+      summary: 'beside',
+    });
+    w.setting.place = 'beside';
+    assert.deepEqual(await w.askListed('compress-video', id, true), {
+      items: [
+        {
+          input: { held: 0, name: 'a small.mov' },
+          to: 'download-folder',
+          why: 'setting',
+        },
+      ],
+      summary: 'download-folder',
+    });
+  });
+
+  test('why not beside it, where it is kept only a while', async () => {
+    const w = world({ place: 'beside' });
+    const id = w.list(w.file(w.temp, 'clip.mov'));
+    assert.deepEqual(await w.askListed('compress-video', id), {
+      items: [
+        {
+          input: { held: 0, name: 'clip.mov' },
+          to: 'download-folder',
+          why: 'recording',
+        },
+      ],
+      summary: 'download-folder',
+    });
+  });
+
+  test('a tool ↵ wouldn’t run as it is saves nothing from here', async () => {
+    const w = world();
+    const clip = w.list(w.file(w.inbox, 'a.mov'));
+    const song = w.list(w.file(w.inbox, 'song.m4a'));
+    // One that opens its page, and one that lists its choices: those are
+    // held rows by then, asked of by their own ids.
+    await assert.rejects(w.askListed('trim-video', clip), {
+      message: SAVES_NOTHING,
+    });
+    await assert.rejects(w.askListed('convert-audio', song), {
+      message: SAVES_NOTHING,
+    });
+    assert.equal(w.held.state(), null);
+  });
+
+  test('a tool that doesn’t take the file, or isn’t one, is refused', async () => {
+    const w = world();
+    const clip = w.list(w.file(w.inbox, 'a.mov'));
+    await assert.rejects(w.askListed('convert-audio', clip), {
+      message: NOT_TAKEN,
+    });
+    await assert.rejects(w.askListed('no-such-tool', clip), {
+      message: NOT_TAKEN,
+    });
+    // A folder is taken by none.
+    w.listed.set('file:/folder', { path: w.inbox, folder: true });
+    await assert.rejects(w.askListed('compress-video', 'file:/folder'), {
+      message: NOT_TAKEN,
+    });
+  });
+
+  test('a row that isn’t listed is refused, whatever path its id holds', async () => {
+    const w = world();
+    const at = w.file(w.inbox, 'a.mov');
+    await assert.rejects(w.askListed('compress-video', `file:${at}`), {
+      message: 'That isn’t offered any more',
+    });
+    // Listed as it was asked, and gone before its kind was looked at.
+    const id = w.list(at);
+    let looked = () => {};
+    w.look.wait = new Promise((resolve) => {
+      looked = resolve;
+    });
+    const asking = w.askListed('compress-video', id);
+    w.listed.clear();
+    looked();
+    await assert.rejects(asking, { message: 'That isn’t offered any more' });
   });
 });

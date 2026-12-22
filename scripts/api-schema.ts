@@ -288,6 +288,14 @@ export const WIRE_PARAMS: Readonly<Record<string, string>> = {
   // The whole GIF is what no start says.
   'jobs.gifBytes': '{ id: string; start?: number }',
   'dl.entryThumbnail': '{ token: string; index: number }',
+  // A held row's id, or a tool's with the id of a file listed for it:
+  // one or the other, never both.
+  'launcher.saveTargets': `{
+    row?: string;
+    tool?: string;
+    file?: string;
+    elsewhere?: boolean;
+  }`,
   // Not forcing is what nothing at all says.
   'core.stop': '{ force?: boolean }',
   'core.restart': '{ force?: boolean; whenIdle?: boolean }',

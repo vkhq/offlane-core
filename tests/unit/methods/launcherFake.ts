@@ -110,6 +110,10 @@ export function fakeLauncherService() {
       items: [{ input: { held: 0, name: 'a.mp4' }, to: 'beside' as const }],
       summary: 'beside' as const,
     })),
+    listedSaveTargets: answer('listedSaveTargets', async () => ({
+      items: [{ input: { held: 0, name: 'a.mp4' }, to: 'beside' as const }],
+      summary: 'beside' as const,
+    })),
     typed: answer('typed', (request: { requestId: number; text: string }) => ({
       ...request,
       holdId: null,

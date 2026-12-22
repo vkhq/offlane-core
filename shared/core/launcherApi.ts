@@ -427,9 +427,16 @@ export interface LauncherMethods {
    *  be given, before it runs: as ↵ would run it, or (`elsewhere`) as ⌘K's
    *  saving the other way once would. Nothing is run or changed. The run's
    *  card says the same of each file it made, once it ends (QuickJob's
-   *  `saved`), with the line for a reason worth saying under its detail. */
+   *  `saved`), with the line for a reason worth saying under its detail.
+   *  Or, for a tool picked first, where ↵ on a file listed for it would
+   *  save: `tool` is the tool's id and `file` the listed row's id. The
+   *  file is named as the one file held (`held` 0), as ↵ holds it alone.
+   *  Refused where ↵ wouldn't run the tool as it is: one that opens, or
+   *  lists its choices, whose rows are then held rows to ask of. */
   'launcher.saveTargets': {
-    params: { row: string; elsewhere?: boolean };
+    params:
+      | { row: string; elsewhere?: boolean }
+      | { tool: string; file: string; elsewhere?: boolean };
     result: SaveTargets<HeldSaveInput>;
   };
   /** What is typed while files are held, read as settings. */

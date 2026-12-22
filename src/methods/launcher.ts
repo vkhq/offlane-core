@@ -123,6 +123,7 @@ export type LauncherMethodsService = Pick<
   | 'release'
   | 'dragOut'
   | 'heldSaveTargets'
+  | 'listedSaveTargets'
   | 'typed'
   | 'jobAction'
   | 'menu'
@@ -421,6 +422,13 @@ function accessMethods(
  *  anything else it sends as text: an item id may hold a file's path. */
 const MAX_ID = 1100;
 const MAX_TEXT = 4000;
+
+/** A tool's id; which tools there are is the service's to know. */
+const TOOL_ID = /^[a-z0-9-]{1,64}$/;
+
+/** The id of a row of a file found, or of one Offlane made: the rows
+ *  listed for a tool picked first. */
+const LISTED_FILE_ID = /^(?:file|output):./s;
 
 /** The longest id of something the core asked its screen. */
 const MAX_REQUEST_ID = 64;
@@ -1109,19 +1117,45 @@ export function launcherMethods({
     launcherMethod(
       'launcher.saveTargets',
       (raw) => {
-        const { row, elsewhere } = only(raw, ['row', 'elsewhere']);
+        const { row, tool, file, elsewhere } = only(raw, [
+          'row',
+          'tool',
+          'file',
+          'elsewhere',
+        ]);
+        const once = elsewhere !== undefined && { elsewhere: yes(elsewhere) };
+        // A file listed for a tool picked first: the tool's id and the
+        // listed row's, both together and never with a held row. Whether
+        // the row is listed and the tool takes it, the service alone knows.
+        if (row === undefined) {
+          const toolId = text(tool, MAX_ID);
+          const itemId = text(file, MAX_ID);
+          if (!TOOL_ID.test(toolId) || !LISTED_FILE_ID.test(itemId)) {
+            throw new Error('Invalid request');
+          }
+          return { tool: toolId, file: itemId, ...once };
+        }
         // Only a held row's id; whether it is one of this hold's, the
         // service alone knows.
-        if (typeof row !== 'string' || !parseHeldRowId(row)) {
+        if (
+          tool !== undefined ||
+          file !== undefined ||
+          typeof row !== 'string' ||
+          !parseHeldRowId(row)
+        ) {
           throw new Error('Invalid request');
         }
-        return {
-          row,
-          ...(elsewhere !== undefined && { elsewhere: yes(elsewhere) }),
-        };
+        return { row, ...once };
       },
-      // Only asked: the row isn't claimed, and nothing held is let go.
-      ({ row, elsewhere }) => service.heldSaveTargets(row, elsewhere ?? false),
+      // Only asked: the row isn't claimed, and nothing is held or let go.
+      (asked) =>
+        'row' in asked
+          ? service.heldSaveTargets(asked.row, asked.elsewhere ?? false)
+          : service.listedSaveTargets(
+              asked.tool,
+              asked.file,
+              asked.elsewhere ?? false,
+            ),
     ),
     launcherMethod('launcher.typed', checkTypedRequest, (request) =>
       service.typed(request),

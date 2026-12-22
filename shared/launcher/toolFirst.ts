@@ -64,7 +64,7 @@ export type ToolFirstStep =
  * opens the tool to adjust.
  */
 export function toolFirstStep(
-  state: HeldState | null,
+  state: Pick<HeldState, 'rows'> | null,
   toolId: string,
   title: string,
   adjust: boolean,

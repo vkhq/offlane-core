@@ -178,6 +178,7 @@ import {
   filesToDrag,
   holdItems,
   listActions,
+  listedFile,
   nameOfItem,
   openFilesInTool,
   openInMainWindow,
@@ -546,7 +547,7 @@ import { Timers } from './features/timers';
 import { BrowserTabs } from './browserTab';
 import { FOLDER_LEVELS, FOLDER_MS, scanFolder } from './folders';
 import { Held } from './held';
-import { heldSaveTargets, valuesOf } from './heldRun';
+import { heldSaveTargets, listedSaveTargets, valuesOf } from './heldRun';
 import { Intake } from './intake';
 import { type NoteWindow, RunNotes } from './notify';
 import { CopiedFiles, CopyClock, waitsForFinder } from './copiedFiles';
@@ -1172,6 +1173,14 @@ export interface LauncherService {
    *  does. Nothing is run or changed (see heldRun.ts). */
   heldSaveTargets(
     row: string,
+    elsewhere: boolean,
+  ): Promise<SaveTargets<HeldSaveInput>>;
+  /** Where ↵ on a file listed for a tool picked first would save, by the
+   *  tool's id and the listed row's: the same answer, before the file is
+   *  held. Nothing is held, run or changed (see heldRun.ts). */
+  listedSaveTargets(
+    tool: string,
+    file: string,
     elsewhere: boolean,
   ): Promise<SaveTargets<HeldSaveInput>>;
   viewSearch(viewId: unknown, query: unknown, filter: unknown): unknown;
@@ -6365,6 +6374,17 @@ export function createLauncherService(
           }
           return recipeRuns.savesTo(await recipes.runnable(recipeId), paths);
         },
+      }),
+    // The rows a hold of the file would start with, from what the hold
+    // itself works them out from, and the same queue.
+    listedSaveTargets: (tool, file, elsewhere) =>
+      listedSaveTargets(tool, file, elsewhere, {
+        fileOf: (itemId) => listedFile(itemId, actionDeps),
+        kindsOf: lookedKinds,
+        rows: rowDeps,
+        elsewhere: otherPlace(actionDeps),
+        toolSavesTo: (paths, toolId, place) =>
+          deps.tools.savesTo(paths, toolId, place && { place }),
       }),
     // Rows for a view the service searches; only one opened this show.
     viewSearch: (viewId, query, filter) => views.search(viewId, query, filter),

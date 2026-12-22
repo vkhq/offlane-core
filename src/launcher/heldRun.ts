@@ -8,6 +8,10 @@
 import path from 'node:path';
 
 import type { FileKind } from '../../shared/fileKinds';
+import {
+  type FileRowsDeps,
+  rowsForFiles,
+} from '../../shared/launcher/fileRows';
 import type { ToolInfo } from '../../shared/launcher/fileTools';
 import {
   type Confirm,
@@ -24,8 +28,13 @@ import {
   type HeldSaveInput,
   selectionLabel,
 } from '../../shared/launcher/held';
-import { heldStep, kindTitle } from '../../shared/launcher/heldRows';
+import {
+  heldStep,
+  kindTitle,
+  namedFacts,
+} from '../../shared/launcher/heldRows';
 import type { Launch, Values } from '../../shared/launcher/launch';
+import { toolFirstStep } from '../../shared/launcher/toolFirst';
 import type { ActionId, RunResult } from '../../shared/launcher/types';
 import { type SaveTargets, saveTargets } from '../../shared/saveTargets';
 import type { RecipeSavesTo } from '../recipes/runner';
@@ -187,7 +196,7 @@ async function doHeld(
       paths.map((file) => path.basename(file)),
     )
     .find(({ id }) => id === row.toolId);
-  if (!tool) throw new Error('That tool doesn’t take these files');
+  if (!tool) throw new Error(NOT_TAKEN);
   if (step.step === 'run') {
     // A heavy one asks first, and runs on a second ↵ of the same row.
     const bytes = await deps.sizeOf(paths);
@@ -390,6 +399,81 @@ export async function heldSaveTargets(
           held: mine[at],
           name: displayName(path.basename(paths[at])),
         },
+        to,
+        ...(savedWhy && { why: savedWhy }),
+      };
+    }),
+  );
+}
+
+/** What is said of a tool asked about for a file it doesn't take. */
+export const NOT_TAKEN = 'That tool doesn’t take these files';
+
+export interface ListedSavesDeps extends Pick<
+  HeldSavesDeps,
+  'elsewhere' | 'toolSavesTo'
+> {
+  /** The file behind a row listed this show, by its id: main's own, never
+   *  a path the page names. None for a row that isn't listed now. */
+  fileOf: (itemId: string) => { path: string; folder: boolean } | undefined;
+  /** What kind each file is, looked at where its name can't tell: as it
+   *  is when a listed file is held. */
+  kindsOf: (paths: readonly string[]) => Promise<FileKind[]>;
+  /** What the rows offered for a file are worked out from: the hold's. */
+  rows: FileRowsDeps;
+}
+
+/**
+ * Where ↵ on a file listed for a tool picked first would save what the
+ * tool makes of it, before the file is held: or (`elsewhere`) where saving
+ * the other way once would. ↵ there holds the file alone and does the
+ * tool's own row of those then offered, so that row is worked out here the
+ * same way, from the rows a hold of this one file starts with, and the
+ * place is asked of the queue the run would start on. Nothing is held, run
+ * or changed. Refused where ↵ wouldn't run the tool as it is: one that
+ * opens its page, lists its choices or is dimmed. The file is named as the
+ * one file held, by its name as the page shows it, never by its path.
+ */
+export async function listedSaveTargets(
+  toolId: string,
+  itemId: string,
+  elsewhere: boolean,
+  deps: ListedSavesDeps,
+): Promise<SaveTargets<HeldSaveInput>> {
+  const file = deps.fileOf(itemId);
+  if (!file) throw new Error('That isn’t offered any more');
+  // A folder is never listed for a tool, and none takes one.
+  if (file.folder) throw new Error(NOT_TAKEN);
+  const [kind = 'file'] = await deps.kindsOf([file.path]);
+  // Hidden, or searched anew, meanwhile: the row was of what was listed
+  // before.
+  if (deps.fileOf(itemId)?.path !== file.path) {
+    throw new Error('That isn’t offered any more');
+  }
+  const name = path.basename(file.path);
+  // As a hold of this file alone starts: only its name is known of it.
+  const rows = rowsForFiles(
+    'listed',
+    [kind],
+    [namedFacts(name, kind)],
+    deps.rows,
+  );
+  const step = toolFirstStep({ rows }, toolId, '', false);
+  if (step.step === 'refused') throw new Error(NOT_TAKEN);
+  // Only a row whose ↵ runs saves from here, as for a held row.
+  if (step.step !== 'do' || heldStep(step.row, 'do').step !== 'run') {
+    throw new Error(SAVES_NOTHING);
+  }
+  const answers = deps.toolSavesTo(
+    [file.path],
+    toolId,
+    elsewhere ? deps.elsewhere : undefined,
+  );
+  return saveTargets(
+    answers.map(({ to, why }) => {
+      const { savedWhy } = savedPlaceOf({ to, why }, file.path);
+      return {
+        input: { held: 0, name: displayName(name) },
         to,
         ...(savedWhy && { why: savedWhy }),
       };
