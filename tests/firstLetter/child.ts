@@ -5,9 +5,12 @@
 // line of its output, as JSON, how long the core took over each search, in
 // milliseconds, and what each search found, in order. Run once a try by
 // firstLetter.test.ts: only a new process shows what the first letter costs
-// a core that has never been typed into.
+// a core that has never been typed into. The test runs it with the
+// engine's compilers turned off, as here, so that every key is run the
+// same way; without those flags the later keys are compiled and quicker.
 //
-//   node --import tsx tests/firstLetter/child.ts '<words as JSON>'
+//   node --no-turbofan --no-maglev --no-sparkplug --import tsx \
+//     tests/firstLetter/child.ts '<words as JSON>'
 
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';

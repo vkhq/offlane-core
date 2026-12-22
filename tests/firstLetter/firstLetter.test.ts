@@ -50,7 +50,8 @@ const WORDS = [
 ];
 
 /** How many more times the first word's first letter is typed, each in a
- *  show of its own after the words: the later keys the first is held to. */
+ *  show of its own after the words: with the last word, which is that
+ *  letter too, the later keys the first is held to. */
 const AGAIN = 4;
 
 /** Everything typed into each core. */
@@ -62,7 +63,7 @@ const TYPED = [
 /** Turns off each of the engine's compilers, so that a key typed late is
  *  run as the first one is. Not `--jitless`, which also turns off what the
  *  core itself needs. */
-const NO_COMPILERS = ['--no-opt', '--no-maglev', '--no-sparkplug'];
+const NO_COMPILERS = ['--no-turbofan', '--no-maglev', '--no-sparkplug'];
 
 /** How many new cores are typed into: enough that a busy machine is
  *  unlikely to slow every one of them. */
