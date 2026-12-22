@@ -1058,6 +1058,24 @@ describe('a run names the files it was on', () => {
     assert.equal(namesSaid([]), '0 files');
     assert.equal(rowOf([`/p/${long}`]).title, `Muted ${cut}`);
   });
+
+  test('a run that joins several files keeps how many besides, after the cut', () => {
+    // A tool that makes one file of several names its one job by the first
+    // and how many besides: the cut is in the file's name, so its
+    // extension still shows.
+    const long = 'Holiday in the hills, the whole family.final.pdf';
+    const joined = `${long} and 2 more`;
+    assert.equal(nameInTitle(joined), `${nameInTitle(long)} and 2 more`);
+    assert.ok(nameInTitle(joined).includes('.pdf and 2 more'));
+    assert.equal(nameInTitle('a.pdf and 2 more'), 'a.pdf and 2 more');
+    const { quick, end } = setup({ open: true });
+    quick.start({ toolId: 'mute-video', paths: [`/p/${long}`] });
+    end('0', { status: 'done', input: joined });
+    assert.equal(
+      quick.list()[0].title,
+      'Muted Holiday in the hill…ly.final.pdf and 2 more',
+    );
+  });
 });
 
 describe('a run that saved nothing', () => {

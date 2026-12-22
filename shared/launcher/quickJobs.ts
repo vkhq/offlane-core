@@ -75,17 +75,24 @@ export function sizesSaid(
 /** The longest a file's name is in a run's title, in characters. */
 export const TITLE_NAME_MAX = 32;
 
+/** What a job on several files joined into one adds to its first file's
+ *  name: " and 2 more". */
+const BESIDES = / and \d+ more$/;
+
 /**
  * A file's name short enough for a title beside others: a long one is cut
  * in the middle, keeping more of its start, and its end whole enough that
- * its extension shows: "Holiday in the hill…ly.final.png".
+ * its extension shows: "Holiday in the hill…ly.final.png". How many more
+ * files a joined job was on stays after it, whole: cut with the name, it
+ * would take the place of the extension.
  */
 export function nameInTitle(name: string): string {
-  const letters = Array.from(name);
+  const besides = BESIDES.exec(name)?.[0] ?? '';
+  const letters = Array.from(besides ? name.slice(0, -besides.length) : name);
   if (letters.length <= TITLE_NAME_MAX) return name;
   const end = Math.floor((TITLE_NAME_MAX - 1) * 0.4);
   const start = TITLE_NAME_MAX - 1 - end;
-  return `${letters.slice(0, start).join('')}…${letters.slice(-end).join('')}`;
+  return `${letters.slice(0, start).join('')}…${letters.slice(-end).join('')}${besides}`;
 }
 
 /**
