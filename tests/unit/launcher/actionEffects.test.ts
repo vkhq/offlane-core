@@ -1554,3 +1554,42 @@ describe('About Launcher, on where results are saved', () => {
     assert.doesNotMatch(shown, /save folder/);
   });
 });
+
+describe('Undo from the row of a run that ended lately', () => {
+  const RUN = 'run:0b5e8c3a-8f0e-4b8e-9c1a-2d4f6a8b0c1e';
+  /** A row offered this show whose Undo answers `answer`. */
+  const undoing = (answer: { said: string; slow: boolean; whole: boolean }) =>
+    run(
+      { itemId: RUN, action: 'undo' },
+      {
+        quickRuns: {
+          offers: (id: string) => id === RUN,
+          rowOf: () => ({
+            id: RUN.slice(4),
+            outputs: ['/Users/me/Offlane/solo-rotated.png'],
+            paths: ['/Users/me/solo.png'],
+          }),
+          itemOf: () => ({ actions: ['undo', 'dismiss'] }),
+          undoRow: async () => answer,
+        } as unknown as ActionDeps['quickRuns'],
+      },
+    );
+
+  test('a note that says what was left is shown whole and longer, as ⌘Z’s is', async () => {
+    const said = 'Didn’t undo: “solo-rotated.png” has changed since the run.';
+    const { result } = await undoing({ said, slow: true, whole: true });
+    assert.deepEqual(result, {
+      kind: 'done',
+      hide: false,
+      toast: said,
+      slow: true,
+      whole: true,
+    });
+  });
+
+  test('one that left nothing is a plain note', async () => {
+    const said = 'Moved 1 file to the Trash';
+    const { result } = await undoing({ said, slow: false, whole: false });
+    assert.deepEqual(result, { kind: 'done', hide: false, toast: said });
+  });
+});

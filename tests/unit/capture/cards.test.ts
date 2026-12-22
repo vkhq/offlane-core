@@ -812,3 +812,17 @@ describe('the note after a capture taken from the launcher', () => {
     assert.deepEqual(await run(true), []);
   });
 });
+
+describe('what a card says once its run is undone', () => {
+  test('a file left as another run’s is never said to have changed', () => {
+    assert.equal(CARD_WORDS.undone(2, 0), 'Undone: moved to the Trash');
+    assert.equal(
+      CARD_WORDS.undone(2, 1),
+      'Undone: moved 2 files to the Trash. 1 file has changed since the run, so it was left.',
+    );
+    assert.equal(
+      CARD_WORDS.undone(2, 1, 1),
+      'Undone: moved 2 files to the Trash. 1 file is also another run’s, so it was left.',
+    );
+  });
+});

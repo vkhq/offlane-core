@@ -1266,13 +1266,14 @@ async function runFinished(
     }
     case 'undo': {
       // The panel stays, so the row can be seen to go. What was left, and
-      // why, is seen long enough to read.
-      const { said, slow } = await deps.quickRuns.undoRow(run.itemId);
+      // why, is seen long enough to read, and whole, as ⌘Z's note is.
+      const { said, slow, whole } = await deps.quickRuns.undoRow(run.itemId);
       return {
         kind: 'done',
         hide: false,
         toast: said,
         ...(slow && { slow: true }),
+        ...(whole && { whole: true }),
       };
     }
     default:

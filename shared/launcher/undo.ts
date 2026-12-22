@@ -48,7 +48,9 @@ export const unchanged = (was: Fingerprint, now: Fingerprint | null) =>
 /**
  * Which of what a run made Undo moves to the Trash, and which it leaves:
  * one never recorded, one that is a file some run was run on, one another
- * run also made, and one changed or gone since are left.
+ * run also made, and one changed or gone since are left. Of those left,
+ * `theirs` are the ones still as this run left them, left only because
+ * another run made them too or was run on them: they haven't changed.
  */
 export function undoPlan({
   made,
@@ -67,35 +69,56 @@ export function undoPlan({
   originals: ReadonlySet<string>;
   /** What other runs made. */
   others: ReadonlySet<string>;
-}): { trash: string[]; left: string[] } {
+}): { trash: string[]; left: string[]; theirs: string[] } {
   const trash: string[] = [];
   const left: string[] = [];
+  const theirs: string[] = [];
   for (const file of new Set(made)) {
     const was = recorded.get(file);
-    const ok =
+    const own =
       was !== undefined &&
       was !== null &&
-      !originals.has(file) &&
-      !others.has(file) &&
       unchanged(was, now.get(file) ?? null);
-    (ok ? trash : left).push(file);
+    const claimed = originals.has(file) || others.has(file);
+    (own && !claimed ? trash : left).push(file);
+    if (own && claimed) theirs.push(file);
   }
-  return { trash, left };
+  return { trash, left, theirs };
 }
 
 /**
  * What Undo says it did: "Moved 5 files to the Trash", and what it left
- * and why. `left` is a name to say when one file was left, as the person
- * knows it; the count is said otherwise.
+ * and why. Of the `left`, `also` are those left because another run made
+ * them too or was run on them, which haven't changed and are never said
+ * to have; the rest have changed since the run. `name` names the one file
+ * that changed, and `also.name` the one that is another run's, as the
+ * person knows them; a count is said otherwise.
  */
-export function undoNote(moved: number, left: number, name?: string): string {
+export function undoNote(
+  moved: number,
+  left: number,
+  name?: string,
+  also: { count: number; name?: string } = { count: 0 },
+): string {
   const files = (count: number) => (count === 1 ? '1 file' : `${count} files`);
   if (moved === 0 && left === 0) return 'Nothing to undo';
-  const what = left === 1 && name ? `“${name}”` : files(left);
-  const changed = `${what} ${left === 1 ? 'has' : 'have'} changed since the run`;
-  if (moved === 0) return `Didn’t undo: ${changed}.`;
+  const theirs = Math.min(Math.max(also.count, 0), left);
+  const changedCount = left - theirs;
+  const what = (count: number, named?: string) =>
+    count === 1 && named ? `“${named}”` : files(count);
+  const why = [
+    changedCount > 0
+      ? `${what(changedCount, name)} ${changedCount === 1 ? 'has' : 'have'} changed since the run`
+      : null,
+    theirs > 0
+      ? `${what(theirs, also.name)} ${theirs === 1 ? 'is' : 'are'} also another run’s`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(', and ');
+  if (moved === 0) return `Didn’t undo: ${why}.`;
   const said = `Moved ${files(moved)} to the Trash`;
   return left > 0
-    ? `${said}. ${changed}, so ${left === 1 ? 'it was' : 'they were'} left.`
+    ? `${said}. ${why}, so ${left === 1 ? 'it was' : 'they were'} left.`
     : said;
 }

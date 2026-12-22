@@ -26,6 +26,7 @@ import { Confirm } from '../../../shared/launcher/confirm';
 import {
   type Fingerprint,
   UNDO_KEY_MS,
+  unchanged,
   undoNote,
   undoPlan,
 } from '../../../shared/launcher/undo';
@@ -183,7 +184,14 @@ export type QuickRunEvent =
       tool?: { id: string; title: string };
       follow: QuickFollow;
     }
-  | { kind: 'undone'; id: string; moved: number; left: number };
+  | {
+      kind: 'undone';
+      id: string;
+      moved: number;
+      left: number;
+      /** Of those left, how many are another run's too, not changed. */
+      theirs?: number;
+    };
 
 /** What to start: a tool, on files main holds, with one of its choices. */
 export interface QuickStart {
@@ -1060,13 +1068,18 @@ export class QuickRuns {
   /** Undo from the row of a run that ended lately, handed out this show:
    *  what was done, and whether it takes reading, as it says what was left
    *  and why. */
-  undoRow(itemId: string): Promise<{ said: string; slow: boolean }> {
+  undoRow(
+    itemId: string,
+  ): Promise<{ said: string; slow: boolean; whole: boolean }> {
     const row = this.rowOf(itemId);
     const batch = row && this.batches.find(({ id }) => id === row.id);
     if (!batch) throw new Error('That isn’t offered any more');
+    // A note that says what was left and why is read to its end, as ⌘Z's
+    // is: shown whole, and a little longer.
     return this.undo(batch).then(({ said, left }) => ({
       said,
       slow: left > 0,
+      whole: left > 0,
     }));
   }
 
@@ -1084,18 +1097,29 @@ export class QuickRuns {
       return { said: undoNote(0, 0), moved: 0, left: 0 };
     }
     batch.undone = true;
-    await Promise.all(batch.looking);
-    const others = new Set(
-      this.batches
-        .filter((one) => one !== batch)
-        .flatMap(({ outputs }) => outputs),
-    );
+    // Every run's look at what it made as it ended, this one's and the
+    // others', is in before their claims are weighed.
+    await Promise.all(this.batches.flatMap(({ looking }) => looking));
     const originals = new Set(this.batches.flatMap(({ paths }) => paths));
     const now = new Map(
       await Promise.all(
         batch.outputs.map(
           async (file) => [file, await look(file).catch(() => null)] as const,
         ),
+      ),
+    );
+    // Another run claims a file only while it is still as that run left
+    // it. One whose result has gone since, or been replaced (by this run's
+    // own of the same name, say), no longer does, so a run saved under the
+    // names of an earlier one's results can be undone. Two runs whose
+    // record is of the very file still there both claim it, and neither's
+    // Undo takes it.
+    const others = new Set(
+      batch.outputs.filter((file) =>
+        this.batches.some((one) => {
+          const theirs = one === batch ? undefined : one.made.get(file);
+          return !!theirs && unchanged(theirs, now.get(file) ?? null);
+        }),
       ),
     );
     const plan = undoPlan({
@@ -1131,13 +1155,20 @@ export class QuickRuns {
       (file) => !gone.has(file) && now.get(file) !== null,
     );
     const left = leftFiles.length;
-    const name =
-      left === 1 ? displayName(path.basename(leftFiles[0])) : undefined;
+    // Those left as another run's are said so, never as changed: they
+    // are as this run left them.
+    const theirs = new Set(plan.theirs);
+    const changedFiles = leftFiles.filter((file) => !theirs.has(file));
+    const theirsFiles = leftFiles.filter((file) => theirs.has(file));
+    const nameOf = (files: readonly string[]) =>
+      files.length === 1 ? displayName(path.basename(files[0])) : undefined;
+    const name = nameOf(changedFiles);
+    const also = { count: theirsFiles.length, name: nameOf(theirsFiles) };
     // Nothing could go (its files are being run on, say): it stays, to be
     // undone later.
     if (moved === 0) {
       batch.undone = false;
-      return { said: undoNote(0, left, name), moved, left };
+      return { said: undoNote(0, left, name, also), moved, left };
     }
     this.drop(batch);
     // History no longer says its tool's word of it: what it made is gone.
@@ -1148,8 +1179,14 @@ export class QuickRuns {
         console.error('[launcher] History wasn’t told of an undo:', error);
       }
     }
-    this.tell({ kind: 'undone', id: batch.id, moved, left });
-    return { said: undoNote(moved, left, name), moved, left };
+    this.tell({
+      kind: 'undone',
+      id: batch.id,
+      moved,
+      left,
+      ...(also.count > 0 && { theirs: also.count }),
+    });
+    return { said: undoNote(moved, left, name, also), moved, left };
   }
 
   /** Moves to the Trash those of `folders`, each owned whole by a run,

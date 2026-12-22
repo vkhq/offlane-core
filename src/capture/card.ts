@@ -334,7 +334,7 @@ export class CaptureCards {
         next = sentCard(next, card.id, {
           ...sent,
           undone: true,
-          note: CARD_WORDS.undone(event.moved, event.left),
+          note: CARD_WORDS.undone(event.moved, event.left, event.theirs),
         });
       }
     }

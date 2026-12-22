@@ -713,7 +713,7 @@ describe('saving through the queue', () => {
       originals: new Set([input]),
       others: new Set(),
     });
-    assert.deepEqual(plan, { trash: made, left: [] });
+    assert.deepEqual(plan, { trash: made, left: [], theirs: [] });
     assert.ok(!plan.trash.includes(folder));
     assert.ok(!plan.trash.includes(input));
     assert.ok(statSync(input).isFile());

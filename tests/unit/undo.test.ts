@@ -28,7 +28,7 @@ describe('what Undo may move to the Trash', () => {
     });
 
   test('a file the run recorded, unchanged', () => {
-    assert.deepEqual(plan(), { trash: ['/out/a.mov'], left: [] });
+    assert.deepEqual(plan(), { trash: ['/out/a.mov'], left: [], theirs: [] });
   });
 
   test('one changed, replaced, made a link, or gone since, is left', () => {
@@ -50,6 +50,28 @@ describe('what Undo may move to the Trash', () => {
     assert.deepEqual(
       plan({ recorded: new Map([['/out/a.mov', null]]) }).trash,
       [],
+    );
+  });
+
+  test('one left only as another run’s is told apart from one changed', () => {
+    // Unchanged, but another run's too, or one a run was run on.
+    for (const more of [
+      { others: new Set(['/out/a.mov']) },
+      { originals: new Set(['/out/a.mov']) },
+    ]) {
+      assert.deepEqual(plan(more), {
+        trash: [],
+        left: ['/out/a.mov'],
+        theirs: ['/out/a.mov'],
+      });
+    }
+    // Changed since, whoever else claims it: changed.
+    assert.deepEqual(
+      plan({
+        others: new Set(['/out/a.mov']),
+        now: new Map([['/out/a.mov', print({ size: 11 })]]),
+      }),
+      { trash: [], left: ['/out/a.mov'], theirs: [] },
     );
   });
 
@@ -76,6 +98,19 @@ describe('what Undo may move to the Trash', () => {
     assert.equal(
       undoNote(0, 2),
       'Didn’t undo: 2 files have changed since the run.',
+    );
+    // Left as another run's: never said to have changed.
+    assert.equal(
+      undoNote(0, 1, undefined, { count: 1, name: 'a-muted.mov' }),
+      'Didn’t undo: “a-muted.mov” is also another run’s.',
+    );
+    assert.equal(
+      undoNote(0, 3, 'b.mov', { count: 2 }),
+      'Didn’t undo: “b.mov” has changed since the run, and 2 files are also another run’s.',
+    );
+    assert.equal(
+      undoNote(2, 1, undefined, { count: 1, name: 'c.mov' }),
+      'Moved 2 files to the Trash. “c.mov” is also another run’s, so it was left.',
     );
   });
 });
@@ -167,6 +202,7 @@ describe('Undo', () => {
     assert.deepEqual(await quick.undoRow(`run:${id}`), {
       said: 'Moved 1 file to the Trash',
       slow: false,
+      whole: false,
     });
     assert.deepEqual(trashed, ['/out/a-muted.mov']);
     assert.deepEqual(quick.finished(), []);
@@ -277,15 +313,61 @@ describe('Undo', () => {
     assert.deepEqual(trashed, []);
   });
 
-  test('never a file another run made', async () => {
-    const { quick, trashed, run } = undoable();
-    // Both made a file of the same name.
+  test('never a file another run made that is still as it left it', async () => {
+    const { quick, trashed, run, files, end } = undoable();
     run(['/in/a.mov'], 0);
-    run(['/elsewhere/a.mov'], 1);
+    // A second run records the very same file, still there as both left
+    // it: it is the first's as much as its own.
+    quick.start({ toolId: 'mute-video', paths: ['/elsewhere/a.mov'] });
+    end('1', { status: 'done' });
+    assert.deepEqual(files.get('/out/a-muted.mov'), print({ ino: 0 }));
     assert.equal(
       await quick.undoLatest(),
-      'Didn’t undo: “a-muted.mov” has changed since the run.',
+      'Didn’t undo: “a-muted.mov” is also another run’s.',
     );
+    assert.deepEqual(trashed, []);
+  });
+
+  test('a run saved under the names of an earlier run’s results, gone since, is undone', async () => {
+    const { quick, trashed, run, files, clock } = undoable();
+    run(['/in/a.mov', '/in/b.mov'], 0);
+    // Both results put in the Trash in Finder.
+    files.clear();
+    clock.now += 60_000;
+    // The same again: results of the same names in the same place.
+    const again = run(['/in/a.mov', '/in/b.mov'], 2);
+    quick.list();
+    quick.closed();
+    quick.finished();
+    assert.deepEqual(await quick.undoRow(`run:${again}`), {
+      said: 'Moved 2 files to the Trash',
+      slow: false,
+      whole: false,
+    });
+    assert.deepEqual(trashed, ['/out/a-muted.mov', '/out/b-muted.mov']);
+  });
+
+  test('a run whose results replaced an earlier run’s of the same names is undone', async () => {
+    const { quick, trashed, run } = undoable();
+    run(['/in/a.mov', '/in/b.mov'], 0);
+    // Not put in the Trash first: the second run's files take their place.
+    run(['/in/a.mov', '/in/b.mov'], 2);
+    assert.equal(await quick.undoLatest(), 'Moved 2 files to the Trash');
+    assert.deepEqual(trashed, ['/out/a-muted.mov', '/out/b-muted.mov']);
+  });
+
+  test('a one-file run’s row, changed since: its note is shown whole, and longer', async () => {
+    const { quick, trashed, run, files } = undoable();
+    const id = run(['/in/solo.mov'], 0);
+    quick.list();
+    quick.closed();
+    quick.finished();
+    files.set('/out/solo-muted.mov', print({ ino: 0, size: 99 }));
+    assert.deepEqual(await quick.undoRow(`run:${id}`), {
+      said: 'Didn’t undo: “solo-muted.mov” has changed since the run.',
+      slow: true,
+      whole: true,
+    });
     assert.deepEqual(trashed, []);
   });
 
@@ -297,10 +379,12 @@ describe('Undo', () => {
     quick.finished();
     // What the first made, run on again: it is an original now.
     run(['/out/a-muted.mov'], 1);
-    // What was left, and why, is seen long enough to read.
+    // What was left, and why, is seen whole, long enough to read. It
+    // hasn't changed: it is what another run was run on.
     assert.deepEqual(await quick.undoRow(`run:${first}`), {
-      said: 'Didn’t undo: “a-muted.mov” has changed since the run.',
+      said: 'Didn’t undo: “a-muted.mov” is also another run’s.',
       slow: true,
+      whole: true,
     });
     assert.deepEqual(trashed, []);
   });

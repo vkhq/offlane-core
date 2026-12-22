@@ -374,9 +374,10 @@ export const CARD_WORDS = {
   noRecipe: 'That recipe isn’t there any more',
   cancelled: 'Cancelled',
   /** What Undo did to what a card's run saved: all of it moved to the
-   *  Trash, or some left, being changed since. */
-  undone: (moved: number, left: number) =>
+   *  Trash, or some left, being changed since or, `theirs` of them,
+   *  another run's too. */
+  undone: (moved: number, left: number, theirs = 0) =>
     left === 0
       ? 'Undone: moved to the Trash'
-      : `Undone: ${undoNote(moved, left).replace(/^Moved/, 'moved')}`,
+      : `Undone: ${undoNote(moved, left, undefined, { count: theirs }).replace(/^Moved/, 'moved')}`,
 } as const;
