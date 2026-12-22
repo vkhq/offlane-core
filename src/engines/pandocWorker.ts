@@ -122,7 +122,9 @@ export type ConvertRequest = {
   /** Pictures the document links to: null to convert it as it is; 'find'
    *  to read it, make nothing, and answer the pictures it links to; or the
    *  pictures main put in the folder, to convert what was read, with
-   *  them, after a 'find' in the same folder. */
+   *  them, after a 'find' in the same folder. None, where it links some
+   *  and none could be brought: what was read is still what is converted,
+   *  so those left out are each said once. */
   links: 'find' | LinkedPicture[] | null;
 };
 
@@ -549,31 +551,34 @@ const rawPictures = (raw: RawHtml) =>
         usableTarget(tag.src),
     );
 
-/** Calls `visit` with each Image and piece of raw HTML in `document`, in
- *  its order, however deeply nested, with the list or object holding it
- *  and its place there, so it can be replaced. Walked from a list of its
- *  own rather than by calling itself, so a deep document never runs out
- *  of stack, and a child at a time, as a long one's lists have more than a
- *  call can be given at once. */
-function eachPicture(
+/** Somewhere a node of a document is held: the list or object holding it,
+ *  and its place there, so it can be replaced. */
+type Place = {
+  holder: Record<string, unknown> | unknown[];
+  key: string | number;
+};
+
+/** Calls `visit` with each node of `document` that `wanted` picks, in its
+ *  order, however deeply nested, with where it is held. What is inside a
+ *  node is looked through too unless `visit` answers false. Walked from a
+ *  list of its own rather than by calling itself, so a deep document
+ *  never runs out of stack, and a child at a time, as a long one's lists
+ *  have more than a call can be given at once. */
+function eachNode<Node>(
   document: unknown,
-  visit: (
-    node: ImageNode | RawHtml,
-    holder: Record<string, unknown> | unknown[],
-    key: string | number,
-  ) => void,
+  wanted: (node: unknown) => node is Node,
+  visit: (node: Node, place: Place) => boolean | void,
 ) {
   const stack: {
     node: unknown;
-    holder: Record<string, unknown> | unknown[] | null;
+    holder: Place['holder'] | null;
     key: string | number;
   }[] = [{ node: document, holder: null, key: 0 }];
   while (stack.length > 0) {
     const { node, holder, key } = stack.pop()!;
     if (typeof node !== 'object' || node === null) continue;
-    if (holder && (isImage(node) || isRawHtml(node))) {
-      visit(node, holder, key);
-      if (isRawHtml(node)) continue;
+    if (holder && wanted(node) && visit(node, { holder, key }) === false) {
+      continue;
     }
     // Last first, so they are taken from the list in the document's order.
     if (Array.isArray(node)) {
@@ -592,6 +597,81 @@ function eachPicture(
       }
     }
   }
+}
+
+const isPicture = (node: unknown): node is ImageNode | RawHtml =>
+  isImage(node) || isRawHtml(node);
+
+/** Calls `visit` with each Image and piece of raw HTML in `document`, in
+ *  its order, with where it is held. Raw HTML is never looked inside. */
+function eachPicture(
+  document: unknown,
+  visit: (node: ImageNode | RawHtml, place: Place) => void,
+) {
+  eachNode(document, isPicture, (node, place) => {
+    visit(node, place);
+    return !isRawHtml(node);
+  });
+}
+
+/** A Figure in pandoc's own format, as a picture alone in its paragraph
+ *  is read: `{"t":"Figure","c":[attributes, [short caption, caption],
+ *  blocks]}`. */
+type FigureNode = {
+  t: 'Figure';
+  c: [unknown, [unknown, unknown[]], unknown[]];
+};
+
+const isFigure = (node: unknown): node is FigureNode => {
+  const figure = node as FigureNode;
+  return (
+    figure.t === 'Figure' &&
+    Array.isArray(figure.c) &&
+    figure.c.length === 3 &&
+    Array.isArray(figure.c[1]) &&
+    Array.isArray(figure.c[1][1]) &&
+    Array.isArray(figure.c[2])
+  );
+};
+
+/** The one thing a list of blocks holds, if it is one paragraph holding
+ *  one thing; undefined otherwise. */
+function onlyInline(blocks: unknown[]): unknown {
+  const [block] = blocks as { t?: unknown; c?: unknown }[];
+  if (blocks.length !== 1 || typeof block !== 'object' || block === null) {
+    return undefined;
+  }
+  if (block.t !== 'Plain' && block.t !== 'Para') return undefined;
+  return Array.isArray(block.c) && block.c.length === 1
+    ? block.c[0]
+    : undefined;
+}
+
+/** Whether a picture's target is data written into the document, which
+ *  pandoc reads in its sandbox; any other it leaves out. */
+const isData = (target: string) => /^data:/i.test(target);
+
+/**
+ * Makes each figure in `document` whose picture pandoc will leave out,
+ * and whose caption is that picture's own words, a paragraph of those
+ * words. A picture left out is written as its words, and a figure writes
+ * its caption under it: the same words twice, where the person wrote them
+ * once. A figure whose caption says something else, or whose picture has
+ * no words, is left as it is.
+ */
+function sayLeftOutOnce(document: unknown) {
+  eachNode(document, isFigure, (figure, { holder, key }) => {
+    const [, [, caption], body] = figure.c;
+    const picture = onlyInline(body);
+    if (!isImage(picture) || isData(picture.c[2][0])) return;
+    const words = picture.c[1];
+    if (!Array.isArray(words) || words.length === 0) return;
+    const captioned =
+      caption.length === 1 ? (caption[0] as { c?: unknown }) : null;
+    if (JSON.stringify(captioned?.c) !== JSON.stringify(words)) return;
+    (holder as Record<string | number, unknown>)[key] = { t: 'Para', c: words };
+    return false;
+  });
 }
 
 /** pandoc's reading of the document in `folder`, parsed; null if it is
@@ -683,7 +763,8 @@ function imageOf(attributes: ReadonlyMap<string, string>, target: string) {
  * their pictures. Every time a picture is shown counts against one
  * budget of MAX_LINKED_BYTES; past it, the rest are left linked, which
  * pandoc leaves out, as is a picture whose copy is gone or isn't a file.
- * Says whether any were left out for the budget.
+ * A figure whose picture is left out says its words once, not again as
+ * its caption. Says whether any were left out for the budget.
  */
 export async function putPictures(
   folder: string,
@@ -725,7 +806,7 @@ export async function putPictures(
     room -= put.bytes;
     return put.uri;
   };
-  eachPicture(document, (node, holder, key) => {
+  eachPicture(document, (node, { holder, key }) => {
     if (isImage(node)) {
       const uri = take(node.c[2][0]);
       if (uri !== null) node.c[2][0] = uri;
@@ -754,6 +835,7 @@ export async function putPictures(
             };
     (holder as Record<string | number, unknown>)[key] = put;
   });
+  sayLeftOutOnce(document);
   await writeFile(
     path.join(folder, LINKED_DOCUMENT),
     JSON.stringify(document),
@@ -830,7 +912,6 @@ function isLinks(request: ConvertRequest): boolean {
   if (links === 'find') return true;
   return (
     Array.isArray(links) &&
-    links.length > 0 &&
     links.length <= MAX_LINKED_PICTURES &&
     links.every(
       (picture: LinkedPicture | null) =>

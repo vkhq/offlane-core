@@ -610,7 +610,9 @@ export class PandocConverter {
           // Resolved from where the document is, as the person gave it.
           const brought = await bringPictures(targets, input, work, signal);
           if (signal?.aborted) throw cancelled();
-          if (brought.linked.length > 0) links = brought.linked;
+          // Even with none brought, what was read is what is converted: a
+          // picture left out is then said once, not again as its caption.
+          links = brought.linked;
           leftOut.left = brought.left;
           leftOut.web = brought.web;
           leftOut.tooMuch = brought.tooMuch;
@@ -655,7 +657,9 @@ export class PandocConverter {
         if (links === null || !this.withoutPictures(error, signal)) {
           throw error;
         }
-        leftOut.failed = true;
+        // Said only where some were to be put in: with none, nothing more
+        // is lost than was said already.
+        if (links.length > 0) leftOut.failed = true;
         await rm(path.join(folder, outputName(to)), {
           recursive: true,
           force: true,

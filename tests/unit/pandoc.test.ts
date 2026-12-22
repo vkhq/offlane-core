@@ -275,6 +275,8 @@ describe('what the worker takes from main', () => {
         }),
       ),
     );
+    // None could be brought: what was read is converted all the same.
+    assert.ok(isConvertRequest(request({ from: 'md', links: [] })));
     assert.ok(
       isConvertRequest(
         request({ to: 'md', pictures: 'Notes_files', title: null }),
@@ -306,7 +308,6 @@ describe('what the worker takes from main', () => {
       { from: 'docx', links: 'find' },
       { from: 'md', to: 'html', pictures: 'a_files', links: 'find' },
       { from: 'md', links: 'all' as never },
-      { from: 'md', links: [] },
       {
         from: 'md',
         links: [{ target: 'a.png', name: '../a.png', type: 'image/png' }],
@@ -1212,6 +1213,70 @@ describe('the worker’s part in a document’s pictures', () => {
     assert.ok(best < 2000, `took ${Math.round(best)} ms`);
   });
 
+  /** A figure as a picture alone in its paragraph is read, its caption
+   *  the words `caption`, its picture's `words`. */
+  const figure = (target: string, words: string, caption = words) => ({
+    t: 'Figure',
+    c: [
+      ['', [], []],
+      [null, caption ? [{ t: 'Plain', c: [{ t: 'Str', c: caption }] }] : []],
+      [
+        {
+          t: 'Plain',
+          c: [
+            {
+              t: 'Image',
+              c: [
+                ['', [], []],
+                words ? [{ t: 'Str', c: words }] : [],
+                [target, ''],
+              ],
+            },
+          ],
+        },
+      ],
+    ],
+  });
+
+  test('a picture left out says its words once, not again as its caption', async () => {
+    const folder = read([
+      figure('missing.png', 'Chart'),
+      { t: 'BlockQuote', c: [figure('https://example.com/a.png', 'Online')] },
+      figure('pic.png', 'Kept'),
+      // Its caption says something else, or it has no words to say twice.
+      figure('gone.png', 'Alt', 'Caption'),
+      figure('none.png', ''),
+      // Data written into the document is read by pandoc itself.
+      figure('data:image/png;base64,AAAA', 'Written in'),
+    ]);
+    writeFileSync(path.join(folder, 'picture-1'), png(1));
+    await putPictures(folder, [
+      { target: 'pic.png', name: 'picture-1', type: 'image/png' },
+    ]);
+    const { blocks } = linked(folder);
+    assert.deepEqual(blocks[0], { t: 'Para', c: [{ t: 'Str', c: 'Chart' }] });
+    assert.deepEqual(blocks[1].c, [
+      { t: 'Para', c: [{ t: 'Str', c: 'Online' }] },
+    ]);
+    // One brought in is still a figure, with its caption.
+    assert.equal(blocks[2].t, 'Figure');
+    assert.match(blocks[2].c[2][0].c[0].c[2][0], /^data:image\/png;base64,/);
+    assert.deepEqual(blocks[3], figure('gone.png', 'Alt', 'Caption'));
+    assert.deepEqual(blocks[4], figure('none.png', ''));
+    assert.deepEqual(
+      blocks[5],
+      figure('data:image/png;base64,AAAA', 'Written in'),
+    );
+  });
+
+  test('with no picture brought, one left out is still said once', async () => {
+    const folder = read([figure('missing.png', 'Chart')]);
+    assert.deepEqual(await putPictures(folder, []), { trimmed: false });
+    assert.deepEqual(linked(folder).blocks, [
+      { t: 'Para', c: [{ t: 'Str', c: 'Chart' }] },
+    ]);
+  });
+
   test('HTML that names a picture becomes one, its size and words kept', async () => {
     const folder = read([
       {
@@ -1415,9 +1480,10 @@ describe('the pictures a text document links to, with a fake worker', () => {
       notLooked: false,
       failed: false,
     });
-    // None was brought, so the document is converted as it is.
+    // None was brought: what was read is converted all the same, so a
+    // picture left out is said once.
     const [, convert] = workers.started[0].sent;
-    assert.equal(convert.links, null);
+    assert.deepEqual(convert.links, []);
     assert.deepEqual(Object.keys(workers.started[0].seen[1]).sort(), [
       'document.json',
       'input.md',
