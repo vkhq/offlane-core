@@ -45,6 +45,7 @@ import {
   sizesSaid,
 } from '../../../shared/launcher/quickJobs';
 import type { LauncherItem } from '../../../shared/launcher/types';
+import { ALREADY_SMALL } from '../../../shared/pdf/compress';
 import { type RecipeRunView, recipeValues } from '../../../shared/recipes/run';
 import { SAVE_FOLDER_NAME } from '../../../shared/saveFolder';
 import { type SavedPlace, savedAwayLine } from '../../../shared/saveTargets';
@@ -1423,6 +1424,9 @@ function showEnded(batch: Batch): Shown {
   // that it was compressed, whether or not others failed beside it.
   const unchanged = action === 'Compress' && batch.outputs.length === 0;
   const asSmall = `already as small as ${worked === 1 ? 'it gets' : 'they get'}`;
+  // Its title then says why nothing was saved, so the line under it says
+  // what that leaves, not the same words again.
+  const under = unchanged && worked > 0 ? besideTitle(detail, worked) : detail;
   const title =
     worked === 0
       ? `${action} failed`
@@ -1437,8 +1441,33 @@ function showEnded(batch: Batch): Shown {
           : failed > 0
             ? `${words.done} ${filesOf(worked)}, ${failed} failed`
             : `${words.done} ${filesOf(worked)}`;
-  return { title, detail, state, progress: null };
+  return { title, detail: under, state, progress: null };
 }
+
+/** What is said of files made no smaller, under a title that says so. */
+export const leftAsWas = (files: number) =>
+  files === 1
+    ? 'Nothing saved: the original is as it was.'
+    : 'Nothing saved: the originals are as they were.';
+
+/**
+ * The line of a run that saved nothing because `worked` files were as small
+ * as they get, for under a title that says so: the sentence that says it
+ * again gives way to what it means for the files; anything else the line
+ * says (another note, what failed) stays.
+ */
+function besideTitle(detail: string, worked: number): string {
+  const said = [ALREADY_SMALL, NOTHING_NEEDED];
+  const again = said.find(
+    (one) => detail === one || detail.startsWith(`${one} `),
+  );
+  return again === undefined
+    ? detail
+    : `${leftAsWas(worked)}${detail.slice(again.length)}`;
+}
+
+/** Said of several files that all worked and saved nothing. */
+const NOTHING_NEEDED = 'Nothing needed saving.';
 
 /** What a run had come to once every job of it ended: its jobs that were
  *  done or failed (none cancelled), what they made in order, where each
@@ -1525,7 +1554,7 @@ export function endedDetail({ jobs, outputs, saved, smaller }: RunEnd): {
       ? sizes
         ? `All saved${folderSaid}: ${sizes}.`
         : `All saved${folderSaid}.`
-      : 'Nothing needed saving.';
+      : NOTHING_NEEDED;
   return {
     state: 'done',
     // No job's note is shown here, so where they went is always said, and

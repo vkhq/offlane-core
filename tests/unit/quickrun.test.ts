@@ -10,6 +10,7 @@ import {
   recordQuickRun,
 } from '../../src/launcher/features/quickHistory';
 import {
+  leftAsWas,
   type QuickNote,
   type QuickQueue,
   QuickRuns,
@@ -31,6 +32,7 @@ import {
 } from '../../shared/launcher/quickJobs';
 import { namedFacts, quickActions } from '../../shared/launcher/heldRows';
 import type { Launch } from '../../shared/launcher/launch';
+import { ALREADY_SMALL } from '../../shared/pdf/compress';
 import { NOTHING_SAVED, SessionStore } from '../../src/storage/sessions';
 import {
   CLEARED_NOTE,
@@ -1006,13 +1008,15 @@ describe('a run that saved nothing', () => {
     assert.deepEqual(notes, [
       {
         title: 'tiny.pdf: already as small as it gets',
-        body: note,
+        // Not the title's words again: what that leaves.
+        body: 'Nothing saved: the original is as it was.',
         outputs: [],
       },
     ]);
     const [shown] = quick.list();
     assert.equal(shown.title, 'tiny.pdf: already as small as it gets');
-    assert.equal(shown.detail, note);
+    assert.equal(shown.detail, leftAsWas(1));
+    assert.ok(!shown.title.toLowerCase().includes(shown.detail.toLowerCase()));
 
     const several = setup({ saves: false, launch: compress });
     several.quick.start({
@@ -1025,6 +1029,37 @@ describe('a run that saved nothing', () => {
       several.notes[0].title,
       '2 files: already as small as they get',
     );
+    assert.equal(
+      several.notes[0].body,
+      'Nothing saved: the originals are as they were.',
+    );
+  });
+
+  test('compressed to no smaller, whatever else its note says stays', () => {
+    const { quick, end } = setup({
+      open: true,
+      saves: false,
+      launch: compress,
+    });
+    quick.start({ toolId: 'mute-video', paths: ['/p/tiny.png'] });
+    end('0', { status: 'done', note: `${note} Its colours were kept.` });
+    assert.equal(
+      quick.list()[0].detail,
+      'Nothing saved: the original is as it was. Its colours were kept.',
+    );
+
+    // A note that says something else already is left as it is.
+    const under = setup({ open: true, saves: false, launch: compress });
+    under.quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    const left = 'Already under 10 MB, so it was left as it is.';
+    under.end('0', { status: 'done', note: left });
+    assert.equal(under.quick.list()[0].detail, left);
+  });
+
+  test('its note is the tools’ own, word for word', () => {
+    // The card looks for these words: a tool that says them differently
+    // would have its card say them twice again.
+    assert.equal(ALREADY_SMALL, note);
   });
 
   test('compressed to no smaller beside a failure, its title says so too', () => {
