@@ -268,10 +268,11 @@ type Context = HandlerContext<OptionValues<typeof options>>;
 export const GETTING_READY = 'Getting text recognition ready…';
 
 /** As GETTING_READY, until the engine chosen has recognized text once
- *  since the core started: that wait is the long one, and saying it is
- *  only the first tells the person it won't be there each time. No time is
- *  named, as how long it takes differs from Mac to Mac. */
-export const GETTING_READY_FIRST = `${GETTING_READY} This takes longer the first time.`;
+ *  since the core started: that wait is the long one, and saying how long
+ *  it is, and that it is only the first, tells the person the bar hasn't
+ *  stuck and won't sit there each time. The time is said roundly, as it
+ *  differs from Mac to Mac. */
+export const GETTING_READY_FIRST = `${GETTING_READY} about a minute the first time.`;
 
 /** How long recognition may go without word of its progress before the
  *  card says it is getting ready: one that is ready answers well within
@@ -280,8 +281,8 @@ export const GETTING_READY_MS = 1000;
 
 /**
  * Says on the run's card that recognition is getting ready, if its
- * progress hasn't moved past 0 within GETTING_READY_MS, and that it takes
- * longer the first time while the engine chosen hasn't recognized text
+ * progress hasn't moved past 0 within GETTING_READY_MS, and how long that
+ * takes the first time while the engine chosen hasn't recognized text
  * yet. `stop` takes the words away again: once progress moves, or
  * recognition has ended either way.
  */
