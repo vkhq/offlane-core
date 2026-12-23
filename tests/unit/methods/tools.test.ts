@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs';
@@ -1014,6 +1015,13 @@ describe('a file is opened once, for its size and its bytes', () => {
       );
 
       rmSync(gif.file);
+      assert.equal(
+        refusal(await watching(0, () => gif.ask(start))).message,
+        'The file is no longer where it was saved.',
+      );
+
+      // Opening it fails in another way, but nothing can be found there.
+      symlinkSync(gif.file, gif.file);
       assert.equal(
         refusal(await watching(0, () => gif.ask(start))).message,
         'The file is no longer where it was saved.',

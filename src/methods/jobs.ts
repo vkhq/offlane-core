@@ -157,11 +157,16 @@ async function readPiece(
   return bytes.subarray(0, read);
 }
 
-/** Whether opening a file failed because it isn't there. */
-const isGone = (error: unknown) =>
-  ['ENOENT', 'ENOTDIR'].includes(
-    (error as NodeJS.ErrnoException | null)?.code ?? '',
-  );
+/**
+ * Whether opening `file` failed because it can't be found: it isn't there, or
+ * nothing can be seen where it was, as in a folder that is now closed to us.
+ * One that is seen but can't be read hasn't gone.
+ */
+function isGone(error: unknown, file: string): boolean {
+  const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;
+  if (code === 'ENOENT' || code === 'ENOTDIR') return true;
+  return syscall === 'open' && !existsSync(file);
+}
 
 /** Where in a file a piece is asked from, or undefined if not said. */
 function pieceStart(raw: unknown): number | undefined {
@@ -715,7 +720,7 @@ export function addJobMethods(
         binary(bytes);
         return { binary: true as const, size: bytes.byteLength };
       }).catch((error: unknown) => {
-        throw isGone(error)
+        throw isGone(error, file)
           ? new Error('The file is no longer where it was saved.')
           : error;
       });
