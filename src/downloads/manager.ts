@@ -198,8 +198,7 @@ export class DownloadManager extends EventEmitter<{
         !this.running.has(job.id)
       ) {
         // Awaited, unlike cancel(), so the space is free when this returns.
-        await this.cleanupTemp(job.id);
-        this.setStatus(job, 'canceled');
+        await this.discard(job);
       }
     }
     const dirs = await fs
@@ -412,6 +411,8 @@ export class DownloadManager extends EventEmitter<{
   cancel(id: string): void {
     const job = this.jobs.get(id);
     if (!job) return;
+    // Also one whose run is only tidying up after itself.
+    if (job.status === 'completed' || job.status === 'canceled') return;
     const running = this.running.get(id);
     if (running) {
       // Noted now, so a quit before the process has stopped doesn't record
@@ -425,10 +426,30 @@ export class DownloadManager extends EventEmitter<{
       running.controller.abort();
       return;
     }
-    if (job.status === 'completed' || job.status === 'canceled') return;
-    // Stopped already, and waiting to be put in the save folder.
-    if (job.status !== 'failed' && this.stopped.has(id)) return;
-    void this.cleanupTemp(id).then(() => this.setStatus(job, 'canceled'));
+    // A live recording that is paused, or waiting for its turn, keeps what
+    // was recorded, as a running one does.
+    if (job.status !== 'failed' && (job.isLive || this.stopped.has(id))) {
+      this.stopped.add(id);
+      // When Offlane is quitting, it is moved at the next start.
+      if (this.shuttingDown) this.setStatus(job, 'queued');
+      // It only has to be moved, so it doesn't wait for its turn, which
+      // could be as long as another recording.
+      else this.launch(job);
+      return;
+    }
+    void this.discard(job);
+  }
+
+  /** Cancels a job that isn't running, deleting its partial files. */
+  private async discard(job: Job): Promise<void> {
+    // Noted first, so a stop meanwhile doesn't try to save a recording that
+    // is being deleted. Said once no files are left.
+    job.status = 'canceled';
+    await this.cleanupTemp(job.id);
+    // One tried again meanwhile says itself how it is.
+    if (this.jobs.get(job.id)?.status === 'canceled') {
+      this.setStatus(job, 'canceled');
+    }
   }
 
   pause(id: string): void {
@@ -627,6 +648,14 @@ export class DownloadManager extends EventEmitter<{
           // A run that ended without its file starts again in its new
           // folder, if it has one.
           this.followed.delete(job.id);
+          // Stopped just as it had paused, or gone back in the queue: there
+          // was no process left to hear it.
+          if (
+            running.reason === 'cancel' &&
+            (job.status === 'paused' || job.status === 'queued')
+          ) {
+            this.cancel(job.id);
+          }
         }
         this.pump();
       });
@@ -648,6 +677,7 @@ export class DownloadManager extends EventEmitter<{
       cookiesBrowser && !isDemo(job.url)
         ? await checkBrowserAccess(cookiesBrowser)
         : null;
+    if (running.reason) return this.afterStop(job, running.reason);
     if (blocked) return this.fail(job, blocked);
     job.attempts += 1;
 
@@ -987,8 +1017,9 @@ export class DownloadManager extends EventEmitter<{
     } else if (reason === 'shutdown') {
       job.status = 'queued';
       this.persist();
-    } else if (job.isLive) {
-      // Stopping a live stream keeps what was recorded so far.
+    } else if (job.isLive || this.stopped.has(job.id)) {
+      // Stopping a live stream keeps what was recorded so far, also when it
+      // was found to be over just as it was stopped.
       await this.finalizeLive(job);
     } else {
       // Cleaned up first, so whoever hears "canceled" finds no files left.

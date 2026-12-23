@@ -61,10 +61,13 @@ interface Setup {
   /** Shell run right before it looks for the finished file. */
   before?: string;
   move?: MoveNew;
+  /** How many run at once. */
+  maxConcurrent?: number;
 }
 
 function managerAt(setup: Setup): DownloadManager {
   const { out, live, during = '', before = '', move } = setup;
+  const maxConcurrent = setup.maxConcurrent ?? 4;
   const dir = folder();
   const ytdlp = path.join(dir, 'yt-dlp');
   writeFileSync(
@@ -115,7 +118,7 @@ echo "${MARK.file}\\"$file\\""
     getBinaries: () =>
       ({ ytdlp, ffmpegDir: null, ffmpeg: null, pathDirs: [] }) as never,
     getSettings: () =>
-      ({ downloadDir: out, maxConcurrent: 4, perSiteLimit: 4 }) as Settings,
+      ({ downloadDir: out, maxConcurrent, perSiteLimit: 4 }) as Settings,
     workDir: setup.workDir ?? folder(),
     ...(move && { move }),
   });
@@ -164,6 +167,15 @@ const stop = (manager: DownloadManager, id: string) => {
   manager.cancel(id);
   return jobWhen(manager, id, ended);
 };
+
+/** Pauses a recording, and resolves once its process has stopped. */
+const pause = (manager: DownloadManager, id: string) => {
+  manager.pause(id);
+  return jobWhen(manager, id, (job) => job.status === 'paused');
+};
+
+/** Lets what a run still does after its last word come to its end. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 const ways: [string, MoveNew | undefined][] = [
   ['on the same drive', undefined],
@@ -494,5 +506,282 @@ describe('a recording that can’t be moved', () => {
     assert.equal(moved.outputPath, path.join(out, NAME));
     assert.deepEqual(inside(out), { [NAME]: 'film as recorded' });
     await later.shutdown();
+  });
+});
+
+describe('a recording stopped while it is paused', () => {
+  for (const [where, move] of ways) {
+    test(`is saved ${where}, never over a file there`, async () => {
+      const out = folder();
+      const workDir = folder();
+      const manager = managerAt({ out, workDir, live: true, move });
+      const id = await record(manager);
+      await pause(manager, id);
+      await settled();
+      writeFileSync(path.join(out, NAME), 'theirs');
+      const job = await stop(manager, id);
+      const saved = path.join(out, 'Film [a] (2).mp4');
+      assert.equal(job.status, 'completed');
+      assert.equal(job.outputPath, saved);
+      assert.equal(job.fileSize, 4);
+      assert.deepEqual(inside(out), {
+        [NAME]: 'theirs',
+        'Film [a] (2).mp4': 'film',
+      });
+      const [record_] = manager.savedRecords();
+      assert.deepEqual(record_.files, [saved]);
+      assert.deepEqual(record_.prints, [lookSaved(saved)]);
+      await manager.shutdown();
+      assert.deepEqual(readdirSync(path.join(workDir, 'jobs')), []);
+    });
+  }
+
+  test('is saved when stopped the moment it has paused', async () => {
+    const out = folder();
+    const manager = managerAt({ out, live: true });
+    const id = await record(manager);
+    // Told of the pause while its run is still ending.
+    manager.on('job-updated', (job) => {
+      if (job.status === 'paused') manager.cancel(id);
+    });
+    manager.pause(id);
+    const job = await jobWhen(manager, id, ended);
+    assert.equal(job.status, 'completed');
+    assert.deepEqual(inside(out), { [NAME]: 'film' });
+    await manager.shutdown();
+  });
+
+  test('is saved after a restart', async () => {
+    const out = folder();
+    const workDir = folder();
+    const manager = managerAt({ out, workDir, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await manager.shutdown();
+
+    const later = managerAt({ out, workDir, live: true });
+    later.start();
+    assert.equal(later.get(id)?.status, 'paused');
+    const job = await stop(later, id);
+    assert.equal(job.status, 'completed');
+    assert.deepEqual(inside(out), { [NAME]: 'film' });
+    await later.shutdown();
+  });
+
+  test('is saved at the next start when Offlane is quitting', async () => {
+    const out = folder();
+    const workDir = folder();
+    const manager = managerAt({ out, workDir, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    const quit = manager.shutdown();
+    manager.cancel(id);
+    await quit;
+    assert.deepEqual(inside(out), {});
+
+    const later = managerAt({ out, workDir, live: true });
+    later.start();
+    const job = await jobWhen(later, id, ended);
+    assert.equal(job.status, 'completed');
+    assert.deepEqual(inside(out), { [NAME]: 'film' });
+    await later.shutdown();
+  });
+
+  test('is saved once when stop is pressed twice', async () => {
+    const out = folder();
+    const manager = managerAt({ out, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    manager.cancel(id);
+    const job = await stop(manager, id);
+    assert.equal(job.status, 'completed');
+    manager.cancel(id);
+    await settled();
+    assert.equal(manager.get(id)?.status, 'completed');
+    assert.deepEqual(inside(out), { [NAME]: 'film' });
+    await manager.shutdown();
+  });
+
+  test('is saved when stopped right after it is resumed', async () => {
+    const out = folder();
+    const manager = managerAt({ out, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    manager.resume(id);
+    const job = await stop(manager, id);
+    assert.equal(job.status, 'completed');
+    assert.deepEqual(inside(out), { [NAME]: 'film' });
+    await manager.shutdown();
+  });
+
+  test('is saved when stopped as it is looked up again after a restart', async () => {
+    const out = folder();
+    const workDir = folder();
+    const manager = managerAt({ out, workDir, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await manager.shutdown();
+
+    const later = managerAt({ out, workDir, live: true });
+    later.start();
+    later.resume(id);
+    await jobWhen(later, id, (one) => one.status === 'probing');
+    const job = await stop(later, id);
+    assert.equal(job.status, 'completed');
+    assert.deepEqual(inside(out), { [NAME]: 'film' });
+    await later.shutdown();
+  });
+
+  test('is saved while it is queued again, without waiting for its turn', async () => {
+    const out = folder();
+    const manager = managerAt({ out, live: true, maxConcurrent: 1 });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    const other = await record(manager);
+    manager.resume(id);
+    assert.equal(manager.get(id)?.status, 'queued');
+    const job = await stop(manager, id);
+    assert.equal(job.status, 'completed');
+    assert.deepEqual(inside(out), { [NAME]: 'film' });
+    assert.equal(manager.get(other)?.status, 'downloading');
+    await manager.shutdown();
+  });
+
+  test('is kept when it can’t be moved, and moved when tried again', async () => {
+    const out = folder();
+    let full = true;
+    const manager = managerAt({
+      out,
+      live: true,
+      move: (from, to) => (full ? failing('ENOSPC')() : moveNew(from, to)),
+    });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    const job = await stop(manager, id);
+    assert.equal(job.status, 'failed');
+    assert.equal(job.error?.category, 'disk_full');
+    full = false;
+    manager.retry(id);
+    const again = await jobWhen(manager, id, ended);
+    assert.equal(again.outputPath, path.join(out, NAME));
+    await manager.shutdown();
+  });
+
+  test('is cancelled with nothing recorded, and can be recorded again', async () => {
+    const out = folder();
+    const workDir = folder();
+    const manager = managerAt({ out, workDir, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    rmSync(path.join(workDir, 'jobs', id, `${NAME}.part`));
+    // Pressed again as it ends, too.
+    manager.on('job-updated', (job) => {
+      if (job.status === 'canceled') setImmediate(() => manager.cancel(id));
+    });
+    const job = await stop(manager, id);
+    assert.equal(job.status, 'canceled');
+    assert.equal(job.outputPath, undefined);
+    await settled();
+    assert.deepEqual(inside(out), {});
+    assert.deepEqual(readdirSync(path.join(workDir, 'jobs')), []);
+    manager.retry(id);
+    await jobWhen(manager, id, (one) => one.status === 'downloading');
+    await manager.shutdown();
+  });
+});
+
+describe('what is still cleaned away', () => {
+  test('a paused recording, when all paused downloads are cleared', async () => {
+    const out = folder();
+    const workDir = folder();
+    const manager = managerAt({ out, workDir, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    await manager.discardUnfinished();
+    assert.equal(manager.get(id)?.status, 'canceled');
+    assert.deepEqual(inside(out), {});
+    assert.deepEqual(readdirSync(path.join(workDir, 'jobs')), []);
+    await manager.shutdown();
+  });
+
+  test('one stopped as it is being cleared, which can be recorded again', async () => {
+    const out = folder();
+    const manager = managerAt({ out, live: true });
+    const id = await record(manager);
+    await pause(manager, id);
+    await settled();
+    const said: string[] = [];
+    manager.on('job-updated', (job) => said.push(job.status));
+    const cleared = manager.discardUnfinished();
+    manager.cancel(id);
+    await cleared;
+    await settled();
+    assert.deepEqual(said, ['canceled']);
+    assert.deepEqual(inside(out), {});
+    manager.retry(id);
+    await jobWhen(manager, id, (one) => one.status === 'downloading');
+    await manager.shutdown();
+  });
+
+  for (const way of ['cleared', 'cancelled']) {
+    test(`one tried again as it is being ${way}, which can still be stopped`, async () => {
+      const out = folder();
+      let full = true;
+      const manager = managerAt({
+        out,
+        move: (from, to) => (full ? failing('ENOSPC')() : moveNew(from, to)),
+      });
+      const { id, status } = await download(manager);
+      assert.equal(status, 'failed');
+      await settled();
+      full = false;
+      const said: string[] = [];
+      manager.on('job-updated', (job) => said.push(job.status));
+      const cleared =
+        way === 'cleared' ? manager.discardUnfinished() : manager.cancel(id);
+      manager.retry(id);
+      await cleared;
+      await settled();
+      assert.ok(!said.includes('canceled'));
+      assert.equal((await stop(manager, id)).status, 'canceled');
+      await settled();
+      assert.deepEqual(inside(out), {});
+      await manager.shutdown();
+    });
+  }
+
+  test('an ordinary download cancelled while it is paused', async () => {
+    const out = folder();
+    const workDir = folder();
+    // Its progress is said again, as the first may be too soon to be told.
+    const manager = managerAt({
+      out,
+      workDir,
+      during: 'sleep 0.3; echo "$progress"; sleep 5',
+    });
+    const [{ id }] = manager.enqueue([
+      { url: 'https://example.com/a', quality: 'best', subtitles: false },
+    ]);
+    await jobWhen(manager, id, (one) => !!one.progress?.downloadedBytes);
+    await pause(manager, id);
+    await settled();
+    const part = path.join(workDir, 'jobs', id, `${NAME}.part`);
+    assert.equal(readFileSync(part, 'utf8'), 'film');
+    // Said only once no files are left.
+    const said = new Promise<Job>((resolve) => {
+      manager.once('job-updated', resolve);
+    });
+    manager.cancel(id);
+    assert.equal((await said).status, 'canceled');
+    assert.deepEqual(inside(out), {});
+    assert.deepEqual(readdirSync(path.join(workDir, 'jobs')), []);
+    await manager.shutdown();
   });
 });
