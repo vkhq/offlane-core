@@ -39,6 +39,13 @@ export const RULES_UNREADABLE =
 const UNKEPT =
   'Folder rules couldn’t be kept, as the launcher’s key couldn’t be read';
 
+/** What a file was when a rule last looked at it. */
+export interface LastSeen {
+  name: string;
+  size: number;
+  mtimeMs: number;
+}
+
 /** A rule as it is kept, with what it has seen and done lately. */
 export interface KeptRule {
   rule: FolderRule;
@@ -49,6 +56,11 @@ export interface KeptRule {
   /** The files in its folder it is done with, or was turned on beside, by
    *  identity: never taken again, however they are renamed. */
   seen: string[];
+  /** What some of those last were, each with its identity first: only the
+   *  files on a disk that doesn't keep when a file was made, whose
+   *  identity another file may be given. Apart from `seen`, so that an
+   *  older Offlane, which passes over it, still reads that. */
+  seenAs?: [key: string, name: string, size: number, mtimeMs: number][];
   /** Failures since its last file run well. */
   failures: number;
   /** When it started on each file it took by itself, in the last hour. */
@@ -113,6 +125,26 @@ const printOf = (value: unknown): Fingerprint | null =>
       }
     : null;
 
+/** What the files in `seen` last were, those that read well. */
+const readSeenAs = (
+  value: unknown,
+  seen: readonly string[],
+): NonNullable<KeptRule['seenAs']> => {
+  if (!Array.isArray(value)) return [];
+  const known = new Set(seen);
+  return value.slice(-MAX_SEEN).flatMap((one: unknown) => {
+    if (!Array.isArray(one)) return [];
+    const [key, name, size, mtimeMs] = one as unknown[];
+    return typeof key === 'string' &&
+      known.has(key) &&
+      typeof name === 'string' &&
+      typeof size === 'number' &&
+      typeof mtimeMs === 'number'
+      ? [[key, name, size, mtimeMs] as [string, string, number, number]]
+      : [];
+  });
+};
+
 const isWholePath = (value: unknown): value is string =>
   typeof value === 'string' && value.startsWith('/') && !value.includes('\0');
 
@@ -120,12 +152,15 @@ function readKeptRule(raw: unknown): KeptRule | null {
   if (!isObject(raw)) return null;
   const read = readRule(raw.rule);
   if (!read.ok || !isRuleId(read.rule.id)) return null;
+  const seen = strings(raw.seen, MAX_SEEN);
+  const seenAs = readSeenAs(raw.seenAs, seen);
   return {
     rule: read.rule,
     ...(isTime(raw.onAt) && { onAt: raw.onAt }),
     ...(read.rule.on === false &&
       typeof raw.stopped === 'string' && { stopped: raw.stopped }),
-    seen: strings(raw.seen, MAX_SEEN),
+    seen,
+    ...(seenAs.length > 0 && { seenAs }),
     failures: isTime(raw.failures) ? raw.failures : 0,
     recent: Array.isArray(raw.recent) ? raw.recent.filter(isTime) : [],
     ...(isTime(raw.limitedUntil) && { limitedUntil: raw.limitedUntil }),

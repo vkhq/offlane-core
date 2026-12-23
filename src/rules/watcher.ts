@@ -82,6 +82,7 @@ import {
   emptyState,
   type KeptAction,
   type KeptRule,
+  type LastSeen,
   MAX_PLACED,
   MAX_SEEN,
   type RulesState,
@@ -102,6 +103,17 @@ export interface FolderEntry {
   mtimeMs: number;
   print: Fingerprint;
 }
+
+/** What a file is, to know it by later where its key alone doesn't say who
+ *  it is; null on a disk that keeps when it was made, where it does. */
+const lastOf = ({
+  key,
+  mark,
+  name,
+  size,
+  mtimeMs,
+}: FolderEntry): LastSeen | null =>
+  mark === key ? null : { name, size, mtimeMs: Math.round(mtimeMs) };
 
 /** What is known of the file at a path, not following a link there. */
 export type StatFile = (file: string) => Promise<Stats>;
@@ -221,9 +233,9 @@ export interface FolderRulesDeps {
    *  Settings says now: where a recipe that leaves it to Settings saves. */
   saveDir: () => string;
   savePlace?: () => SavePlace;
-  /** Watches a folder, calling back when something in it changes; what it
-   *  answers with stops that. */
-  watch: (folder: string, changed: () => void) => () => void;
+  /** Watches a folder, calling back when something in it changes, with its
+   *  name where that is known; what it answers with stops that. */
+  watch: (folder: string, changed: (name?: string) => void) => () => void;
   look?: LookFolder;
   /** Says what is known of a file; a fake in tests. */
   statFile?: StatFile;
@@ -278,13 +290,15 @@ interface Waiting {
 interface Running extends Waiting {
   file: string;
   print: Fingerprint;
+  last: LastSeen | null;
 }
 
 /** A rule as it is held while the core runs. */
 interface Live {
   kept: KeptRule;
-  /** `seen`, as a set. */
-  seen: Set<string>;
+  /** `seen`, each with what it last was where its key alone doesn't say
+   *  who it is; null where it does, or where that isn't known. */
+  seen: Map<string, LastSeen | null>;
   state: RuleState;
   note?: string;
   unwatch?: () => void;
@@ -295,6 +309,8 @@ interface Live {
   looking: Promise<void> | null;
   again: boolean;
   pumping: boolean;
+  /** Looking for files that went away, and whether to once more. */
+  missing: 'no' | 'looking' | 'again';
   /** The next look at its folder, and when. */
   next?: { at: number; stop: () => void };
   /** A look asked for by a change heard. */
@@ -302,6 +318,15 @@ interface Live {
 }
 
 const CHANGED = 'changed';
+
+/** The files a kept rule has seen, with what each last was. */
+const seenOf = ({ seen, seenAs }: KeptRule): Live['seen'] => {
+  const all: Live['seen'] = new Map(seen.map((key) => [key, null]));
+  for (const [key, name, size, mtimeMs] of seenAs ?? []) {
+    if (all.has(key)) all.set(key, { name, size, mtimeMs });
+  }
+  return all;
+};
 
 const newId = () => randomBytes(16).toString('hex');
 
@@ -427,7 +452,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   }
 
   /** Holds a kept rule, watching its folder if it is on. */
-  private hold(kept: KeptRule, seen = new Set(kept.seen)): Live {
+  private hold(kept: KeptRule, seen = seenOf(kept)): Live {
     const live: Live = {
       kept,
       seen,
@@ -439,6 +464,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       looking: null,
       again: false,
       pumping: false,
+      missing: 'no',
     };
     this.live.set(kept.rule.id, live);
     this.wake(live);
@@ -453,8 +479,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       return;
     }
     if (!live.unwatch) {
-      live.unwatch = this.deps.watch(live.kept.rule.folder, () =>
-        this.soon(live),
+      live.unwatch = this.deps.watch(live.kept.rule.folder, (name) =>
+        this.heard(live, name),
       );
     }
     void this.lookAt(live);
@@ -514,6 +540,54 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       live.settling = undefined;
       void this.lookAt(live);
     }, SETTLE_MS);
+  }
+
+  /** Something in a rule's folder changed: `name`, where that is known. */
+  private heard(live: Live, name?: string): void {
+    this.soon(live);
+    if (name === undefined) return;
+    for (const last of live.seen.values()) {
+      if (last?.name !== name) continue;
+      this.track(this.missed(live, name));
+      return;
+    }
+  }
+
+  /** Forgets a file the rule is done with at once if it has gone, on a disk
+   *  that may give its number to the next: by the time the burst of
+   *  changes is over, that one could be there under the same name. One
+   *  only renamed is still in the folder, and stays known. */
+  private async missed(live: Live, name: string): Promise<void> {
+    const { rule } = live.kept;
+    if (await this.lookFile(path.join(rule.folder, name))) return;
+    if (live.missing !== 'no') {
+      live.missing = 'again';
+      return;
+    }
+    try {
+      do {
+        live.missing = 'looking';
+        const entries = await this.look(rule.folder);
+        if (!this.stillFor(live, rule)) return;
+        if (this.settleSeen(live, entries)) this.keep();
+        // Another may have gone while the folder was read.
+      } while ((live.missing as Live['missing']) === 'again');
+    } catch {
+      // The look that follows says why the folder can't be read.
+    } finally {
+      live.missing = 'no';
+    }
+  }
+
+  /** Whether a rule still watches as it did before its folder was read:
+   *  not stopped, paused, changed or deleted meanwhile. */
+  private stillFor(live: Live, rule: FolderRule): boolean {
+    return (
+      !this.stopped &&
+      !this.state.paused &&
+      this.live.get(rule.id) === live &&
+      live.kept.rule === rule
+    );
   }
 
   /** Looks at the folder again at `at`, unless a look is due sooner. */
@@ -587,14 +661,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     }
     // Stopped, paused, changed or deleted while the folder was read: it
     // has let go of its folder, and isn't to watch it again.
-    if (
-      this.stopped ||
-      this.state.paused ||
-      this.live.get(rule.id) !== live ||
-      live.kept.rule !== rule
-    ) {
-      return;
-    }
+    if (!this.stillFor(live, rule)) return;
     if (!entries) {
       const code = (failed as NodeJS.ErrnoException).code;
       if (code === 'EACCES' || code === 'EPERM') {
@@ -619,11 +686,71 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       return;
     }
     if (!live.unwatch) {
-      live.unwatch = this.deps.watch(rule.folder, () => this.soon(live));
+      live.unwatch = this.deps.watch(rule.folder, (name) =>
+        this.heard(live, name),
+      );
     }
     if (kept.limitedUntil !== undefined) delete kept.limitedUntil;
     this.setState(live, 'watching');
     this.take(live, entries, this.now());
+  }
+
+  /**
+   * Brings the files a rule is done with up to what is in its folder now,
+   * and says whether that changed any. What is gone is forgotten, so
+   * nothing is kept of it.
+   *
+   * Where the disk doesn't keep when a file was made, its number may have
+   * gone to another file since the last look. It is taken for another only
+   * when both its name and its size or time differ: an edit alone, or a
+   * rename alone, is still the same file. So one both renamed and edited
+   * between two looks is taken again. That is the price of never missing
+   * a person's new file without a word, which is worse. A new file of the
+   * very name can't be told from an edit, unless the first was seen to go.
+   */
+  private settleSeen(live: Live, entries: FolderEntry[]): boolean {
+    const present = new Set<string>();
+    // A file may have two names in the folder, so each key has a list.
+    const unsure = new Map<string, LastSeen[]>();
+    for (const entry of entries) {
+      present.add(entry.key);
+      const now = lastOf(entry);
+      if (!now) continue;
+      const others = unsure.get(entry.key);
+      if (others) others.push(now);
+      else unsure.set(entry.key, [now]);
+    }
+    let changed = false;
+    for (const [key, last] of live.seen) {
+      if (!present.has(key)) {
+        live.seen.delete(key);
+        changed = true;
+        continue;
+      }
+      const here = unsure.get(key);
+      if (!here) continue;
+      // Kept by an older Offlane, with nothing to tell it by: it is taken
+      // to be the same this once.
+      const same = last
+        ? (here.find(({ name }) => name === last.name) ??
+          here.find(
+            ({ size, mtimeMs }) =>
+              size === last.size && mtimeMs === last.mtimeMs,
+          ))
+        : here[0];
+      if (!same) {
+        live.seen.delete(key);
+        changed = true;
+      } else if (
+        same.name !== last?.name ||
+        same.size !== last.size ||
+        same.mtimeMs !== last.mtimeMs
+      ) {
+        live.seen.set(key, same);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   /** Goes through what is in a rule's folder now: what is new, still and
@@ -631,14 +758,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   private take(live: Live, entries: FolderEntry[], now: number): void {
     const { rule } = live.kept;
     const present = new Set(entries.map(({ key }) => key));
-    // What is gone is forgotten, so nothing is kept of it.
-    let changed = false;
-    for (const key of live.seen) {
-      if (!present.has(key)) {
-        live.seen.delete(key);
-        changed = true;
-      }
-    }
+    let changed = this.settleSeen(live, entries);
     for (const key of live.pending.keys()) {
       if (!present.has(key)) live.pending.delete(key);
     }
@@ -657,7 +777,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         this.placed.has(mark) ||
         elsewhere.has(path.join(rule.folder, name))
       ) {
-        live.seen.add(key);
+        live.seen.set(key, lastOf(entry));
         changed = true;
         continue;
       }
@@ -719,12 +839,14 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       live.pending.delete(item.key);
       return;
     }
+    const last = lastOf(entry);
     const taken = { ...item, print: entry.print };
     let recipe: Recipe;
     try {
       recipe = await this.deps.recipes.runnable(rule.recipeId);
     } catch (error) {
       live.pending.delete(item.key);
+      live.seen.set(item.key, last);
       this.record(live, taken, file, {
         outcome: 'failed',
         error: plain(error, 'Its recipe can’t run'),
@@ -737,7 +859,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         // Too new yet: it stays pending, and is looked at again later.
         if (judged.later) return;
         live.pending.delete(item.key);
-        live.seen.add(item.key);
+        live.seen.set(item.key, last);
         this.keep();
         return;
       }
@@ -754,13 +876,14 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         recipeId: rule.recipeId,
       });
     } catch (error) {
+      live.seen.set(item.key, last);
       this.record(live, taken, file, {
         outcome: 'failed',
         error: plain(error, 'The recipe couldn’t start'),
       });
       return;
     }
-    live.running.set(id, { ...taken, file });
+    live.running.set(id, { ...taken, file, last });
     this.byRun.set(id, live);
     this.keep();
     this.emit(CHANGED);
@@ -791,7 +914,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       this.keep();
       return this.track(this.pump(live));
     }
-    live.seen.add(item.key);
+    live.seen.set(item.key, item.last);
     const prints = await Promise.all(
       run.results.map(async (file) => {
         const now = await this.lookFile(file);
@@ -823,6 +946,11 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         run.results.length > 0
           ? await this.dealWith(live, item)
           : { original: 'kept' as const };
+      // Offlane took it out of the folder itself, so on a disk that may
+      // give its number to the next file, it is known to be free now.
+      if (item.last && original.original !== 'kept') {
+        live.seen.delete(item.key);
+      }
       this.record(live, item, item.file, {
         outcome: 'done',
         results: run.results,
@@ -921,7 +1049,6 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     action: Partial<KeptAction> & Pick<KeptAction, 'outcome'>,
   ): void {
     const { kept } = live;
-    live.seen.add(item.key);
     this.state.log.push({
       id: newId(),
       ruleId: kept.rule.id,
@@ -1008,11 +1135,21 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const now = this.now();
     return {
       paused: this.state.paused,
-      rules: [...this.live.values()].map(({ kept, seen }) => ({
-        ...kept,
-        seen: [...seen].slice(-MAX_SEEN),
-        recent: lastHour(kept.recent, now),
-      })),
+      rules: [...this.live.values()].map(({ kept, seen }) => {
+        const { seenAs: _before, ...rest } = kept;
+        const all = [...seen].slice(-MAX_SEEN);
+        const seenAs = all.flatMap(
+          ([key, last]): NonNullable<KeptRule['seenAs']> =>
+            last ? [[key, last.name, last.size, last.mtimeMs]] : [],
+        );
+        return {
+          ...rest,
+          seen: all.map(([key]) => key),
+          // A rule that is off starts afresh once on, so no name is kept.
+          ...(kept.rule.on && seenAs.length > 0 && { seenAs }),
+          recent: lastHour(kept.recent, now),
+        };
+      }),
       log: this.state.log.map((action) => ({
         ...action,
         results: [...action.results],
@@ -1180,7 +1317,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const wasOn = before?.kept.rule.on ?? false;
     const fresh =
       rule.on && (!wasOn || before?.kept.rule.folder !== rule.folder);
-    let seen = before?.seen ?? new Set<string>();
+    let seen = before?.seen ?? (new Map() as Live['seen']);
     if (fresh) {
       let entries: FolderEntry[];
       try {
@@ -1189,8 +1326,10 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         return { ok: false, problem: 'That folder can’t be read' };
       }
       // What is there now is never taken by it, but by hand.
-      seen = new Set(
-        entries.filter(({ name }) => !isUnfinished(name)).map(({ key }) => key),
+      seen = new Map(
+        entries
+          .filter(({ name }) => !isUnfinished(name))
+          .map((entry) => [entry.key, lastOf(entry)]),
       );
     }
     // Saved while this was checked: the newer one stands.
@@ -1216,7 +1355,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       }
     }
     // Off: nothing it saw or waited on is kept.
-    const live = this.hold(kept, rule.on ? seen : new Set());
+    const live = this.hold(kept, rule.on ? seen : new Map());
     if (before) {
       live.running = before.running;
       for (const id of live.running.keys()) this.byRun.set(id, live);
@@ -1295,7 +1434,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         recent: [],
         changed,
       },
-      new Set(),
+      new Map(),
     );
     // Listed at the swap, with everything else taken in.
     this.unshown.add(rule.id);

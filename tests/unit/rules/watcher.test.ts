@@ -135,7 +135,11 @@ function setUp(more: Partial<FolderRulesDeps> = {}) {
   const saveTo = { dir: out };
   const runner = fakeRunner(() => saveTo.dir);
   const trashed: string[] = [];
-  const watched: { folder: string; changed: () => void; on: boolean }[] = [];
+  const watched: {
+    folder: string;
+    changed: (name?: string) => void;
+    on: boolean;
+  }[] = [];
   const told: string[] = [];
   const deps: FolderRulesDeps = {
     file: {
@@ -458,6 +462,174 @@ describe('a rule never takes what Offlane made', () => {
     t.rules.lookAgain();
     await t.pass(6_000);
     assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  /** A rule on such a disk that is done with first.mov, whose number the
+   *  names given have too. */
+  const doneWithFirst = async (
+    names: string[],
+    more: Partial<FolderRule> = {},
+  ) => {
+    const { numbers, statFile } = timeless();
+    const t = setUp({ statFile });
+    for (const name of ['first.mov', ...names]) numbers.set(name, 7);
+    await t.rules.start();
+    const rule = await t.saveRule(more);
+    await t.arrive('first.mov');
+    assert.deepEqual(t.runner.state.started, ['first.mov']);
+    const at = (name: string) => path.join(t.downloads, name);
+    return { ...t, rule, at };
+  };
+
+  /** An hour, in which the folder is looked at with no change heard. */
+  const HOUR = 60 * 60_000;
+
+  test('a new file given the number of one it is done with is taken', async () => {
+    const t = await doneWithFirst(['second.mov']);
+    rmSync(t.at('first.mov'));
+    writeFileSync(t.at('second.mov'), 'another video');
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['first.mov', 'second.mov']);
+  });
+
+  test('and with the rules stopped meanwhile, and read again', async () => {
+    const t = await doneWithFirst(['second.mov']);
+    await t.rules.stop();
+    rmSync(t.at('first.mov'));
+    writeFileSync(t.at('second.mov'), 'another video');
+    const again = new FolderRules(t.deps);
+    await again.start();
+    for (let ms = 0; ms < 20_000; ms += 1_000) {
+      await again.idle();
+      await t.pass(1_000);
+    }
+    await again.idle();
+    assert.deepEqual(t.runner.state.started, ['first.mov', 'second.mov']);
+    await again.stop();
+  });
+
+  for (const [how, original] of [
+    ['put in the Trash', () => 'trash' as const],
+    ['moved on', (done: string) => ({ moveTo: done })],
+  ] as const) {
+    test(`and whatever its name, where the rule itself ${how} the first`, async () => {
+      const { numbers, statFile } = timeless();
+      const t = setUp({ statFile });
+      numbers.set('first.mov', 7);
+      await t.rules.start();
+      await t.saveRule({ original: original(t.done) });
+      await t.arrive('first.mov');
+      const file = path.join(t.downloads, 'first.mov');
+      assert.equal(existsSync(file), false);
+      // Before any look finds the first one gone.
+      writeFileSync(file, 'another video');
+      await t.pass(HOUR);
+      assert.deepEqual(t.runner.state.started, ['first.mov', 'first.mov']);
+    });
+  }
+
+  test('one only edited, or only renamed, is still the same file', async () => {
+    const t = await doneWithFirst(['renamed.mov']);
+    writeFileSync(t.at('first.mov'), 'edited since');
+    await t.pass(HOUR);
+    renameSync(t.at('first.mov'), t.at('renamed.mov'));
+    await t.pass(HOUR);
+    // What it is now is what the next look goes by.
+    writeFileSync(t.at('renamed.mov'), 'edited once more');
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['first.mov']);
+  });
+
+  test('one both renamed and edited between two looks is taken again', async () => {
+    const t = await doneWithFirst(['renamed.mov']);
+    writeFileSync(t.at('first.mov'), 'edited since');
+    renameSync(t.at('first.mov'), t.at('renamed.mov'));
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['first.mov', 'renamed.mov']);
+  });
+
+  test('but not where the disk keeps when it was made', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('first.mov');
+    const at = (name: string) => path.join(t.downloads, name);
+    writeFileSync(at('first.mov'), 'edited since');
+    renameSync(at('first.mov'), at('renamed.mov'));
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['first.mov']);
+    // Nor is anything more kept of it than its identity.
+    await t.rules.flush();
+    assert.equal(t.kept.state.rules[0].seen.length, 1);
+    assert.equal('seenAs' in t.kept.state.rules[0], false);
+  });
+
+  test('one with two names in the folder isn’t taken as it is edited', async () => {
+    const t = await doneWithFirst(['a-link.mov', 'z-link.mov']);
+    for (const name of ['a-link.mov', 'z-link.mov']) {
+      linkSync(t.at('first.mov'), t.at(name));
+    }
+    await t.pass(HOUR);
+    writeFileSync(t.at('first.mov'), 'edited since');
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['first.mov']);
+  });
+
+  test('a new file of the same name is taken once the first was seen to go', async () => {
+    const t = await doneWithFirst([]);
+    rmSync(t.at('first.mov'));
+    t.rules.lookAgain();
+    await t.settle();
+    await t.arrive('first.mov', 'another video');
+    assert.deepEqual(t.runner.state.started, ['first.mov', 'first.mov']);
+  });
+
+  test('or heard to go, before the folder is looked at', async () => {
+    const t = await doneWithFirst([]);
+    const heard = (name: string) => {
+      for (const one of t.watched) if (one.on) one.changed(name);
+    };
+    rmSync(t.at('first.mov'));
+    heard('first.mov');
+    await t.settle();
+    // No time has passed, so only what was heard can have told it.
+    writeFileSync(t.at('first.mov'), 'another video');
+    heard('first.mov');
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['first.mov', 'first.mov']);
+  });
+
+  test('one heard to go from its name, but only renamed, stays known', async () => {
+    const t = await doneWithFirst(['renamed.mov']);
+    renameSync(t.at('first.mov'), t.at('renamed.mov'));
+    for (const one of t.watched) if (one.on) one.changed('first.mov');
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['first.mov']);
+  });
+
+  test('turned off, no name of what it saw is kept', async () => {
+    const t = await doneWithFirst([]);
+    await t.rules.flush();
+    assert.equal(t.kept.state.rules[0].seenAs?.[0][1], 'first.mov');
+    assert.ok((await t.rules.save({ ...t.rule, on: false })).ok);
+    await t.rules.flush();
+    assert.deepEqual(t.kept.state.rules[0].seen, []);
+    assert.equal('seenAs' in t.kept.state.rules[0], false);
+  });
+
+  test('files kept by an older Offlane, with no name, stay known', async () => {
+    const t = await doneWithFirst([]);
+    await t.rules.stop();
+    delete t.kept.state.rules[0].seenAs;
+    const again = new FolderRules(t.deps);
+    await again.start();
+    await again.idle();
+    await t.pass(HOUR);
+    await again.idle();
+    assert.deepEqual(t.runner.state.started, ['first.mov']);
+    await again.stop();
+    // From then on, what it is is known.
+    assert.equal(t.kept.state.rules[0].seenAs?.[0][1], 'first.mov');
   });
 
   test('where the time is kept, a result changed and then moved in isn’t either', async () => {

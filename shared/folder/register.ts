@@ -246,6 +246,7 @@ export const FOLDER_RULE_PARTS = {
   onAt: never('When it was last turned on here'),
   stopped: never('Why it stopped itself here'),
   seen: never('The files it has seen in its folder here'),
+  seenAs: never('What those files were at its last look, on this Mac'),
   failures: never('Its failures here'),
   recent: never('When it last ran here'),
   limitedUntil: never('When it may run again here'),

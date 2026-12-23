@@ -197,6 +197,25 @@ describe('the file they are kept in', () => {
     assert.deepEqual(await file.read(), state());
   });
 
+  test('what files last were is read back only where it is whole', () => {
+    const [rule] = state().rules;
+    const read = (seenAs: unknown) =>
+      readState({ ...state(), v: 1, rules: [{ ...rule, seenAs }] }).rules[0];
+    // An older Offlane keeps none of it.
+    assert.deepEqual(read(undefined), rule);
+    assert.deepEqual(read('no list'), rule);
+    assert.deepEqual(
+      read([
+        ['1:2:3', 'a.mov', 5, 6],
+        ['1:2:3', 'a.mov', 5],
+        ['1:2:3', 7, 5, 6],
+        ['not:seen:0', 'b.mov', 5, 6],
+        null,
+      ]).seenAs,
+      [['1:2:3', 'a.mov', 5, 6]],
+    );
+  });
+
   test('erased with the database, and a write under way doesn’t bring it back', async () => {
     const { dir, database, file } = setUp();
     await file.write(state());
