@@ -273,6 +273,17 @@ export function classifyError(stderrTail: string[]): JobError {
   };
 }
 
+/** A finished file that couldn't be put in the save folder, said as yt-dlp's
+ *  own failure to is. Node's words name the path, so only its code is kept. */
+export function saveError(error: unknown): JobError {
+  const code = (error as NodeJS.ErrnoException | null)?.code ?? 'unknown';
+  const full = code === 'ENOSPC' || code === 'EDQUOT';
+  return {
+    ...classifyError([full ? 'No space left on device' : 'Permission denied']),
+    raw: `ERROR: The file couldn't be put in the save folder (${code})`,
+  };
+}
+
 /** A job that needs a toolkit that isn't installed. */
 export function toolkitMissingError(error: ToolkitMissingError): JobError {
   return {

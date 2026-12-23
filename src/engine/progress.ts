@@ -1,6 +1,7 @@
 // Turns yt-dlp's marked stdout lines into one overall progress number.
 //
 //   __R__"137+140"                            chosen formats (2 streams)
+//   __N__"/…/Title [id].mp4"                  the name it will download under
 //   __P__{"fmt":"137","p":{...}}              per-stream download progress
 //   __PP__{"pp":"Merger","status":"started"}  post-processing (ffmpeg)
 //   __F__"/Users/me/Downloads/Title [id].mp4" final path
@@ -27,6 +28,7 @@ export type ParsedLine =
   | { type: 'formats'; formatIds: string[] }
   | { type: 'progress'; formatId: string; raw: RawProgress }
   | { type: 'postprocess'; postprocessor: string; status: string }
+  | { type: 'name'; path: string }
   | { type: 'file'; path: string }
   | { type: 'other'; text: string };
 
@@ -55,6 +57,10 @@ export function parseLine(line: string): ParsedLine {
         formatId: String(value.fmt ?? ''),
         raw: (value.p ?? {}) as RawProgress,
       };
+    }
+    if (line.startsWith(MARK.name)) {
+      const value = JSON.parse(line.slice(MARK.name.length));
+      if (typeof value === 'string') return { type: 'name', path: value };
     }
     if (line.startsWith(MARK.file)) {
       return {

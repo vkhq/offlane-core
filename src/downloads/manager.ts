@@ -9,9 +9,10 @@
 // No Electron import, so the integration tests can drive it with plain Node.
 import { isLanguageCode } from '../../shared/languages';
 import { unchanged } from '../../shared/launcher/undo';
+import { splitExtension } from '../../shared/recipes/run';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -28,11 +29,11 @@ import { buildDownloadArgs, validateUrl } from '../engine/args';
 import { checkBrowserAccess } from '../engine/browsers';
 import type { Binaries } from '../engine/binaries';
 import { isDemo, runDemo } from '../engine/demo';
-import { classifyError, engineStartError } from '../engine/errors';
+import { classifyError, engineStartError, saveError } from '../engine/errors';
 import { probe, ProbeError, type ProbeOutcome } from '../engine/probe';
 import { fetchThumbnail } from '../engine/thumbnail';
 import { parseLine, ProgressTracker } from '../engine/progress';
-import { run, type RunOptions } from '../engine/runner';
+import { run, type RunOptions, type RunResult } from '../engine/runner';
 import { exeName } from '../files';
 import { videoAspect } from '../preview';
 import { JsonFile } from '../storage/json-file';
@@ -45,6 +46,8 @@ import {
   stillSaved,
   TIME_SLACK_MS,
 } from '../storage/savedFiles';
+import { moveNew } from '../tools/output';
+import { type MoveNew, placeUnder } from './place';
 
 /** Saved info JSON holds signed media URLs that expire within hours. */
 const probeMaxAge = 30 * 60 * 1000;
@@ -62,9 +65,10 @@ function movedPath(file: string, from: string, to: string): string | null {
   return path.join(to, within);
 }
 
-/** A job as jobs.json keeps it: with what its file was as it was saved,
- *  which is never told to a page. */
-type KeptJob = Job & { print?: SavedPrint | null };
+/** A job as jobs.json keeps it: with what its file was as it was saved, and
+ *  whether it is a live recording the person stopped that isn't in the save
+ *  folder yet. Neither is ever told to a page. */
+type KeptJob = Job & { print?: SavedPrint | null; stopped?: boolean };
 
 /** Why a running process was stopped; decides what happens once it exits. */
 type StopReason = 'cancel' | 'pause' | 'shutdown';
@@ -81,6 +85,21 @@ export type ManagerDeps = {
   getSettings: () => Settings;
   /** Root for per-job temp folders, saved probe JSON and jobs.json. */
   workDir: string;
+  /** Moves a file only where nothing is. One that fails in tests. */
+  move?: MoveNew;
+};
+
+/** One run of yt-dlp, and what it came to. */
+type Turn = {
+  result: RunResult;
+  tracker: ProgressTracker;
+  outputPath: string | null;
+  /** yt-dlp found a finished file under the name in the save folder, and
+   *  used that. */
+  wasThere: boolean;
+  /** It was stopped, as the finished file is, or no longer is, in the save
+   *  folder, and yt-dlp must run the other way. */
+  otherWay: boolean;
 };
 
 /** Groups jobs by site: "www.youtube.com" and "m.youtube.com" → "youtube.com". */
@@ -117,6 +136,9 @@ export class DownloadManager extends EventEmitter<{
   private prints = new Map<string, SavedPrint | null>();
   /** Recent yt-dlp output per job, for "Copy debug info". */
   private logs = new Map<string, string[]>();
+  /** Live recordings the person stopped that aren't in the save folder yet:
+   *  a new run of one only moves it, and never records over it. */
+  private stopped = new Set<string>();
   private lastEmit = new Map<string, number>();
   /** Jobs running as their save folder moved: where it was and is now, so
    *  what yt-dlp still saves where it was is put where it is. */
@@ -130,7 +152,8 @@ export class DownloadManager extends EventEmitter<{
     this.store = new JsonFile(path.join(deps.workDir, 'jobs.json'), 1000, {
       shape: 'list',
     });
-    for (const { print, ...job } of this.store.read([])) {
+    for (const { print, stopped, ...job } of this.store.read([])) {
+      if (stopped === true) this.stopped.add(job.id);
       if (print !== undefined) this.prints.set(job.id, readSavedPrint(print));
       // Jobs running at quit go back in the queue; their .part files are
       // still in the temp folder, so yt-dlp resumes them.
@@ -232,6 +255,12 @@ export class DownloadManager extends EventEmitter<{
 
   private tempDirFor(id: string) {
     return path.join(this.deps.workDir, 'jobs', id);
+  }
+
+  /** Where yt-dlp puts a job's finished files, to be moved from there into
+   *  the save folder: yt-dlp's own move replaces a file that is there. */
+  private doneDirFor(id: string) {
+    return path.join(this.tempDirFor(id), 'done');
   }
 
   private get probeDir() {
@@ -385,12 +414,20 @@ export class DownloadManager extends EventEmitter<{
     if (!job) return;
     const running = this.running.get(id);
     if (running) {
+      // Noted now, so a quit before the process has stopped doesn't record
+      // over what it recorded.
+      if (job.isLive) {
+        this.stopped.add(id);
+        this.persist();
+      }
       // The run loop finishes the cleanup.
       running.reason = 'cancel';
       running.controller.abort();
       return;
     }
     if (job.status === 'completed' || job.status === 'canceled') return;
+    // Stopped already, and waiting to be put in the save folder.
+    if (job.status === 'queued' && this.stopped.has(id)) return;
     void this.cleanupTemp(id).then(() => this.setStatus(job, 'canceled'));
   }
 
@@ -515,7 +552,8 @@ export class DownloadManager extends EventEmitter<{
     this.shuttingDown = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     for (const running of this.running.values()) {
-      running.reason = 'shutdown';
+      // One cancelled right before still ends as cancelled.
+      if (running.reason !== 'cancel') running.reason = 'shutdown';
       running.controller.abort();
     }
     await Promise.race([
@@ -597,6 +635,10 @@ export class DownloadManager extends EventEmitter<{
     const startedAt = Date.now();
     delete job.error;
     delete job.retryAt;
+    if (this.stopped.has(job.id)) {
+      this.setStatus(job, 'processing');
+      return this.finalizeLive(job);
+    }
     // A browser's sign-ins macOS won't let the app read: said plainly,
     // rather than as yt-dlp's "could not find" the cookies.
     const { cookiesBrowser } = this.deps.getSettings();
@@ -673,29 +715,31 @@ export class DownloadManager extends EventEmitter<{
     }
 
     const tempDir = this.tempDirFor(job.id);
-    await fs.mkdir(tempDir, { recursive: true });
-    // A failure here is reported by yt-dlp as a permission error.
-    await fs.mkdir(job.outputDir, { recursive: true }).catch(() => {});
+    const doneDir = this.doneDirFor(job.id);
+    await fs.mkdir(doneDir, { recursive: true });
+    // Said now rather than once everything has been downloaded.
+    try {
+      await fs.mkdir(job.outputDir, { recursive: true });
+    } catch (error) {
+      return this.fail(job, saveError(error));
+    }
 
-    const args = buildDownloadArgs({
-      bin,
-      settings,
-      quality: job.quality,
-      subtitles: job.subtitles,
-      subtitleLanguage: job.subtitleLanguage,
-      subtitleAuto: job.subtitleAuto,
-      audio: { language: job.audioLanguage, original: job.originalLanguage },
-      outputDir: job.outputDir,
-      tempDir,
-      source: { infoJsonPath: info.path },
-      isLive: job.isLive,
-    });
+    const argsFor = (inPlace: boolean) =>
+      buildDownloadArgs({
+        bin,
+        settings,
+        quality: job.quality,
+        subtitles: job.subtitles,
+        subtitleLanguage: job.subtitleLanguage,
+        subtitleAuto: job.subtitleAuto,
+        audio: { language: job.audioLanguage, original: job.originalLanguage },
+        outputDir: inPlace ? job.outputDir : doneDir,
+        ...(inPlace && { subtitlesDir: doneDir }),
+        tempDir,
+        source: { infoJsonPath: info.path },
+        isLive: job.isLive,
+      });
 
-    const tracker = new ProgressTracker(job.isLive === true);
-    let outputPath: string | null = null;
-    /** yt-dlp found a finished file under the name in the save folder, and
-     *  used that. */
-    let wasThere = false;
     const log: string[] = [];
     const keepLog = (line: string) => {
       log.push(line);
@@ -704,52 +748,54 @@ export class DownloadManager extends EventEmitter<{
     this.logs.set(job.id, log);
     this.setStatus(job, 'downloading');
 
-    let result;
+    // yt-dlp works in the job's own folder, unless the finished file turns
+    // out to be in the save folder already: then it runs there, to use that
+    // one. Should that go before yt-dlp gets to it, it is downloaded after
+    // all, and not looked for again. Nor is it when an earlier run finished
+    // the file, which only has to be moved.
+    let look = (await fs.readdir(doneDir)).length === 0;
+    let inPlace = false;
+    let turn: Turn;
     try {
-      // A demo link runs its predefined flow instead (see ../engine/demo).
-      const runner = isDemo(job.url)
-        ? (_: string, demoArgs: string[], opts: RunOptions) =>
-            runDemo(job.url, demoArgs, opts, bin.ffmpegDir)
-        : run;
-      result = await runner(bin.ytdlp, args, {
-        signal,
-        prependPath: [
-          ...(bin.ffmpegDir ? [bin.ffmpegDir] : []),
-          ...bin.pathDirs,
-        ],
-        onStdout: (line) => {
-          const parsed = parseLine(line);
-          if (parsed.type === 'other') keepLog(line);
-          if (
-            line.includes(ALREADY_THERE) &&
-            !line.startsWith(`[download] ${tempDir}${path.sep}`)
-          ) {
-            wasThere = true;
-          }
-          if (parsed.type === 'file') outputPath = parsed.path;
-          if (!tracker.feed(parsed)) return;
-          job.progress = tracker.snapshot();
-          if (tracker.isPostprocessing && job.status !== 'processing') {
-            this.setStatus(job, 'processing');
-          } else {
-            this.emitUpdate(job);
-          }
-        },
-        onStderr: keepLog,
-      });
+      for (;;) {
+        turn = await this.engineTurn(job, signal, {
+          bin,
+          args: argsFor(inPlace),
+          keepLog,
+          inPlace,
+          look,
+        });
+        if (running.reason) return this.afterStop(job, running.reason);
+        if (!turn.otherWay) break;
+        look = false;
+        inPlace = !inPlace;
+      }
     } catch (error) {
       return this.fail(job, engineStartError(error));
     }
 
-    if (running.reason) return this.afterStop(job, running.reason);
-
-    if (result.code === 0 && outputPath) {
-      outputPath = await this.whereFollowed(job.id, outputPath);
+    const { result, tracker, wasThere } = turn;
+    if (result.code === 0 && turn.outputPath) {
+      let outputPath = turn.outputPath;
+      if (path.dirname(outputPath) === doneDir) {
+        try {
+          const saved = await this.saveDone(job, running, outputPath, keepLog);
+          if (!saved) return this.afterStop(job, 'cancel');
+          outputPath = saved.file;
+          this.prints.set(job.id, saved.print);
+        } catch (error) {
+          // Kept in the job's folder, for when it is tried again.
+          return this.fail(job, saveError(error));
+        }
+      } else {
+        await this.saveSubtitles(doneDir, path.dirname(outputPath), keepLog);
+        outputPath = await this.whereFollowed(job.id, outputPath);
+        this.prints.set(
+          job.id,
+          wasThere ? null : savedSince(outputPath, startedAt),
+        );
+      }
       job.outputPath = outputPath;
-      this.prints.set(
-        job.id,
-        wasThere ? null : savedSince(outputPath, startedAt),
-      );
       job.progress = { ...tracker.snapshot(), percent: 100 };
       job.fileSize = await sizeOf(outputPath);
       job.aspect = await this.aspectOf(outputPath);
@@ -768,6 +814,162 @@ export class DownloadManager extends EventEmitter<{
       return;
     }
     this.fail(job, error);
+  }
+
+  /**
+   * Runs yt-dlp once for a job. With `look`, it is stopped as soon as it
+   * says the name it will download under, if the finished file is in the
+   * save folder already; with `inPlace`, once it downloads after all.
+   */
+  private async engineTurn(
+    job: Job,
+    signal: AbortSignal,
+    turn: {
+      bin: Binaries;
+      args: string[];
+      keepLog: (line: string) => void;
+      inPlace: boolean;
+      look: boolean;
+    },
+  ): Promise<Turn> {
+    const { bin, keepLog } = turn;
+    const tempDir = this.tempDirFor(job.id);
+    const tracker = new ProgressTracker(job.isLive === true);
+    const stop = new AbortController();
+    let outputPath: string | null = null;
+    let wasThere = false;
+    let otherWay = false;
+    /** Past its subtitles, which report progress of their own. */
+    let begun = false;
+    const goOtherWay = () => {
+      otherWay = true;
+      stop.abort();
+    };
+    // A demo link runs its predefined flow instead (see ../engine/demo).
+    const runner = isDemo(job.url)
+      ? (_: string, demoArgs: string[], opts: RunOptions) =>
+          runDemo(job.url, demoArgs, opts, bin.ffmpegDir)
+      : run;
+    const result = await runner(bin.ytdlp, turn.args, {
+      signal: AbortSignal.any([signal, stop.signal]),
+      prependPath: [...(bin.ffmpegDir ? [bin.ffmpegDir] : []), ...bin.pathDirs],
+      onStdout: (line) => {
+        if (otherWay) return;
+        const parsed = parseLine(line);
+        if (parsed.type === 'other') keepLog(line);
+        if (
+          line.includes(ALREADY_THERE) &&
+          !line.startsWith(`[download] ${tempDir}${path.sep}`)
+        ) {
+          wasThere = true;
+        }
+        if (parsed.type === 'name') {
+          if (turn.look && usableThere(job, path.basename(parsed.path))) {
+            goOtherWay();
+          }
+          return;
+        }
+        if (parsed.type === 'formats') begun = true;
+        if (turn.inPlace && begun && !wasThere && parsed.type === 'progress') {
+          goOtherWay();
+          return;
+        }
+        if (parsed.type === 'file') outputPath = parsed.path;
+        if (!tracker.feed(parsed)) return;
+        job.progress = tracker.snapshot();
+        if (tracker.isPostprocessing && job.status !== 'processing') {
+          this.setStatus(job, 'processing');
+        } else {
+          this.emitUpdate(job);
+        }
+      },
+      onStderr: (line) => {
+        if (!otherWay) keepLog(line);
+      },
+    });
+    return { result, tracker, outputPath, wasThere, otherWay };
+  }
+
+  /**
+   * Moves what yt-dlp finished in the job's folder into the save folder,
+   * never over a file there: `finished`, and any subtitles beside it, which
+   * keep the video's name so players find them. Says where `finished` went
+   * and what it is there; null if it was cancelled meanwhile, as a copy to
+   * another drive takes its time. Throws if it can't be moved.
+   */
+  private async saveDone(
+    job: Job,
+    running: Running,
+    finished: string,
+    keepLog: (line: string) => void,
+  ): Promise<{ file: string; print: SavedPrint | null } | null> {
+    const doneDir = path.dirname(finished);
+    const name = path.basename(finished);
+    // Where the save folder is now; a move of it from here on is followed.
+    this.followed.delete(job.id);
+    const dir = job.outputDir;
+    await fs.mkdir(dir, { recursive: true });
+    // Without FFmpeg, yt-dlp names a file it couldn't merge, and leaves its
+    // streams, which are then all there is to save.
+    const merged = existsSync(finished);
+    const file = merged
+      ? await this.whereFollowed(
+          job.id,
+          await placeUnder(finished, dir, name, this.deps.move),
+        )
+      : path.join(dir, name);
+    const print = merged ? lookSaved(file) : null;
+    if (running.reason === 'cancel' && !job.isLive) {
+      // Only what was put there just now.
+      if (print && unchanged(print, lookSaved(file))) {
+        await fs.rm(file, { force: true });
+      }
+      return null;
+    }
+    const stem = splitExtension(name).stem;
+    const newStem = splitExtension(path.basename(file)).stem;
+    for (const other of await fs.readdir(doneDir)) {
+      if (other === name) continue;
+      const wanted = other.startsWith(stem)
+        ? `${newStem}${other.slice(stem.length)}`
+        : other;
+      try {
+        await placeUnder(
+          path.join(doneDir, other),
+          path.dirname(file),
+          wanted,
+          this.deps.move,
+        );
+      } catch (error) {
+        if (!merged) throw error;
+        // The video is saved, with its subtitles in it too.
+        keepLog(saveError(error).raw);
+      }
+    }
+    return { file, print };
+  }
+
+  /**
+   * Moves the subtitles of a video that was in the save folder already
+   * beside it. Any that are there too are left, and used as the video is.
+   */
+  private async saveSubtitles(
+    doneDir: string,
+    dir: string,
+    keepLog: (line: string) => void,
+  ): Promise<void> {
+    for (const name of await fs.readdir(doneDir)) {
+      try {
+        await (this.deps.move ?? moveNew)(
+          path.join(doneDir, name),
+          path.join(dir, name),
+        );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+          keepLog(saveError(error).raw);
+        }
+      }
+    }
   }
 
   /** What a user's stop means, once the process has exited. */
@@ -805,28 +1007,32 @@ export class DownloadManager extends EventEmitter<{
 
   /**
    * Moves a stopped live recording out of the temp folder. With
-   * --hls-use-mpegts the .part file is a playable .ts stream already.
+   * --hls-use-mpegts the .part file is a playable .ts stream already. One
+   * that can't be moved stays there, and the job says so: trying again
+   * moves it.
    */
   private async finalizeLive(job: Job): Promise<void> {
-    const tempDir = this.tempDirFor(job.id);
-    const parts = existsSync(tempDir)
-      ? readdirSync(tempDir).filter((name) => !name.endsWith('.ytdl'))
-      : [];
-    const sized = await Promise.all(
-      parts.map(async (name) => ({
-        name,
-        size: (await fs.stat(path.join(tempDir, name))).size,
-      })),
-    );
-    const biggest = sized.sort((a, b) => b.size - a.size)[0];
-    if (biggest) {
-      const from = path.join(tempDir, biggest.name);
-      const target = path.join(
-        job.outputDir,
-        biggest.name.replace(/\.part$/, ''),
-      );
-      // A rename fails across drives; copy instead.
-      await fs.rename(from, target).catch(() => fs.copyFile(from, target));
+    // Noted first, so a quit before it is moved doesn't record over it.
+    this.stopped.add(job.id);
+    this.persist();
+    let target: string | null = null;
+    try {
+      const biggest = await this.biggestRecorded(job.id);
+      if (biggest) {
+        // Where the save folder is now; a move of it from here on is
+        // followed.
+        this.followed.delete(job.id);
+        const dir = job.outputDir;
+        await fs.mkdir(dir, { recursive: true });
+        const name = path.basename(biggest).replace(/\.part$/, '');
+        target = await placeUnder(biggest, dir, name, this.deps.move);
+      }
+    } catch (error) {
+      return this.fail(job, saveError(error));
+    }
+    this.stopped.delete(job.id);
+    if (target) {
+      target = await this.whereFollowed(job.id, target);
       job.outputPath = target;
       this.prints.set(job.id, lookSaved(target));
       job.fileSize = await sizeOf(target);
@@ -836,6 +1042,25 @@ export class DownloadManager extends EventEmitter<{
       this.setStatus(job, 'canceled');
     }
     await this.cleanupTemp(job.id);
+  }
+
+  /** The biggest file a live job recorded, or null: one still being written
+   *  as it was stopped, or one yt-dlp had just finished. */
+  private async biggestRecorded(id: string): Promise<string | null> {
+    let biggest: { file: string; size: number } | null = null;
+    for (const dir of [this.tempDirFor(id), this.doneDirFor(id)]) {
+      const names = existsSync(dir) ? await fs.readdir(dir) : [];
+      for (const name of names) {
+        if (name.endsWith('.ytdl')) continue;
+        const file = path.join(dir, name);
+        const info = await fs.lstat(file);
+        if (!info.isFile()) continue;
+        if (!biggest || info.size > biggest.size) {
+          biggest = { file, size: info.size };
+        }
+      }
+    }
+    return biggest?.file ?? null;
   }
 
   /**
@@ -848,14 +1073,10 @@ export class DownloadManager extends EventEmitter<{
     this.followed.delete(id);
     if (!followed) return file;
     const target = movedPath(file, followed.from, followed.to);
-    if (!target || existsSync(target)) return file;
+    if (!target) return file;
     try {
       await fs.mkdir(path.dirname(target), { recursive: true });
-      // A rename fails across drives; copied, then taken away, instead.
-      await fs.rename(file, target).catch(async () => {
-        await fs.copyFile(file, target, fs.constants.COPYFILE_EXCL);
-        await fs.rm(file, { force: true });
-      });
+      await (this.deps.move ?? moveNew)(file, target);
       return target;
     } catch {
       return file;
@@ -863,6 +1084,7 @@ export class DownloadManager extends EventEmitter<{
   }
 
   private async cleanupTemp(id: string): Promise<void> {
+    this.stopped.delete(id);
     await fs
       .rm(this.tempDirFor(id), { recursive: true, force: true })
       .catch(() => {});
@@ -931,6 +1153,7 @@ export class DownloadManager extends EventEmitter<{
           ...job,
           progress: undefined,
           ...(print !== undefined && { print }),
+          ...(this.stopped.has(job.id) && { stopped: true }),
         };
       }),
     );
@@ -942,6 +1165,24 @@ export class DownloadManager extends EventEmitter<{
  *  into it, so its times don't tell. In the job's own temp folder, it is only
  *  a part this job had finished before. */
 const ALREADY_THERE = 'has already been downloaded';
+
+/** What yt-dlp leaves as it is when asked for sound alone. */
+const SOUND = /\.(aiff|alac|flac|m4a|mka|mp3|ogg|opus|wav|wma)$/i;
+
+/**
+ * Whether a job's finished file is in the save folder already, for yt-dlp to
+ * use as it is. Asked for sound alone, it takes the sound out of a video it
+ * finds there and deletes the video, which may be the person's: a video is
+ * never used so.
+ */
+function usableThere(job: Job, name: string): boolean {
+  if (job.quality === 'audio' && !SOUND.test(name)) return false;
+  try {
+    return statSync(path.join(job.outputDir, name)).isFile();
+  } catch {
+    return false;
+  }
+}
 
 /** What a file saved since `startedAt` is; null for one that was there
  *  already, untouched, which yt-dlp names as if it had saved it: that may

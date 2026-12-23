@@ -14,6 +14,7 @@ export const MARK = {
   progress: '__P__',
   postprocess: '__PP__',
   formats: '__R__',
+  name: '__N__',
   file: '__F__',
 } as const;
 
@@ -176,7 +177,15 @@ export type DownloadArgsInput = CommonOptions & {
   /** `subtitleLanguage` is the site's automatic captions. */
   subtitleAuto?: boolean;
   audio?: AudioChoice;
+  /** Where yt-dlp puts the finished file. It replaces a file that takes the
+   *  name meanwhile, so this is a folder of the job's own, unless the file
+   *  to use is in the save folder already. */
   outputDir: string;
+  /** Given when files in `outputDir` are the person's: yt-dlp may use the one
+   *  it finds under the download's name, and replaces none. Its subtitles go
+   *  in this folder instead, as it deletes automatic ones once they are in
+   *  the video, and would take the person's for its own. */
+  subtitlesDir?: string;
   /** Per-job folder for .part files, so pause/resume and cleanup are easy. */
   tempDir: string;
   /** A URL, or a saved -J result (skips scraping the page again). */
@@ -206,6 +215,9 @@ export function buildDownloadArgs(input: DownloadArgsInput): string[] {
     String(settings.fragmentConcurrency),
   );
 
+  if (input.subtitlesDir) {
+    args.push('--no-overwrites', '-P', `subtitle:${input.subtitlesDir}`);
+  }
   if (settings.rateLimit) args.push('--limit-rate', settings.rateLimit);
   if (settings.embedMetadata) args.push('--embed-metadata', '--embed-chapters');
   // --sub-langs takes regular expressions; a code is matched exactly.
@@ -241,6 +253,8 @@ export function buildDownloadArgs(input: DownloadArgsInput): string[] {
     `postprocess:${MARK.postprocess}{"pp":%(progress.postprocessor)j,"status":%(progress.status)j}`,
     '--print',
     `before_dl:${MARK.formats}%(format_id)j`,
+    '--print',
+    `before_dl:${MARK.name}%(filename)j`,
     '--print',
     `after_move:${MARK.file}%(filepath)j`,
     '--no-quiet',
