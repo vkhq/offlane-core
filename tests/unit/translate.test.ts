@@ -471,10 +471,28 @@ describe('Translate, run', () => {
   });
   setEngines(engines);
 
-  async function translate(input: string, values: Record<string, unknown>) {
+  /** `reported` hears every step the tool reports; the `progress` given back
+   *  holds only those the queue passed on, at most a few a second. */
+  async function translate(
+    input: string,
+    values: Record<string, unknown>,
+    reported: (percent: number | null) => void = () => {},
+  ) {
     const out = freshDir('translations');
+    const tool = handler as unknown as ToolHandler;
+    const watched: ToolHandler = {
+      ...tool,
+      run: (context) =>
+        tool.run({
+          ...context,
+          progress: (percent) => {
+            reported(percent);
+            context.progress(percent);
+          },
+        }),
+    };
     const queue = new ToolQueue({
-      handlers: new Map([['translate', handler as unknown as ToolHandler]]),
+      handlers: new Map([['translate', watched]]),
       getFfmpeg: () => null,
       getOutputDir: () => out,
       macChoices: () => macChoices(state),
@@ -613,15 +631,21 @@ describe('Translate, run', () => {
 
   test('500 paragraphs go in batches, in order, the bar moving', async () => {
     const before = requests().length;
+    const sent = () =>
+      requests()
+        .slice(before)
+        .filter((line) => line.startsWith('translate '));
     const text = longText(500 * 60);
+    // Every step the tool reports, with the batches sent by then: how many
+    // the queue passes on depends on how fast this machine is.
+    const steps: { percent: number | null; batches: number }[] = [];
     const { job, outputs, progress } = await translate(
       document('book.txt', text),
       {},
+      (percent) => steps.push({ percent, batches: sent().length }),
     );
     assert.equal(job.status, 'done', job.error ?? '');
-    const batches = requests()
-      .slice(before)
-      .filter((line) => line.startsWith('translate '));
+    const batches = sent();
     assert.ok(batches.length >= 5, `${batches.length} batches`);
     const result = readFileSync(outputs[0], 'utf8');
     const expected = text
@@ -629,7 +653,24 @@ describe('Translate, run', () => {
       .map((paragraph) => `[fr] ${paragraph.trim()}`)
       .join('\n\n');
     assert.equal(result, `${expected}\n`);
-    assert.ok(progress.length >= 3, `${progress.length} updates`);
+    // The bar moves on once after each batch, before the next one is sent.
+    const moves = steps.filter((step) => step.batches > 0);
+    assert.deepEqual(
+      moves.map((step) => step.batches),
+      batches.map((_, i) => i + 1),
+    );
+    const percents = steps.map((step) => step.percent ?? -1);
+    assert.equal(percents[0], 0);
+    assert.equal(percents.at(-1), 100);
+    for (let i = 1; i < moves.length; i += 1) {
+      assert.ok(moves[i].percent! > moves[i - 1].percent!);
+    }
+    for (let i = 1; i < percents.length; i += 1) {
+      assert.ok(percents[i] >= percents[i - 1]);
+    }
+    // What the queue passes on starts and ends there too, and never goes back.
+    assert.equal(progress[0], 0);
+    assert.equal(progress.at(-1), 100);
     for (let i = 1; i < progress.length; i += 1) {
       assert.ok(progress[i] >= progress[i - 1]);
     }
