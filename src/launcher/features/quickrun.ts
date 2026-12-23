@@ -917,7 +917,8 @@ export class QuickRuns {
 
   /** Notes in `as` what each of `files` is now, for Undo, keeping what was
    *  noted before of one that is gone; the run's `looking` holds it until
-   *  it is in. */
+   *  it is in. Looks are noted in the order they were asked for, so a slow
+   *  one from the start never replaces what was there at the end. */
   private lookAt(
     batch: Batch,
     files: readonly string[],
@@ -925,10 +926,12 @@ export class QuickRuns {
   ): void {
     const { look } = this.deps;
     if (!look) return;
+    const before = batch.looking.at(-1);
     batch.looking.push(
       Promise.all(
         files.map(async (file) => {
           const found = await look(file).catch(() => null);
+          await before;
           as.set(file, found ?? as.get(file) ?? null);
         }),
       ).then(() => undefined),

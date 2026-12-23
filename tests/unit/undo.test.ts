@@ -526,6 +526,45 @@ describe('Undo', () => {
     assert.deepEqual(trashed, []);
   });
 
+  test('nor one replaced meanwhile, where the look as its run started comes back last', async () => {
+    const files = new Map([['/out/a-muted.mov', print({ ino: 50 })]]);
+    const trashed: string[] = [];
+    let answer = () => {};
+    let held: Promise<void> | null = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { quick, end } = runs({
+      // What is there as it is asked; the first answer is slow to come.
+      look: async (file) => {
+        const found = files.get(file) ?? null;
+        const wait = held;
+        held = null;
+        await wait;
+        return found;
+      },
+      trash: async (file) => void trashed.push(file),
+    });
+    quick.start({ toolId: 'mute-video', paths: ['/out/a-muted.mov'] });
+    files.set('/out/a-muted.mov', print({ ino: 51 }));
+    const later = quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    end('1', { status: 'done' });
+    // The first took the file made meanwhile, and that is what was there as it
+    // ended.
+    end('0', { status: 'done' });
+    for (let n = 0; n < 3; n += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    answer();
+    quick.list();
+    quick.closed();
+    quick.finished();
+    assert.equal(
+      (await quick.undoRow(`run:${later}`)).said,
+      'Didn’t undo: “a-muted.mov” is also another run’s.',
+    );
+    assert.deepEqual(trashed, []);
+  });
+
   test('and is left where that run’s file couldn’t be looked at', async () => {
     const { quick, trashed, run } = undoable();
     // Nothing is there to look at as this run starts.
