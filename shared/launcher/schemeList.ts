@@ -204,9 +204,9 @@ const MISMATCHED_TINT = 0.94;
 
 /**
  * What the launcher is drawn by, for this state. `material` is the
- * appearance the panel's glass was made in, which stays as it is until the
- * panel is next made: while the set in use is the other one, its tint is
- * drawn nearly solid over it.
+ * appearance the panel's glass is in, where a face gives it. A face's
+ * glass may follow the set in use at once, as the app's does; while it is
+ * still the other one, the set's tint is drawn nearly solid over it.
  */
 export function schemeInUse(
   state: SchemeState,
