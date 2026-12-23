@@ -10,7 +10,7 @@
 // plain Node, and the line along which it can later run on its own.
 import path from 'node:path';
 
-import { existsSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, rmSync } from 'node:fs';
 import { statfs } from 'node:fs/promises';
 import { cpus, hostname, release, tmpdir, totalmem, userInfo } from 'node:os';
 
@@ -237,6 +237,7 @@ import { Player } from './player';
 import { fitPicture, previewFile } from './preview';
 import { StorageInventory } from './storage/inventory';
 import { NEWER_NOTE, newerFiles } from './storage/kept';
+import { SavedFiles } from './storage/savedFiles';
 import { SessionStore } from './storage/sessions';
 import { defaultSettings, SettingsStore } from './storage/settings';
 import { ToolSettings } from './storage/tool-settings';
@@ -1000,22 +1001,12 @@ export function composeCore(options: ComposeOptions): Core {
   });
   tools.on('job-removed', (id) => hub.emit(IPC.toolJobRemoved, id));
 
-  /** Finished downloads' files, and what tools saved since launch. */
-  function savedFiles(): string[] {
-    const downloads = manager
-      .list()
-      .flatMap((job) =>
-        job.status === 'completed' && job.outputPath ? [job.outputPath] : [],
-      );
-    const outputs = tools.list().flatMap((job) => tools.outputsOf(job.id));
-    return [...new Set([...downloads, ...outputs])].filter((file) => {
-      try {
-        return statSync(file).isFile();
-      } catch {
-        return false;
-      }
-    });
-  }
+  /** What finished downloads and tools' runs saved, told from a person's
+   *  own file put under the same name since. */
+  const saved = new SavedFiles(() => [
+    ...manager.savedRecords(),
+    ...tools.savedRecords(),
+  ]);
 
   // Everything Offlane keeps on this computer, for Settings › Storage, and
   // how each kind is cleared: always by the part that owns it. The packaged
@@ -1025,7 +1016,7 @@ export function composeCore(options: ComposeOptions): Core {
     userData,
     home,
     saveFolder: () => settings.get().downloadDir,
-    savedFiles,
+    savedFiles: () => saved.untouched(),
     offlaneFolder: () => offlaneFolder.now()?.root ?? null,
     systemFiles:
       process.platform === 'darwin'
@@ -1046,11 +1037,12 @@ export function composeCore(options: ComposeOptions): Core {
           ]
         : [electron.app.logs],
     actions: {
-      // The person's own files go to the Trash, never straight to
-      // deletion, and their downloads come off the list with them.
+      // What was saved for the person goes to the Trash, never straight to
+      // deletion, and the downloads that went come off the list.
       'saved-files': async () => {
-        const files = savedFiles();
-        for (const file of files) await electron.shell.trashItem(file);
+        const files = await saved.moveToTrash((file) =>
+          electron.shell.trashItem(file),
+        );
         for (const job of manager.list()) {
           if (job.outputPath && files.includes(job.outputPath)) {
             manager.remove(job.id);
@@ -2027,7 +2019,7 @@ export function composeCore(options: ComposeOptions): Core {
             settings.update({ [name]: value });
           },
         },
-        savedFiles,
+        savedFiles: saved,
         sessions,
         previewFile: preview,
         ffmpegTools,

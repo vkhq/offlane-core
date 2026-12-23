@@ -7,10 +7,12 @@ import assert from 'node:assert/strict';
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -20,7 +22,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import type { CallContext } from '../../src/api/method';
+import { composeCore } from '../../src/compose';
 import { DownloadManager } from '../../src/downloads/manager';
+import type { CoreElectron, CoreFork } from '../../src/electron/types';
 import { MARK } from '../../src/engine/args';
 import { Outputs } from '../../src/launcher/providers/outputs';
 import {
@@ -32,6 +37,10 @@ import {
   stillSaved,
 } from '../../src/storage/savedFiles';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import { bundledTools } from '../../src/tools/registry';
+import { localOwner } from '../../shared/core/owner';
+import { scopesFor } from '../../shared/core/principal';
+import type { StorageReport } from '../../shared/storage';
 import { defineOptions } from '../../shared/tools';
 import type { Job, Settings } from '../../shared/types';
 
@@ -389,5 +398,160 @@ echo '${MARK.file}${JSON.stringify(file)}'
     manager.followFolder(to, path.dirname(later));
     assert.deepEqual(savedBy(manager).untouched(), []);
     await manager.shutdown();
+  });
+});
+
+describe('Settings › Storage', () => {
+  const unused = () => {
+    throw new Error('Not part of this test.');
+  };
+
+  test('counts and moves to the Trash only what is surely as it was saved', async () => {
+    const home = folder();
+    const out = path.join(home, 'Downloads');
+    mkdirSync(out);
+    const userData = path.join(home, 'userData');
+    const runsFile = path.join(userData, 'tools', 'jobs.json');
+    const queue = queueAt(runsFile, out);
+    const [kept, replaced, edited, resaved, before, beforeOther] = await runOn(
+      queue,
+      {
+        'kept.png': 'kept',
+        'replaced.png': 'replaced',
+        'edited.png': 'edited',
+        'resaved.png': 'resaved',
+        'before.png': 'before',
+        'before other.png': 'other',
+      },
+    );
+    // The last two runs as they were kept before files were noted.
+    const runs = JSON.parse(readFileSync(runsFile, 'utf8')) as {
+      outputs: string[];
+      prints?: unknown;
+    }[];
+    for (const run of runs) {
+      if ([before, beforeOther].includes(run.outputs[0])) delete run.prints;
+    }
+    writeFileSync(runsFile, JSON.stringify(runs));
+    // Two downloads from before: one as it was, one replaced since.
+    const films = ['Film.mp4', 'Other Film.mp4'].map((name) =>
+      path.join(out, name),
+    );
+    for (const film of films) writeFileSync(film, 'film');
+    mkdirSync(path.join(userData, 'downloads'), { recursive: true });
+    writeFileSync(
+      path.join(userData, 'downloads', 'jobs.json'),
+      JSON.stringify(
+        films.map((outputPath, at) => ({
+          id: `film-${at}`,
+          url: 'https://example.com/a',
+          status: 'completed',
+          quality: 'best',
+          subtitles: false,
+          outputDir: out,
+          createdAt: Date.now() - 1_000,
+          updatedAt: Date.now(),
+          attempts: 1,
+          outputPath,
+          fileSize: 4,
+          aspect: 1,
+        })),
+      ),
+    );
+
+    await replace(replaced, 'their own picture');
+    writeFileSync(edited, 'edited since');
+    // As an app that saves by putting a new file in the place of the old.
+    writeFileSync(`${resaved}.new`, 'saved over');
+    renameSync(`${resaved}.new`, resaved);
+    await replace(beforeOther, 'their own, too');
+    await replace(films[1], 'their own film');
+
+    const trashed: string[] = [];
+    const electron: CoreElectron = {
+      app: {
+        version: () => '1.2.3',
+        home,
+        downloads: out,
+        logs: path.join(home, 'logs'),
+        appPath: home,
+        resourcesPath: home,
+        locale: () => 'en-GB',
+        preferredLanguages: () => ['en-GB'],
+        systemVersion: () => '15.4.1',
+        appForLink: unused,
+        quit: () => {},
+      },
+      keychain: {
+        available: async () => false,
+        encrypt: unused,
+        decrypt: unused,
+      },
+      fork: unused as unknown as CoreFork,
+      shell: {
+        trashItem: async (file: string) => {
+          trashed.push(file);
+          rmSync(file);
+        },
+      } as CoreElectron['shell'],
+      notifier: {} as CoreElectron['notifier'],
+      clipboard: {} as CoreElectron['clipboard'],
+      images: {} as CoreElectron['images'],
+      onWake: () => {},
+    };
+    const core = composeCore({
+      dataRoot: userData,
+      isPackaged: false,
+      target: 'darwin-arm64',
+      electron,
+      tools: bundledTools(),
+      launcher: false,
+      pageOpen: () => true,
+      tempDir: home,
+      feed: null,
+      env: {},
+    });
+    try {
+      const app: CallContext = {
+        principal: { kind: 'app' },
+        scopes: scopesFor({ kind: 'app' }, []),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const call = async <T>(name: string, params: unknown = {}) => {
+        const outcome = await core.registry.call(name, app, params);
+        assert.ok('result' in outcome, JSON.stringify(outcome));
+        return outcome.result as T;
+      };
+      const counted = async () => {
+        const { items } = await call<StorageReport>('storage.report');
+        return items.find(({ id }) => id === 'saved-files')!;
+      };
+      const item = await counted();
+      const { size, files } = item;
+      assert.deepEqual({ size, files }, { size: 4 + 6 + 4, files: 3 });
+      assert.match(item.clear?.confirm ?? '', /^3 files the app saved/);
+
+      await call('storage.clear', { id: 'saved-files' });
+      assert.deepEqual(trashed.toSorted(), [before, films[0], kept].toSorted());
+      for (const file of [replaced, edited, resaved, beforeOther, films[1]]) {
+        assert.ok(existsSync(file), file);
+      }
+      // Nothing is left to offer.
+      assert.equal((await counted()).clear, null);
+      const listed = JSON.stringify(await call('jobs.list'));
+      assert.ok(!listed.includes('mtimeMs'));
+    } finally {
+      await core.shutdown();
+    }
+    // Only the download that went is off its list.
+    const left = JSON.parse(
+      readFileSync(path.join(userData, 'downloads', 'jobs.json'), 'utf8'),
+    ) as Job[];
+    assert.deepEqual(
+      left.map(({ id }) => id),
+      ['film-1'],
+    );
   });
 });

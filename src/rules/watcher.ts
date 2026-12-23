@@ -77,6 +77,7 @@ import {
 } from '../../shared/rules/types';
 import { deleteThrough, type FolderTold, tellChanged } from '../folder/joining';
 import { LIMIT_REACHED } from '../recipes/runner';
+import { type SavedPrint, savedPrintOf } from '../storage/savedFiles';
 import type { SavePlace } from '../tools/outputFolder';
 import {
   emptyState,
@@ -105,6 +106,9 @@ export interface FolderEntry {
   size: number;
   mtimeMs: number;
   print: Fingerprint;
+  /** The same with when it was made, to tell it from one saved there
+   *  before. */
+  saved: SavedPrint;
 }
 
 /** What a file is, to know it by later where its key alone doesn't say who
@@ -158,6 +162,7 @@ const entryOf = (name: string, info: Stats): FolderEntry => {
     size,
     mtimeMs,
     print: { size, mtimeMs, ino, file: info.isFile() },
+    saved: savedPrintOf(info),
   };
 };
 
@@ -269,8 +274,10 @@ export interface FolderRulesDeps {
   trash?: (file: string) => Promise<void>;
   /** Moves a file to a path that isn't taken; a fake in tests. */
   move?: (from: string, to: string) => Promise<void>;
-  /** The files tools and downloads made, which no rule takes either. */
-  madeElsewhere?: () => Iterable<string>;
+  /** Tells the files tools and downloads made, which no rule takes either,
+   *  by where each is and what it is now: a person's own file put where one
+   *  was saved before isn't one. Asked for afresh at each look. */
+  madeElsewhere?: () => (file: string, now: SavedPrint) => boolean;
   /** Tells the person something happened while they weren't looking. */
   tell?: (title: string, body: string) => void;
   /** Whether a folder is in Offlane's own part of its folder, which no
@@ -826,6 +833,15 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     return changed;
   }
 
+  /** Tells which files in a folder are Offlane's own work: what rules and
+   *  recipes put there, and what tools and downloads saved. */
+  private offlanes(folder: string): (entry: FolderEntry) => boolean {
+    const made = this.deps.madeElsewhere?.();
+    return ({ mark, name, saved }) =>
+      this.placed.has(mark) ||
+      (made?.(path.join(folder, name), saved) ?? false);
+  }
+
   /** Goes through what is in a rule's folder now: what is new, still and
    *  matching is queued; the rest waits or is passed over for good. */
   private take(live: Live, entries: FolderEntry[], now: number): void {
@@ -839,17 +855,14 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       ...live.queue.map(({ key }) => key),
       ...[...live.running.values()].map(({ key }) => key),
     ]);
-    const elsewhere = new Set(this.deps.madeElsewhere?.() ?? []);
+    const offlanes = this.offlanes(rule.folder);
     const waited = live.pending.size + live.queue.length;
     let soonest = now + ANYWAY_MS;
     for (const entry of entries) {
-      const { key, mark, name } = entry;
+      const { key, name } = entry;
       if (live.seen.has(key) || busy.has(key)) continue;
       // Its own work, and any other of Offlane's, is never taken.
-      if (
-        this.placed.has(mark) ||
-        elsewhere.has(path.join(rule.folder, name))
-      ) {
+      if (offlanes(entry)) {
         live.seen.set(key, lastOf(entry));
         changed = true;
         continue;
@@ -1597,16 +1610,14 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       return { ok: false, problem: 'That folder can’t be read' };
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
-    const elsewhere = new Set(this.deps.madeElsewhere?.() ?? []);
+    const offlanes = this.offlanes(rule.folder);
     const now = this.now();
-    const files = entries.slice(0, MAX_HERE).map(({ name, ...entry }) => {
-      if (
-        this.placed.has(entry.mark) ||
-        elsewhere.has(path.join(rule.folder, name))
-      ) {
+    const files = entries.slice(0, MAX_HERE).map((entry) => {
+      const { name } = entry;
+      if (offlanes(entry)) {
         return { name, will: 'skip' as const, why: 'Offlane made it' };
       }
-      const judged = judge(rule.match, recipe.accepts, { name, ...entry }, now);
+      const judged = judge(rule.match, recipe.accepts, entry, now);
       return judged.take
         ? { name, will: 'run' as const }
         : { name, will: 'skip' as const, why: judged.why };
@@ -1640,15 +1651,12 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       ...live.queue.map(({ key }) => key),
       ...[...live.running.values()].map(({ key }) => key),
     ]);
-    const elsewhere = new Set(this.deps.madeElsewhere?.() ?? []);
+    const offlanes = this.offlanes(rule.folder);
     const now = this.now();
     let started = 0;
     for (const name of new Set(names)) {
       const entry = byName.get(name);
-      if (!entry || busy.has(entry.key) || this.placed.has(entry.mark)) {
-        continue;
-      }
-      if (elsewhere.has(path.join(rule.folder, name))) continue;
+      if (!entry || busy.has(entry.key) || offlanes(entry)) continue;
       if (!judge(rule.match, recipe.accepts, entry, now).take) continue;
       live.queue.push({ key: entry.key, name, byHand: true });
       busy.add(entry.key);

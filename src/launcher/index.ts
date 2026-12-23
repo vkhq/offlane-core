@@ -156,6 +156,7 @@ import type { FilePreview } from '../../shared/types';
 import type { DownloadManager } from '../downloads/manager';
 import type { ExternalTools } from '../engine/external';
 import type { OfflaneFolderInUse } from '../folder/inUse';
+import type { SavedFiles } from '../storage/savedFiles';
 import type { SessionStore } from '../storage/sessions';
 import type { ToolSettings } from '../storage/tool-settings';
 import type { ToolQueue } from '../tools/queue';
@@ -808,8 +809,9 @@ export interface LauncherServiceDeps {
   /** The Offlane folder's service, for its commands and the line said
    *  when it needs something. */
   folderCommands?: FolderCommandsDeps;
-  /** Every file downloads and tools made that is still there. */
-  savedFiles: () => string[];
+  /** The files downloads and tools made that are still there, and which
+   *  file is one of them. */
+  savedFiles: Pick<SavedFiles, 'there' | 'known'>;
   /** Keeps a file's path by a token, for opening it in a tool. */
   sessions: SessionStore;
   /** A file's picture and length, for History. */
@@ -1530,7 +1532,7 @@ export function createLauncherService(
   // Files found by the words inside them, in a view of their own.
   const contents = new FileContents({ views, files, options: finding });
   // The files Offlane made lately.
-  const outputs = new Outputs(deps.savedFiles);
+  const outputs = new Outputs(() => deps.savedFiles.there());
   const sendContext = (context: LauncherContext) =>
     publish(LAUNCHER_IPC.context, context);
   // The tools that can do their work: the only ones offered anywhere in
@@ -3588,7 +3590,7 @@ export function createLauncherService(
     savePlace: () => store.getSettings().saveResults ?? 'folder',
     watch: watchFolder,
     trash: deps.trash,
-    madeElsewhere: deps.savedFiles,
+    madeElsewhere: () => deps.savedFiles.known(),
     tell: (title, body) => notify(title, body),
     inOfflaneSupport: (dir) => deps.offlaneFolder?.inSupport(dir) ?? false,
   });

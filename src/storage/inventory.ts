@@ -38,7 +38,8 @@ export type InventoryDeps = {
   home: string;
   /** The folder downloads and tool outputs are saved in. */
   saveFolder: () => string;
-  /** Files the app saved there that it still knows about. */
+  /** Files the app saved there that are still as it saved them: those that
+   *  clearing the item moves to the Trash. */
   savedFiles: () => string[];
   /** Files the system keeps for the app outside userData (macOS
    *  preferences, saved window state, logs); listed only if they exist. */

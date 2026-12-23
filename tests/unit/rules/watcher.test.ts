@@ -13,6 +13,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -40,9 +41,12 @@ import {
   lookFolder,
   RECIPE_DELETED,
 } from '../../../src/rules/watcher';
+import { SavedFiles } from '../../../src/storage/savedFiles';
+import { ToolQueue } from '../../../src/tools/queue';
 import type { RecipeRunView } from '../../../shared/recipes/run';
 import type { Recipe } from '../../../shared/recipes/types';
 import type { FolderRule, RuleView } from '../../../shared/rules/types';
+import { defineOptions } from '../../../shared/tools';
 import { realTools } from '../recipes/tools';
 
 const folders: string[] = [];
@@ -388,13 +392,138 @@ describe('a rule never takes what Offlane made', () => {
     assert.deepEqual(t.runner.state.started, ['clip.mov']);
   });
 
-  test('nor what tools and downloads saved', async () => {
+  /** A rule on a folder where a tool saves "<name>-turned.mov", through the
+   *  tools' own queue, whose finished runs are kept. */
+  const withTool = async (change: (runs: object[]) => void = () => {}) => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'rules-tool-')));
+    folders.push(dir);
+    const file = path.join(dir, 'jobs.json');
+    const queueNow = () =>
+      new ToolQueue({
+        handlers: new Map([
+          [
+            'turn',
+            {
+              options: defineOptions({}),
+              run: async ({ outputPath }) =>
+                writeFileSync(outputPath('-turned', 'mov'), 'turned'),
+            },
+          ],
+        ]),
+        getFfmpeg: () => null,
+        getOutputDir: () => t.downloads,
+        file,
+      });
+    const made = { queue: queueNow() };
     const t = setUp({
-      madeElsewhere: () => [path.join(t.downloads, 'saved.mov')],
+      madeElsewhere: () =>
+        new SavedFiles(() => made.queue.savedRecords()).known(),
     });
     await t.rules.start();
-    await t.saveRule();
-    await t.arrive('saved.mov');
+    const rule = await t.saveRule();
+    const input = path.join(dir, 'pond.mov');
+    writeFileSync(input, 'video');
+    const [job] = made.queue.run('turn', {
+      files: [input],
+      links: [],
+      values: {},
+    });
+    for (let tries = 0; tries < 500; tries += 1) {
+      if (made.queue.outputsOf(job.id).length > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const [result] = made.queue.outputsOf(job.id);
+    assert.equal(result, path.join(t.downloads, 'pond-turned.mov'));
+    /** The core starts again, with the runs it kept. */
+    const restart = () => {
+      const runs = JSON.parse(readFileSync(file, 'utf8')) as object[];
+      change(runs);
+      writeFileSync(file, JSON.stringify(runs));
+      made.queue = queueNow();
+    };
+    /** Time enough for the rule to take what it would. */
+    const look = async () => {
+      t.rules.lookAgain();
+      await t.pass(6_000);
+    };
+    /** The result is deleted, and the person's own file put there. */
+    const replace = async () => {
+      rmSync(result);
+      // So that it has a time of its own.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      writeFileSync(result, 'another video');
+    };
+    const dry = async () => {
+      const said = await t.rules.dryRun(rule);
+      assert.ok(said.ok);
+      return said.files;
+    };
+    return { ...t, rule, result, restart, look, replace, dry };
+  };
+  const offlanes = [
+    { name: 'pond-turned.mov', will: 'skip', why: 'Offlane made it' },
+  ];
+
+  test('nor what tools and downloads saved, in any way it is asked', async () => {
+    const t = await withTool();
+    for (const again of [false, true]) {
+      if (again) t.restart();
+      await t.look();
+      assert.deepEqual(await t.dry(), offlanes);
+      assert.equal(await t.rules.runHere(t.rule.id, ['pond-turned.mov']), 0);
+    }
+    // Edited where it is, it is still what was saved there.
+    writeFileSync(t.result, 'turned, then edited');
+    await t.look();
+    assert.deepEqual(await t.dry(), offlanes);
+    assert.equal(await t.rules.runHere(t.rule.id, ['pond-turned.mov']), 0);
+    // Renamed once the rule has seen it, it is still known to it.
+    renameSync(t.result, path.join(t.downloads, 'renamed.mov'));
+    await t.look();
+    assert.deepEqual(t.runner.state.started, []);
+  });
+
+  test('a person’s own file put where a tool’s result was is taken', async () => {
+    const t = await withTool();
+    await t.look();
+    await t.replace();
+    await t.look();
+    assert.deepEqual(t.runner.state.started, ['pond-turned.mov']);
+  });
+
+  test('and so it is when it was put there while the core was stopped', async () => {
+    const t = await withTool();
+    await t.look();
+    await t.rules.stop();
+    await t.replace();
+    t.restart();
+    const again = new FolderRules(t.deps);
+    await again.start();
+    await again.idle();
+    await t.pass(6_000);
+    await again.idle();
+    await t.settle();
+    assert.deepEqual(t.runner.state.started, ['pond-turned.mov']);
+  });
+
+  test('a dry run says it would run on it, and Run on What’s Here does', async () => {
+    const t = await withTool();
+    await t.replace();
+    assert.deepEqual(await t.dry(), [{ name: 'pond-turned.mov', will: 'run' }]);
+    assert.equal(await t.rules.runHere(t.rule.id, ['pond-turned.mov']), 1);
+    await t.settle();
+    assert.deepEqual(t.runner.state.started, ['pond-turned.mov']);
+  });
+
+  test('where a kept run has only its path, any file there is passed over', async () => {
+    const t = await withTool((runs) => {
+      for (const run of runs as { prints?: unknown }[]) delete run.prints;
+    });
+    t.restart();
+    await t.replace();
+    await t.look();
+    assert.deepEqual(await t.dry(), offlanes);
+    assert.equal(await t.rules.runHere(t.rule.id, ['pond-turned.mov']), 0);
     assert.deepEqual(t.runner.state.started, []);
   });
 
