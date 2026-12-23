@@ -15,6 +15,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -26,7 +27,11 @@ import { afterEach, describe, test } from 'node:test';
 import { RULE_KEPT_OUT } from '../../../shared/folder/keptOut';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { LIMIT_REACHED } from '../../../src/recipes/runner';
-import { emptyState, type RulesState } from '../../../src/rules/file';
+import {
+  emptyState,
+  readState,
+  type RulesState,
+} from '../../../src/rules/file';
 import {
   FolderRules,
   type FolderRulesDeps,
@@ -56,8 +61,8 @@ function fakeRunner(save: () => string) {
     fail: null as null | ((file: string) => string | null),
     hold: false,
     held: [] as (() => void)[],
-    /** The time each result is given, for two runs to leave the very
-     *  same file. */
+    /** The time each result and arriving file is given, for two runs to
+     *  leave the very same file. */
     stamp: null as null | Date,
   };
   const runner = {
@@ -199,6 +204,8 @@ function setUp(more: Partial<FolderRulesDeps> = {}) {
   /** A file arrives, and is still long enough to be taken. */
   const arrive = async (name: string, body = 'video', dir = downloads) => {
     writeFileSync(path.join(dir, name), body);
+    const { stamp } = runner.state;
+    if (stamp) utimesSync(path.join(dir, name), stamp, stamp);
     rules.lookAgain();
     await settle();
     await pass(6_000);
@@ -613,6 +620,102 @@ describe('the log, with Undo', () => {
         inTrash: false,
       });
     }
+    assert.deepEqual(t.trashed, []);
+  });
+
+  /** A rule runs on "clip-small.mov", and then on a file whose result is
+   *  saved under that name in the same folder, with `between` done to the
+   *  first file before: that later action, and the result. */
+  const nameAgain = async (
+    t: ReturnType<typeof setUp>,
+    between: (file: string) => void,
+  ) => {
+    await t.rules.start();
+    await t.saveRule();
+    const file = path.join(t.downloads, 'clip-small.mov');
+    await t.arrive('clip-small.mov', 'small');
+    between(file);
+    t.saveTo.dir = t.downloads;
+    await t.arrive('clip.mov');
+    const [later] = (await t.rules.log()).actions;
+    assert.deepEqual(later.results, [file]);
+    return { file, later };
+  };
+
+  test('a result saved under the name of a file a rule ran on, gone since, is undone', async () => {
+    const t = setUp();
+    const { file, later } = await nameAgain(t, (taken) =>
+      renameSync(taken, path.join(t.home, 'binned.mov')),
+    );
+    // What the file was is kept to itself, never listed.
+    assert.equal('filePrint' in later, false);
+    // And known after a restart.
+    await t.rules.flush();
+    const again = new FolderRules({
+      ...t.deps,
+      file: {
+        ...t.deps.file,
+        read: async () =>
+          readState({ v: 1, ...JSON.parse(JSON.stringify(t.kept.state)) }),
+      },
+    });
+    assert.deepEqual(await again.undo(later.id), {
+      moved: 1,
+      left: 0,
+      restored: false,
+      inTrash: false,
+    });
+    assert.deepEqual(t.trashed, [file]);
+  });
+
+  test('the file an action took is the one there as its run ended', async () => {
+    const t = setUp();
+    t.runner.state.hold = true;
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('clip.mov');
+    const file = path.join(t.downloads, 'clip.mov');
+    renameSync(file, path.join(t.home, 'binned.mov'));
+    writeFileSync(file, 'replaced meanwhile');
+    t.runner.state.held.shift()!();
+    await t.settle();
+    await t.rules.flush();
+    const [action] = t.kept.state.log;
+    assert.equal(action.filePrint?.ino, statSync(file).ino);
+    assert.equal(action.filePrint?.size, 'replaced meanwhile'.length);
+  });
+
+  test('and is left where an action was logged without its file’s record', async () => {
+    const t = setUp();
+    const { later } = await nameAgain(t, (taken) =>
+      renameSync(taken, path.join(t.home, 'binned.mov')),
+    );
+    await t.rules.flush();
+    for (const action of t.kept.state.log) delete action.filePrint;
+    const again = new FolderRules(t.deps);
+    assert.deepEqual(await again.undo(later.id), {
+      moved: 0,
+      left: 1,
+      theirs: 1,
+      restored: false,
+      inTrash: false,
+    });
+    assert.deepEqual(t.trashed, []);
+  });
+
+  test('never a file a rule ran on that is still there, unchanged', async () => {
+    const t = setUp();
+    // Written in place with the same size and time, the result is the very
+    // file the rule ran on.
+    t.runner.state.stamp = new Date(1_700_000_000_000);
+    const { later } = await nameAgain(t, () => {});
+    assert.deepEqual(await t.rules.undo(later.id), {
+      moved: 0,
+      left: 1,
+      theirs: 1,
+      restored: false,
+      inTrash: false,
+    });
     assert.deepEqual(t.trashed, []);
   });
 

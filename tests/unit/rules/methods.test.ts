@@ -257,6 +257,7 @@ describe('the file they are kept in', () => {
           results: ['/Users/me/Out/a.mov', 'relative.mov'],
           movedTo: 'relative',
           prints: [['/Users/me/Out/a.mov', { size: 1 }]],
+          filePrint: { size: 1, ino: 'one' },
         },
       ],
       placed: ['1:2:3', 4],
@@ -267,6 +268,7 @@ describe('the file they are kept in', () => {
     assert.deepEqual(read.log[0].results, ['/Users/me/Out/a.mov']);
     assert.equal(read.log[0].movedTo, undefined);
     assert.deepEqual(read.log[0].prints, [['/Users/me/Out/a.mov', null]]);
+    assert.equal(read.log[0].filePrint, null);
     assert.deepEqual(read.placed, ['1:2:3']);
     assert.deepEqual(readState({ v: 2 }), emptyState());
   });

@@ -59,10 +59,13 @@ export interface KeptRule {
   changed?: number;
 }
 
-/** An action as it is kept: with each result as it was saved, and the file
- *  moved as it was, for Undo to tell whether they changed since. */
+/** An action as it is kept: with each result as it was saved, the file it
+ *  was run on as it was taken, and the file moved as it was, for Undo to
+ *  tell whether they changed since. One logged before the file taken was
+ *  recorded has no `filePrint`. */
 export interface KeptAction extends RuleAction {
   prints: [string, Fingerprint | null][];
+  filePrint?: Fingerprint | null;
   movedPrint?: Fingerprint | null;
 }
 
@@ -162,6 +165,7 @@ function readAction(raw: unknown): KeptAction | null {
     ...(raw.byHand === true && { byHand: true }),
     ...(raw.undone === true && { undone: true }),
     prints,
+    ...(raw.filePrint !== undefined && { filePrint: printOf(raw.filePrint) }),
     ...(raw.movedPrint !== undefined && {
       movedPrint: printOf(raw.movedPrint),
     }),

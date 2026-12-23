@@ -41,6 +41,7 @@ import { RULE_KEPT_OUT } from '../../shared/folder/keptOut';
 import {
   claimedByOthers,
   type Fingerprint,
+  originalsOf,
   undoPlan,
 } from '../../shared/launcher/undo';
 import type { RecipeTools } from '../../shared/recipes/check';
@@ -692,12 +693,13 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       live.pending.delete(item.key);
       return;
     }
+    const taken = { ...item, print: entry.print };
     let recipe: Recipe;
     try {
       recipe = await this.deps.recipes.runnable(rule.recipeId);
     } catch (error) {
       live.pending.delete(item.key);
-      this.record(live, item, file, {
+      this.record(live, taken, file, {
         outcome: 'failed',
         error: plain(error, 'Its recipe can’t run'),
       });
@@ -726,13 +728,13 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         recipeId: rule.recipeId,
       });
     } catch (error) {
-      this.record(live, item, file, {
+      this.record(live, taken, file, {
         outcome: 'failed',
         error: plain(error, 'The recipe couldn’t start'),
       });
       return;
     }
-    live.running.set(id, { ...item, file, print: entry.print });
+    live.running.set(id, { ...taken, file });
     this.byRun.set(id, live);
     this.keep();
     this.emit(CHANGED);
@@ -771,14 +773,23 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         return [file, now?.print ?? null] as [string, Fingerprint | null];
       }),
     );
+    // Its run may have waited for its turn, and the file been replaced
+    // meanwhile: what was taken is what is there now, before it is dealt
+    // with, or what it was as the run started if it has gone.
+    const filePrint = (await lookFile(item.file))?.print ?? item.print;
     if (run.state === 'cancelled') {
-      this.record(live, item, item.file, { outcome: 'cancelled', prints });
+      this.record(live, item, item.file, {
+        outcome: 'cancelled',
+        prints,
+        filePrint,
+      });
     } else if (run.failed.length > 0 || run.state === 'failed') {
       this.record(live, item, item.file, {
         outcome: 'failed',
         error: run.failed[0]?.error || 'Something went wrong.',
         results: run.results,
         prints,
+        filePrint,
       });
     } else {
       if (!item.byHand) kept.failures = 0;
@@ -790,6 +801,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         outcome: 'done',
         results: run.results,
         prints,
+        filePrint,
         ...original,
       });
     }
@@ -878,7 +890,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   /** Logs what a rule did with a file, counting a failure against it. */
   private record(
     live: Live,
-    item: Waiting,
+    item: Waiting & Pick<Running, 'print'>,
     file: string,
     action: Partial<KeptAction> & Pick<KeptAction, 'outcome'>,
   ): void {
@@ -892,6 +904,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       results: [],
       original: 'kept',
       prints: [],
+      filePrint: item.print,
       ...action,
       ...(item.byHand && { byHand: true }),
     });
@@ -1403,8 +1416,13 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     if (before && from === 0) return { actions: [], more: false };
     const page = newest.slice(from, from + limit);
     return {
-      actions: page.map(({ prints: _prints, movedPrint: _moved, ...action }) =>
-        structuredClone(action),
+      actions: page.map(
+        ({
+          prints: _prints,
+          filePrint: _taken,
+          movedPrint: _moved,
+          ...action
+        }) => structuredClone(action),
       ),
       more: from + limit < newest.length,
     };
@@ -1435,20 +1453,27 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         ),
       ),
     );
+    const rest = this.state.log.filter((one) => one !== action);
     const plan = undoPlan({
       made: action.results,
       recorded: new Map(action.prints),
       now,
-      originals: new Set(this.state.log.map(({ file }) => file)),
       // Another action claims a result only while it is still as that
-      // action saved it: one whose result has gone or been replaced since
-      // doesn't hold back a later action saved under the same names.
+      // action took or saved it: one whose file or result has gone or been
+      // replaced since doesn't hold back a later action saved under the
+      // same names.
+      originals: originalsOf({
+        made: action.results,
+        now,
+        own: [action.file],
+        others: rest.map(
+          ({ file, filePrint }) => new Map([[file, filePrint ?? null]]),
+        ),
+      }),
       others: claimedByOthers({
         made: action.results,
         now,
-        others: this.state.log
-          .filter((one) => one !== action)
-          .map(({ prints }) => new Map(prints)),
+        others: rest.map(({ prints }) => new Map(prints)),
       }),
     });
     for (const file of plan.trash) {
