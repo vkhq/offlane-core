@@ -73,8 +73,8 @@ export interface RulesState {
   paused: boolean;
   rules: KeptRule[];
   log: KeptAction[];
-  /** Files Offlane saved or moved into folders, by identity: no rule ever
-   *  takes one. */
+  /** Files Offlane saved or moved into folders, by their marks (see
+   *  FolderEntry in ./watcher.ts): no rule ever takes one. */
   placed: string[];
 }
 

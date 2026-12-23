@@ -21,6 +21,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, test } from 'node:test';
@@ -407,6 +408,69 @@ describe('a rule never takes what Offlane made', () => {
     t.rules.lookAgain();
     await t.pass(20 * 60_000);
     assert.deepEqual(t.runner.state.started, ['holiday.mp4']);
+  });
+
+  /** A disk that keeps no time a file was made, as some network disks
+   *  don't, and gives each file named in `numbers` that number. */
+  const timeless = () => {
+    const numbers = new Map<string, number>();
+    const statFile = async (file: string) => {
+      const info = await lstat(file);
+      const ino = numbers.get(path.basename(file)) ?? info.ino;
+      return Object.assign(info, { ino, birthtimeMs: 0 });
+    };
+    return { numbers, statFile };
+  };
+
+  test('a new file given the number of a result since deleted is taken', async () => {
+    const { numbers, statFile } = timeless();
+    const t = setUp({ statFile });
+    numbers.set('first-small.mov', 7).set('second.mov', 7);
+    await t.rules.start();
+    const rule = await t.saveRule();
+    await t.arrive('first.mov');
+    rmSync(path.join(t.out, 'first-small.mov'));
+    await t.arrive('second.mov', 'another video');
+    assert.deepEqual(t.runner.state.started, ['first.mov', 'second.mov']);
+    // Nor is it said to be Offlane's own.
+    const dry = await t.rules.dryRun(rule);
+    assert.ok(dry.ok);
+    assert.deepEqual(
+      dry.files.map(({ name, will }) => [name, will]),
+      [
+        ['first.mov', 'run'],
+        ['second.mov', 'run'],
+      ],
+    );
+  });
+
+  test('on such a disk, a result moved in under another name still isn’t', async () => {
+    const { numbers, statFile } = timeless();
+    const t = setUp({ statFile });
+    numbers.set('clip-small.mov', 7).set('moved.mov', 7);
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('clip.mov');
+    renameSync(
+      path.join(t.out, 'clip-small.mov'),
+      path.join(t.downloads, 'moved.mov'),
+    );
+    t.rules.lookAgain();
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  test('where the time is kept, a result changed and then moved in isn’t either', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('clip.mov');
+    const made = path.join(t.out, 'clip-small.mov');
+    writeFileSync(made, 'changed since');
+    renameSync(made, path.join(t.downloads, 'moved.mov'));
+    t.rules.lookAgain();
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
   });
 
   test('a rule feeding another is refused, and never feeds it', async () => {

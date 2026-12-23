@@ -25,6 +25,7 @@
 // No Electron import, so unit tests load it.
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import type { Stats } from 'node:fs';
 import {
   constants,
   copyFile,
@@ -92,45 +93,60 @@ export interface FolderEntry {
   /** Who it is, however it is renamed: its disk, its number and when it
    *  was made. */
   key: string;
+  /** What it is remembered by once Offlane put it there. That outlives the
+   *  file, whose number a disk may give to another later. When it was made
+   *  tells the two apart; on a disk that doesn't keep that, only its size
+   *  and time can. */
+  mark: string;
   size: number;
   mtimeMs: number;
   print: Fingerprint;
 }
+
+/** What is known of the file at a path, not following a link there. */
+export type StatFile = (file: string) => Promise<Stats>;
 
 /** Lists the plain files in a folder, not following links; throws as the
  *  file system does, with its code. */
 export type LookFolder = (folder: string) => Promise<FolderEntry[]>;
 
 /** A file as a rule knows it, by its fingerprint. */
-const entryOf = (
-  name: string,
-  info: Awaited<ReturnType<typeof lstat>>,
-): FolderEntry => ({
-  name,
-  key: `${info.dev}:${info.ino}:${Math.round(Number(info.birthtimeMs))}`,
-  size: Number(info.size),
-  mtimeMs: Number(info.mtimeMs),
-  print: {
-    size: Number(info.size),
-    mtimeMs: Number(info.mtimeMs),
-    ino: Number(info.ino),
-    file: info.isFile(),
-  },
-});
+const entryOf = (name: string, info: Stats): FolderEntry => {
+  const { dev, ino, size, mtimeMs } = info;
+  const made = Math.round(info.birthtimeMs);
+  const key = `${dev}:${ino}:${made}`;
+  return {
+    name,
+    key,
+    // macOS gives a time of 0 where the disk keeps none.
+    mark: made > 0 ? key : `${key}:${size}:${Math.round(mtimeMs)}`,
+    size,
+    mtimeMs,
+    print: { size, mtimeMs, ino, file: info.isFile() },
+  };
+};
 
-export const lookFolder: LookFolder = async (folder) => {
+export const lookFolder = async (
+  folder: string,
+  statFile: StatFile = lstat,
+): Promise<FolderEntry[]> => {
   const found: FolderEntry[] = [];
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     if (!entry.isFile()) continue;
-    const info = await lstat(path.join(folder, entry.name)).catch(() => null);
+    const info = await statFile(path.join(folder, entry.name)).catch(
+      () => null,
+    );
     if (info?.isFile()) found.push(entryOf(entry.name, info));
   }
   return found;
 };
 
 /** One file as it is now, or null if it is gone or isn't a plain file. */
-const lookFile = async (file: string): Promise<FolderEntry | null> => {
-  const info = await lstat(file).catch(() => null);
+const lookFile = async (
+  file: string,
+  statFile: StatFile,
+): Promise<FolderEntry | null> => {
+  const info = await statFile(file).catch(() => null);
   return info?.isFile() ? entryOf(path.basename(file), info) : null;
 };
 
@@ -209,6 +225,8 @@ export interface FolderRulesDeps {
    *  answers with stops that. */
   watch: (folder: string, changed: () => void) => () => void;
   look?: LookFolder;
+  /** Says what is known of a file; a fake in tests. */
+  statFile?: StatFile;
   /** Whether a folder is there; a fake in tests. */
   isFolder?: (folder: string) => Promise<boolean>;
   /** Moves a file to the Trash. Without it, a rule that bins its files
@@ -364,7 +382,12 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   }
 
   private look(folder: string) {
-    return (this.deps.look ?? lookFolder)(folder);
+    if (this.deps.look) return this.deps.look(folder);
+    return lookFolder(folder, this.deps.statFile);
+  }
+
+  private lookFile(file: string) {
+    return lookFile(file, this.deps.statFile ?? lstat);
   }
 
   private isFolder(folder: string) {
@@ -627,10 +650,13 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const waited = live.pending.size + live.queue.length;
     let soonest = now + ANYWAY_MS;
     for (const entry of entries) {
-      const { key, name } = entry;
+      const { key, mark, name } = entry;
       if (live.seen.has(key) || busy.has(key)) continue;
       // Its own work, and any other of Offlane's, is never taken.
-      if (this.placed.has(key) || elsewhere.has(path.join(rule.folder, name))) {
+      if (
+        this.placed.has(mark) ||
+        elsewhere.has(path.join(rule.folder, name))
+      ) {
         live.seen.add(key);
         changed = true;
         continue;
@@ -687,7 +713,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const { rule } = kept;
     const now = this.now();
     const file = path.join(rule.folder, item.name);
-    const entry = await lookFile(file);
+    const entry = await this.lookFile(file);
     // Gone, or another file by that name now: looked at again next time.
     if (!entry || entry.key !== item.key) {
       live.pending.delete(item.key);
@@ -768,15 +794,15 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     live.seen.add(item.key);
     const prints = await Promise.all(
       run.results.map(async (file) => {
-        const now = await lookFile(file);
-        if (now) this.remember(now.key);
+        const now = await this.lookFile(file);
+        if (now) this.remember(now.mark);
         return [file, now?.print ?? null] as [string, Fingerprint | null];
       }),
     );
     // Its run may have waited for its turn, and the file been replaced
     // meanwhile: what was taken is what is there now, before it is dealt
     // with, or what it was as the run started if it has gone.
-    const filePrint = (await lookFile(item.file))?.print ?? item.print;
+    const filePrint = (await this.lookFile(item.file))?.print ?? item.print;
     if (run.state === 'cancelled') {
       this.record(live, item, item.file, {
         outcome: 'cancelled',
@@ -818,7 +844,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   > {
     const { original } = live.kept.rule;
     if (original === 'keep') return { original: 'kept' };
-    const now = await lookFile(item.file);
+    const now = await this.lookFile(item.file);
     if (
       !now ||
       now.print.ino !== item.print.ino ||
@@ -855,8 +881,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         original.moveTo,
         item.name,
       );
-      const moved = await lookFile(movedTo);
-      if (moved) this.remember(moved.key);
+      const moved = await this.lookFile(movedTo);
+      if (moved) this.remember(moved.mark);
       return { original: 'moved', movedTo, movedPrint: moved?.print ?? null };
     } catch (error) {
       return {
@@ -872,16 +898,16 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   private async rememberSaved(files: readonly string[]): Promise<void> {
     if (files.length === 0 || this.live.size === 0) return;
     for (const file of files) {
-      const now = await lookFile(file);
-      if (now) this.remember(now.key);
+      const now = await this.lookFile(file);
+      if (now) this.remember(now.mark);
     }
     this.keep();
   }
 
   /** Notes a file Offlane put in a folder, so no rule takes it. */
-  private remember(key: string): void {
-    this.placed.delete(key);
-    this.placed.add(key);
+  private remember(mark: string): void {
+    this.placed.delete(mark);
+    this.placed.add(mark);
     while (this.placed.size > MAX_PLACED) {
       this.placed.delete(this.placed.values().next().value!);
     }
@@ -1347,7 +1373,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const now = this.now();
     const files = entries.slice(0, MAX_HERE).map(({ name, ...entry }) => {
       if (
-        this.placed.has(entry.key) ||
+        this.placed.has(entry.mark) ||
         elsewhere.has(path.join(rule.folder, name))
       ) {
         return { name, will: 'skip' as const, why: 'Offlane made it' };
@@ -1391,7 +1417,9 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     let started = 0;
     for (const name of new Set(names)) {
       const entry = byName.get(name);
-      if (!entry || busy.has(entry.key) || this.placed.has(entry.key)) continue;
+      if (!entry || busy.has(entry.key) || this.placed.has(entry.mark)) {
+        continue;
+      }
       if (elsewhere.has(path.join(rule.folder, name))) continue;
       if (!judge(rule.match, recipe.accepts, entry, now).take) continue;
       live.queue.push({ key: entry.key, name, byHand: true });
@@ -1449,7 +1477,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       await Promise.all(
         action.results.map(
           async (file) =>
-            [file, (await lookFile(file))?.print ?? null] as const,
+            [file, (await this.lookFile(file))?.print ?? null] as const,
         ),
       ),
     );
@@ -1490,7 +1518,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     // so that a face never says they have.
     if (plan.theirs.length > 0) said.theirs = plan.theirs.length;
     if (action.original === 'moved' && action.movedTo && action.movedPrint) {
-      const there = await lookFile(action.movedTo);
+      const there = await this.lookFile(action.movedTo);
       const was = action.movedPrint;
       if (
         there &&
@@ -1501,15 +1529,15 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         try {
           // Remembered first, so its own rule doesn't take it as new; and
           // again as it is there, in case it was copied across disks.
-          this.remember(there.key);
+          this.remember(there.mark);
           const back = await moveInto(
             this.deps.move ?? moveNew,
             action.movedTo,
             path.dirname(action.file),
             path.basename(action.file),
           );
-          const put = await lookFile(back);
-          if (put) this.remember(put.key);
+          const put = await this.lookFile(back);
+          if (put) this.remember(put.mark);
           said.restored = true;
         } catch (error) {
           console.warn('[rules] A file couldn’t be put back:', error);
