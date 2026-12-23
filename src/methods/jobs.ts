@@ -8,7 +8,7 @@
 //
 // No Electron import: what needs a window is passed in.
 import { existsSync, statSync } from 'node:fs';
-import { open, readFile, rm, stat } from 'node:fs/promises';
+import { type FileHandle, open, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { onConnection, type OwnerKey } from '../../shared/core/owner';
@@ -110,39 +110,58 @@ export const PIECE_BYTES = 8 * 1024 * 1024;
 /** The largest preview handed over: a client holds all of it in memory. */
 export const PREVIEW_MAX_BYTES = 256 * 1024 * 1024;
 
+/** The largest GIF the app's player is given. */
+const GIF_MAX_BYTES = 1024 * 1024 * 1024;
+
 const PREVIEW_GONE = 'This preview is no longer there. Make it again.';
 
 /**
- * Up to `most` bytes of `file` from `start`, and the file's whole size, read
- * through one opened file, so the size and the bytes are of the same file.
- * A start past the end gives no bytes.
+ * Opens `file` once for `use`, with its size, and closes it whatever
+ * happens. What is checked and what is read are then the same file, even if
+ * another is put in its place meanwhile.
  */
-async function readPiece(
+async function withFile<T>(
   file: string,
-  start: number,
-  most: number,
-): Promise<{ bytes: Uint8Array; size: number }> {
+  use: (handle: FileHandle, size: number) => Promise<T>,
+): Promise<T> {
   const handle = await open(file, 'r');
   try {
     const { size } = await handle.stat();
-    const length = Math.max(0, Math.min(most, size - start));
-    const bytes = new Uint8Array(length);
-    let read = 0;
-    while (read < length) {
-      const { bytesRead } = await handle.read(
-        bytes,
-        read,
-        length - read,
-        start + read,
-      );
-      if (bytesRead === 0) break;
-      read += bytesRead;
-    }
-    return { bytes: bytes.subarray(0, read), size };
+    return await use(handle, size);
   } finally {
     await handle.close();
   }
 }
+
+/** Up to `most` bytes of an open file of `size` bytes, from `start`. A start
+ *  past the end gives no bytes. */
+async function readPiece(
+  handle: FileHandle,
+  size: number,
+  start: number,
+  most: number,
+): Promise<Uint8Array> {
+  const length = Math.max(0, Math.min(most, size - start));
+  const bytes = new Uint8Array(length);
+  let read = 0;
+  while (read < length) {
+    const { bytesRead } = await handle.read(
+      bytes,
+      read,
+      length - read,
+      start + read,
+    );
+    if (bytesRead === 0) break;
+    read += bytesRead;
+  }
+  return bytes.subarray(0, read);
+}
+
+/** Whether opening a file failed because it isn't there. */
+const isGone = (error: unknown) =>
+  ['ENOENT', 'ENOTDIR'].includes(
+    (error as NodeJS.ErrnoException | null)?.code ?? '',
+  );
 
 /** Where in a file a piece is asked from, or undefined if not said. */
 function pieceStart(raw: unknown): number | undefined {
@@ -166,13 +185,15 @@ type PieceAnswer = {
   length: number;
 };
 
-/** Sends the piece of `file` from `start` as binary, and gives its answer. */
+/** Sends the piece of an open file from `start` as binary, and gives its
+ *  answer. */
 async function sendPiece(
   binary: NonNullable<CallContext['binary']>,
-  file: string,
+  handle: FileHandle,
+  size: number,
   start: number,
 ): Promise<PieceAnswer> {
-  const { bytes, size } = await readPiece(file, start, PIECE_BYTES);
+  const bytes = await readPiece(handle, size, start, PIECE_BYTES);
   binary(bytes);
   return { binary: true as const, size, start, length: bytes.byteLength };
 }
@@ -597,23 +618,21 @@ export function addJobMethods(
         );
         let kept = false;
         try {
-          const { size } = await stat(made);
-          if (size > PREVIEW_MAX_BYTES) {
-            throw new Error('This preview is too large to show.');
-          }
-          if (request.pieces) {
+          const { size, bytes } = await withFile(made, async (handle, size) => {
+            if (size > PREVIEW_MAX_BYTES) {
+              throw new Error('This preview is too large to show.');
+            }
+            if (request.pieces) return { size, bytes: null };
+            const bytes = new Uint8Array(await handle.readFile());
+            return { size: bytes.byteLength, bytes };
+          });
+          if (!bytes) {
             // Stopped since it was made: nobody would fetch it.
             if (controller.signal.aborted) throw new Error('Cancelled');
             keptPreviews.keep(ctx.owner, request.id, made);
             kept = true;
-            return { size, ...(note && { note }) };
           }
-          const bytes = await readFile(made);
-          return {
-            bytes: new Uint8Array(bytes),
-            size: bytes.byteLength,
-            ...(note && { note }),
-          };
+          return { ...(bytes && { bytes }), size, ...(note && { note }) };
         } finally {
           if (!kept) await rm(made, { force: true });
         }
@@ -640,12 +659,15 @@ export function addJobMethods(
     scope: 'files.tokens',
     params: (raw: unknown) => ({ ...byId(raw), start: pieceStart(raw) ?? 0 }),
     run: async (ctx, { id, start }): Promise<PieceAnswer> => {
-      if (!ctx.binary) throw new Error('This needs a binary answer.');
+      const { binary } = ctx;
+      if (!binary) throw new Error('This needs a binary answer.');
       const file = keptPreviews.use(ctx.owner, id);
       if (!file) throw new Error(PREVIEW_GONE);
       let answer: PieceAnswer;
       try {
-        answer = await sendPiece(ctx.binary, file, start);
+        answer = await withFile(file, (handle, size) =>
+          sendPiece(binary, handle, size, start),
+        );
       } catch {
         // It can't be read, so what is left of it is no use.
         keptPreviews.drop(ctx.owner, id, file);
@@ -678,23 +700,25 @@ export function addJobMethods(
       start?: number;
       length?: number;
     }> => {
-      if (!ctx.binary) throw new Error('This needs a binary answer.');
+      const { binary } = ctx;
+      if (!binary) throw new Error('This needs a binary answer.');
       const file = output(ctx, id, 0, 'jobs.gifBytes');
       if (!file || path.extname(file).toLowerCase() !== '.gif') {
         throw new Error('This isn’t a GIF.');
       }
-      if (!existsSync(file)) {
-        throw new Error('The file is no longer where it was saved.');
-      }
-      if (statSync(file).size > 1024 * 1024 * 1024) {
-        throw new Error('This GIF is too large to play in the app.');
-      }
-      if (start === undefined) {
-        const bytes = new Uint8Array(await readFile(file));
-        ctx.binary(bytes);
+      return withFile(file, async (handle, size) => {
+        if (size > GIF_MAX_BYTES) {
+          throw new Error('This GIF is too large to play in the app.');
+        }
+        if (start !== undefined) return sendPiece(binary, handle, size, start);
+        const bytes = new Uint8Array(await handle.readFile());
+        binary(bytes);
         return { binary: true as const, size: bytes.byteLength };
-      }
-      return sendPiece(ctx.binary, file, start);
+      }).catch((error: unknown) => {
+        throw isGone(error)
+          ? new Error('The file is no longer where it was saved.')
+          : error;
+      });
     },
   });
 

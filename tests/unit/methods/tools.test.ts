@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { after, describe, test } from 'node:test';
+import { after, describe, mock, test } from 'node:test';
 
 import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
@@ -18,6 +21,7 @@ import {
   holds,
   mayFollow,
   mayReadText,
+  PREVIEW_MAX_BYTES,
 } from '../../../src/methods/jobs';
 import { addRecordingMethods } from '../../../src/methods/recordings';
 import {
@@ -926,6 +930,170 @@ describe('the app’s file methods', () => {
     w.jobMethods.stopAll();
     assert.deepEqual(w.previews(), []);
   });
+});
+
+describe('a file is opened once, for its size and its bytes', () => {
+  /**
+   * Runs `call` watching each file it opens, and checks that it opened
+   * `opened` of them and closed every one. With `broken`, reading one fails.
+   */
+  const watching = async (
+    opened: number,
+    call: () => Promise<CallOutcome>,
+    broken = false,
+  ) => {
+    // The class of an open file isn't exported, so it is taken from one.
+    const one = await open(root, 'r');
+    const kind = Object.getPrototypeOf(one) as typeof one;
+    await one.close();
+    const seen: (typeof one)[] = [];
+    const { stat } = kind;
+    const mocks = [
+      mock.method(kind, 'stat', function (this: typeof one) {
+        seen.push(this);
+        return stat.call(this);
+      }),
+      ...(broken
+        ? (['read', 'readFile'] as const).map((name) =>
+            mock.method(kind, name, () =>
+              Promise.reject(new Error('It broke.')),
+            ),
+          )
+        : []),
+    ];
+    try {
+      const outcome = await call();
+      assert.equal(seen.length, opened);
+      // A closed file's number is -1.
+      assert.ok(seen.every((handle) => handle.fd === -1));
+      return outcome;
+    } finally {
+      for (const each of mocks) each.mock.restore();
+    }
+  };
+
+  /** A finished GIF, and asking for its bytes. */
+  const gifOf = async () => {
+    const w = world();
+    const [job] = result<ToolJob[]>(
+      await w.call(page(1), 'tools.run', {
+        toolId: 'gif',
+        files: [{ picked: w.input }],
+      }),
+    );
+    await finished(w.queue, job.id);
+    const ctx = page(1);
+    return {
+      file: w.queue.outputsOf(job.id)[0],
+      sent: ctx.sent,
+      ask: (start?: number) =>
+        w.call(ctx, 'jobs.gifBytes', {
+          id: job.id,
+          ...(start !== undefined && { start }),
+        }),
+    };
+  };
+
+  for (const [how, start] of [
+    ['whole', undefined],
+    ['in pieces', 0],
+  ] as const) {
+    test(`a GIF sent ${how}`, async () => {
+      const gif = await gifOf();
+      result(await watching(1, () => gif.ask(start)));
+      assert.equal(Buffer.from(gif.sent[0]).toString(), 'GIF89a');
+
+      const failed = refusal(await watching(1, () => gif.ask(start), true));
+      assert.equal(failed.message, 'It broke.');
+
+      // Sparse: its size without its bytes.
+      truncateSync(gif.file, 1024 * 1024 * 1024 + 1);
+      assert.equal(
+        refusal(await watching(1, () => gif.ask(start))).message,
+        'This GIF is too large to play in the app.',
+      );
+
+      rmSync(gif.file);
+      assert.equal(
+        refusal(await watching(0, () => gif.ask(start))).message,
+        'The file is no longer where it was saved.',
+      );
+      assert.equal(gif.sent.length, 1);
+    });
+  }
+
+  for (const pieces of [false, true]) {
+    test(`a preview ${pieces ? 'fetched in pieces' : 'in its answer'}`, async () => {
+      const w = world();
+      w.tokens.set('t1', w.input);
+      const id = '44444444-4444-4444-4444-444444444444';
+      const file = path.join(freshDir('look'), 'look.png');
+      mock.method(w.queue, 'preview', async () => ({ output: file }));
+      const make = () =>
+        w.call(page(1), 'jobs.makePreview', {
+          id,
+          toolId: 'echo',
+          media: { source: 'file', token: 't1' },
+          values: {},
+          pieces,
+        });
+      const fetchIt = (ctx: CallContext) =>
+        w.call(ctx, 'jobs.previewBytes', { id });
+
+      writeFileSync(file, 'look');
+      const answer = result(await watching(1, make));
+      if (pieces) {
+        assert.deepEqual(answer, { size: 4 });
+        const ctx = page(1);
+        result(await watching(1, () => fetchIt(ctx)));
+        assert.equal(Buffer.from(ctx.sent[0]).toString(), 'look');
+      } else {
+        assert.deepEqual(answer, {
+          bytes: new Uint8Array(Buffer.from('look')),
+          size: 4,
+        });
+      }
+      assert.ok(!existsSync(file));
+
+      // Reading it fails: it is closed, and deleted all the same.
+      writeFileSync(file, 'look');
+      if (pieces) {
+        result(await make());
+        assert.equal(
+          refusal(await watching(1, () => fetchIt(page(1)), true)).message,
+          'This preview is no longer there. Make it again.',
+        );
+      } else {
+        assert.equal(
+          refusal(await watching(1, make, true)).message,
+          'It broke.',
+        );
+      }
+      assert.ok(!existsSync(file));
+
+      // Sparse: its size without its bytes.
+      writeFileSync(file, '');
+      truncateSync(file, PREVIEW_MAX_BYTES + 1);
+      assert.equal(
+        refusal(await watching(1, make)).message,
+        'This preview is too large to show.',
+      );
+      assert.ok(!existsSync(file));
+
+      // Gone before it could be opened, or before it was fetched.
+      const { message } = refusal(await watching(0, make));
+      assert.ok(!message.includes(root), message);
+      if (pieces) {
+        writeFileSync(file, 'look');
+        result(await make());
+        rmSync(file);
+        assert.equal(
+          refusal(await watching(0, () => fetchIt(page(1)))).message,
+          'This preview is no longer there. Make it again.',
+        );
+      }
+    });
+  }
 });
 
 describe('recordings', () => {
