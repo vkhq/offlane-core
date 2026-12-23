@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What downloads and tools saved, known by what each file is: a person's own
+// file under the same name is never taken for one, not by the launcher's
+// recent results and above all not by Settings › Storage, which moves what
+// was saved to the Trash. On real files, in a folder made for the test.
+import assert from 'node:assert/strict';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+
+import { DownloadManager } from '../../src/downloads/manager';
+import { MARK } from '../../src/engine/args';
+import { Outputs } from '../../src/launcher/providers/outputs';
+import {
+  lookSaved,
+  readSavedPrint,
+  SavedFiles,
+  type SavedPrint,
+  type SavedRecord,
+  stillSaved,
+} from '../../src/storage/savedFiles';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import { defineOptions } from '../../shared/tools';
+import type { Job, Settings } from '../../shared/types';
+
+const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'saved-files-')));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+let made = 0;
+const folder = () => {
+  const dir = path.join(root, String((made += 1)));
+  mkdirSync(dir);
+  return dir;
+};
+
+/** Long enough for a file made next to have a time of its own. */
+const aMoment = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+/** Puts another file where one was, as a person does: that one deleted, and
+ *  theirs copied there. */
+const replace = async (file: string, body: string) => {
+  rmSync(file);
+  await aMoment();
+  writeFileSync(file, body);
+};
+
+const handler: ToolHandler = {
+  options: defineOptions({}),
+  run: async ({ inputs, outputPath }) => {
+    for (const input of inputs) {
+      writeFileSync(outputPath('-rotated', 'png'), readFileSync(input));
+    }
+  },
+};
+
+const queueAt = (file: string, out: string, combines = false) =>
+  new ToolQueue({
+    handlers: new Map([['rotate', { ...handler, combines }]]),
+    getFfmpeg: () => null,
+    getOutputDir: () => out,
+    file,
+  });
+
+/** Runs the tool on files with these contents, by name, and waits. */
+const runOn = async (queue: ToolQueue, files: Record<string, string>) => {
+  const dir = folder();
+  const paths = Object.entries(files).map(([name, body]) => {
+    const file = path.join(dir, name);
+    writeFileSync(file, body);
+    return file;
+  });
+  const jobs = queue.run('rotate', { files: paths, links: [], values: {} });
+  for (let tries = 0; tries < 500; tries += 1) {
+    if (jobs.every(({ id }) => queue.outputsOf(id).length > 0)) break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const outputs = jobs.flatMap(({ id }) => queue.outputsOf(id));
+  assert.equal(outputs.length, paths.length);
+  return outputs;
+};
+
+const savedBy = (...from: { savedRecords(): SavedRecord[] }[]) =>
+  new SavedFiles(() => from.flatMap((one) => one.savedRecords()));
+
+describe('whether a file is still the one saved', () => {
+  const was: SavedPrint = {
+    size: 10,
+    mtimeMs: 5_000.25,
+    ino: 1,
+    file: true,
+    born: 4_000,
+  };
+  const { born: _born, ...timeless } = was;
+
+  test('it is while its size and time are, whatever its number', () => {
+    assert.ok(stillSaved(was, was));
+    assert.ok(stillSaved(was, { ...was, ino: 9, born: 7_777 }));
+    // A disk that keeps times to two seconds gave a closer one at first.
+    assert.ok(stillSaved(was, { ...was, ino: 9, born: 1, mtimeMs: 4_000 }));
+    assert.ok(!stillSaved(was, { ...was, ino: 9, born: 1, mtimeMs: 5_100.5 }));
+  });
+
+  test('edited, it is by when it was made', () => {
+    const edited = { ...was, size: 11, mtimeMs: 9_000 };
+    assert.ok(stillSaved(was, edited));
+    // An app that saves by replacing the file keeps when it was made.
+    assert.ok(stillSaved(was, { ...edited, ino: 9 }));
+    // Its number given to another file since.
+    assert.ok(!stillSaved(was, { ...edited, born: 8_000 }));
+  });
+
+  test('on a disk that doesn’t keep that, by its number', () => {
+    const edited = { ...timeless, size: 11, mtimeMs: 9_000 };
+    assert.ok(stillSaved(timeless, edited));
+    assert.ok(stillSaved(was, edited));
+    assert.ok(!stillSaved(timeless, { ...edited, ino: 9 }));
+  });
+
+  test('a link or a folder never is, and only a whole print reads back', () => {
+    assert.ok(!stillSaved(was, { ...was, file: false }));
+    assert.deepEqual(readSavedPrint(JSON.parse(JSON.stringify(was))), was);
+    assert.deepEqual(readSavedPrint({ ...was, born: 'x' }), timeless);
+    for (const bad of [null, 1, 'x', [], {}, { ...was, ino: '1' }]) {
+      assert.equal(readSavedPrint(bad), null);
+    }
+  });
+});
+
+describe('what tools saved', () => {
+  test('is told from another file of its name, after a restart too', async () => {
+    const out = folder();
+    const file = path.join(out, 'kept', 'jobs.json');
+    const queue = queueAt(file, out);
+    const [pond, lake] = await runOn(queue, {
+      'pond.png': 'pond',
+      'lake.png': 'lake',
+    });
+    await replace(pond, 'their own picture');
+    // Edited where it is: still what was saved, and no longer untouched.
+    writeFileSync(lake, 'lake, edited');
+    for (const one of [queue, queueAt(file, out)]) {
+      const saved = savedBy(one);
+      assert.deepEqual(saved.there(), [lake]);
+      assert.deepEqual(saved.untouched(), []);
+      const known = saved.known();
+      assert.equal(known(pond, lookSaved(pond)!), false);
+      assert.equal(known(lake, lookSaved(lake)!), true);
+      assert.equal(known(path.join(out, 'x'), lookSaved(lake)!), false);
+      // Nothing of it is in what a page is told.
+      assert.ok(!JSON.stringify(one.list()).includes('mtimeMs'));
+    }
+  });
+
+  test('a name saved to again is known by the newer file', async () => {
+    const out = folder();
+    const queue = queueAt(path.join(out, 'kept', 'jobs.json'), out);
+    const [first] = await runOn(queue, { 'pond.png': 'pond' });
+    rmSync(first);
+    await aMoment();
+    const [second] = await runOn(queue, { 'pond.png': 'pond' });
+    assert.equal(second, first);
+    assert.deepEqual(savedBy(queue).untouched(), [first]);
+  });
+
+  test('a print that doesn’t read back leaves the file out of the Trash', async () => {
+    const out = folder();
+    const file = path.join(out, 'kept', 'jobs.json');
+    const [pond] = await runOn(queueAt(file, out), { 'pond.png': 'pond' });
+    const runs = JSON.parse(readFileSync(file, 'utf8'));
+    for (const prints of [null, 'x', [], [{ size: 4 }]]) {
+      writeFileSync(file, JSON.stringify([{ ...runs[0], prints }]));
+      const saved = savedBy(queueAt(file, out));
+      assert.deepEqual(saved.untouched(), []);
+      assert.ok(saved.known()(pond, lookSaved(pond)!));
+    }
+  });
+});
+
+describe('records from before files were noted', () => {
+  const since = Date.now();
+  /** A record with only its paths, asked for an hour before its files. */
+  const old = (
+    files: string[],
+    more: Partial<SavedRecord> = {},
+  ): SavedRecord => ({ files, since: since - 3_600_000, ...more });
+
+  test('pass over any file there for rules, and are listed as before', () => {
+    const file = path.join(folder(), 'a.png');
+    writeFileSync(file, 'any');
+    const saved = new SavedFiles(() => [old([file], { size: 1 })]);
+    assert.ok(saved.known()(file, lookSaved(file)!));
+    assert.deepEqual(saved.there(), [file]);
+  });
+
+  test('give the Trash only files whose size and times fit the run', () => {
+    const file = path.join(folder(), 'a.png');
+    writeFileSync(file, 'four');
+    const sure = (more: Partial<SavedRecord>) =>
+      new SavedFiles(() => [old([file], more)]).untouched().length;
+    assert.equal(sure({ size: 4 }), 1);
+    assert.equal(sure({ size: 4, until: Date.now() }), 1);
+    // Of another size, or one it doesn't say.
+    assert.equal(sure({ size: 5 }), 0);
+    assert.equal(sure({}), 0);
+    // Made or changed after the run ended, or made before it began.
+    assert.equal(sure({ size: 4, until: since - 60_000 }), 0);
+    assert.equal(sure({ size: 4, since: Date.now() + 60_000 }), 0);
+    // A person's own, older than the run, as a copy keeps its time.
+    utimesSync(file, 1_000, 1_000);
+    assert.equal(sure({ size: 4 }), 0);
+  });
+
+  test('of several files all go, or none where one of them doesn’t fit', async () => {
+    const dir = folder();
+    const files = ['a.png', 'b.png'].map((name) => path.join(dir, name));
+    for (const file of files) writeFileSync(file, 'four');
+    const saved = new SavedFiles(() => [old(files, { size: 8 })]);
+    writeFileSync(files[1], 'longer');
+    assert.deepEqual(await saved.moveToTrash(async () => assert.fail()), []);
+    writeFileSync(files[1], 'four');
+    assert.equal(saved.untouched().length, 2);
+    const trash = async (file: string) => rmSync(file);
+    assert.deepEqual(await saved.moveToTrash(trash), files);
+  });
+});
+
+test('a file replaced between listing and moving is left', async () => {
+  const out = folder();
+  const queue = queueAt(path.join(out, 'kept', 'jobs.json'), out);
+  const files = await runOn(queue, {
+    'a.png': 'a',
+    'b.png': 'b',
+    'c.png': 'c',
+    'd.png': 'd',
+  });
+  const [, b, c] = files;
+  const old: SavedRecord = {
+    files: [path.join(out, 'old.png')],
+    since: Date.now(),
+    size: 3,
+  };
+  writeFileSync(old.files[0], 'old');
+  const saved = savedBy(queue, { savedRecords: () => [old] });
+  assert.equal(saved.untouched().length, 5);
+  const gone: string[] = [];
+  const moved = await saved.moveToTrash(async (file) => {
+    // As the first goes, the person puts their own in the place of others.
+    if (gone.length === 0) {
+      await replace(b, 'theirs');
+      rmSync(c);
+      symlinkSync(b, c);
+      // The old record's too, as large as it was.
+      await replace(old.files[0], 'own');
+    }
+    gone.push(file);
+    rmSync(file);
+  });
+  assert.deepEqual(moved, [files[0], files[3]]);
+  assert.deepEqual(gone, moved);
+  assert.equal(readFileSync(b, 'utf8'), 'theirs');
+  assert.equal(readFileSync(old.files[0], 'utf8'), 'own');
+});
+
+test('a result another file has replaced isn’t among the recent ones', async () => {
+  const out = folder();
+  const queue = queueAt(path.join(out, 'kept', 'jobs.json'), out);
+  const [pond] = await runOn(queue, { 'pond.png': 'p', 'lake.png': 'l' });
+  const saved = savedBy(queue);
+  const outputs = new Outputs(() => saved.there(), out);
+  const names = () => outputs.search('').map(({ title }) => title);
+  assert.deepEqual(names().toSorted(), [
+    'lake-rotated.png',
+    'pond-rotated.png',
+  ]);
+  await replace(pond, 'their own picture');
+  outputs.refresh();
+  assert.deepEqual(names(), ['lake-rotated.png']);
+});
+
+describe('what downloads saved', () => {
+  /** A manager whose yt-dlp is a script: it finds any link, then does
+   *  `save` and names `file` as what it saved. */
+  const managerAt = (workDir: string, file = '', save = '') => {
+    const ytdlp = path.join(folder(), 'yt-dlp');
+    writeFileSync(
+      ytdlp,
+      `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = -J ]; then
+    echo '{"id":"a","title":"Film","extractor_key":"Test","formats":[]}'
+    exit 0
+  fi
+done
+${save}
+echo '${MARK.file}${JSON.stringify(file)}'
+`,
+    );
+    chmodSync(ytdlp, 0o755);
+    return new DownloadManager({
+      getBinaries: () =>
+        ({ ytdlp, ffmpegDir: null, ffmpeg: null, pathDirs: [] }) as never,
+      getSettings: () =>
+        ({
+          downloadDir: path.dirname(file),
+          maxConcurrent: 1,
+          perSiteLimit: 1,
+        }) as Settings,
+      workDir,
+    });
+  };
+  const download = async (manager: DownloadManager) => {
+    const told: Job[] = [];
+    const done = new Promise<void>((resolve, reject) => {
+      manager.on('job-updated', (job) => {
+        told.push(job);
+        if (job.status === 'completed') resolve();
+        if (job.status === 'failed') reject(new Error(job.error?.raw));
+      });
+    });
+    manager.enqueue([
+      { url: 'https://example.com/a', quality: 'best' } as never,
+    ]);
+    await done;
+    return told;
+  };
+
+  test('is noted as it finishes, kept, and never told to a page', async () => {
+    const out = folder();
+    const workDir = folder();
+    const file = path.join(out, 'Film.mp4');
+    // Given its site's older time, as some downloads are.
+    const manager = managerAt(
+      workDir,
+      file,
+      `printf film > '${file}'; touch -t 202001010000 '${file}'`,
+    );
+    const told = await download(manager);
+    assert.ok(!JSON.stringify([told, manager.list()]).includes('mtimeMs'));
+    await manager.shutdown();
+    const again = managerAt(workDir);
+    assert.deepEqual(savedBy(again).untouched(), [file]);
+    assert.ok(!('print' in again.list()[0]));
+    await replace(file, 'theirs');
+    assert.deepEqual(savedBy(again).untouched(), []);
+    assert.deepEqual(savedBy(again).there(), []);
+    await again.shutdown();
+  });
+
+  test('a file that was there already is never sure to be Offlane’s', async () => {
+    const out = folder();
+    const file = path.join(out, 'Film.mp4');
+    writeFileSync(file, 'their own film');
+    // Longer ago than a disk's times can be out by.
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    const manager = managerAt(folder(), file);
+    await download(manager);
+    const saved = savedBy(manager);
+    assert.deepEqual(saved.untouched(), []);
+    assert.ok(saved.known()(file, lookSaved(file)!));
+    await manager.shutdown();
+  });
+
+  test('is known where the save folder’s move copied it', async () => {
+    const from = folder();
+    const to = folder();
+    const file = path.join(from, 'Film.mp4');
+    const manager = managerAt(folder(), file, `printf film > '${file}'`);
+    await download(manager);
+    await aMoment();
+    const copy = path.join(to, 'Film.mp4');
+    copyFileSync(file, copy);
+    manager.followFolder(from, to);
+    assert.deepEqual(savedBy(manager).untouched(), [copy]);
+    // A file of another size there is not that copy.
+    const later = path.join(folder(), 'Film.mp4');
+    writeFileSync(later, 'theirs');
+    manager.followFolder(to, path.dirname(later));
+    assert.deepEqual(savedBy(manager).untouched(), []);
+    await manager.shutdown();
+  });
+});

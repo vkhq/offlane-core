@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 
 import { runItemId } from '../../shared/launcher/finished';
 import type { Fingerprint } from '../../shared/launcher/undo';
-import { stillMade } from '../../src/launcher/features/quickrun';
+import { stillMade } from '../../shared/launcher/undo';
 import { runs } from './quickRunsFake';
 
 describe('a run whose files are gone', () => {

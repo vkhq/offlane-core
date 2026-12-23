@@ -27,6 +27,7 @@ import {
   claimedByOthers,
   type Fingerprint,
   originalsOf,
+  stillMade,
   takenBy,
   UNDO_KEY_MS,
   undoNote,
@@ -1388,19 +1389,6 @@ function kindsOfFiles(paths: readonly string[]): FileKind {
   return kinds.every((kind) => kind === kinds[0])
     ? (kinds[0] ?? 'file')
     : 'file';
-}
-
-/**
- * Whether a result is still the file a run made: something is there, and,
- * where both are known, it is the same file on the disk. One whose
- * look as it ended hasn't come back yet, or couldn't be had, is taken to be.
- */
-export function stillMade(
-  was: Fingerprint | null | undefined,
-  now: Fingerprint | boolean,
-): boolean {
-  if (typeof now === 'boolean') return now;
-  return !was || (now.ino === was.ino && now.file === was.file);
 }
 
 /** What a run's row says of its results when some of them have gone since

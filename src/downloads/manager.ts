@@ -8,9 +8,10 @@
 //
 // No Electron import, so the integration tests can drive it with plain Node.
 import { isLanguageCode } from '../../shared/languages';
+import { unchanged } from '../../shared/launcher/undo';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -35,6 +36,14 @@ import { run, type RunOptions } from '../engine/runner';
 import { exeName } from '../files';
 import { videoAspect } from '../preview';
 import { JsonFile } from '../storage/json-file';
+import {
+  lookSaved,
+  readSavedPrint,
+  savedPrintOf,
+  type SavedPrint,
+  type SavedRecord,
+  TIME_SLACK_MS,
+} from '../storage/savedFiles';
 
 /** Saved info JSON holds signed media URLs that expire within hours. */
 const probeMaxAge = 30 * 60 * 1000;
@@ -51,6 +60,10 @@ function movedPath(file: string, from: string, to: string): string | null {
   if (within.startsWith('..') || path.isAbsolute(within)) return null;
   return path.join(to, within);
 }
+
+/** A job as jobs.json keeps it: with what its file was as it was saved,
+ *  which is never told to a page. */
+type KeptJob = Job & { print?: SavedPrint | null };
 
 /** Why a running process was stopped; decides what happens once it exits. */
 type StopReason = 'cancel' | 'pause' | 'shutdown';
@@ -97,6 +110,10 @@ export class DownloadManager extends EventEmitter<{
   private probes = new Map<string, ProbeOutcome>();
   /** Saved probe JSON per job. */
   private jobInfo = new Map<string, { path: string; fetchedAt: number }>();
+  /** What each finished job's file was as it was saved, by job: null for
+   *  one that couldn't be told, and none for one kept from before this was
+   *  noted. */
+  private prints = new Map<string, SavedPrint | null>();
   /** Recent yt-dlp output per job, for "Copy debug info". */
   private logs = new Map<string, string[]>();
   private lastEmit = new Map<string, number>();
@@ -104,7 +121,7 @@ export class DownloadManager extends EventEmitter<{
    *  what yt-dlp still saves where it was is put where it is. */
   private followed = new Map<string, { from: string; to: string }>();
   private retryTimer: NodeJS.Timeout | null = null;
-  private store: JsonFile<Job[]>;
+  private store: JsonFile<KeptJob[]>;
   private shuttingDown = false;
 
   constructor(private readonly deps: ManagerDeps) {
@@ -112,7 +129,8 @@ export class DownloadManager extends EventEmitter<{
     this.store = new JsonFile(path.join(deps.workDir, 'jobs.json'), 1000, {
       shape: 'list',
     });
-    for (const job of this.store.read([])) {
+    for (const { print, ...job } of this.store.read([])) {
+      if (print !== undefined) this.prints.set(job.id, readSavedPrint(print));
       // Jobs running at quit go back in the queue; their .part files are
       // still in the temp folder, so yt-dlp resumes them.
       if (isActive(job.status)) job.status = 'queued';
@@ -225,6 +243,23 @@ export class DownloadManager extends EventEmitter<{
 
   get(id: string): Job | undefined {
     return this.jobs.get(id);
+  }
+
+  /** What finished downloads saved, as each file was then. */
+  savedRecords(): SavedRecord[] {
+    return this.list().flatMap((job) => {
+      if (job.status !== 'completed' || !job.outputPath) return [];
+      const print = this.prints.get(job.id);
+      return [
+        {
+          files: [job.outputPath],
+          ...(print !== undefined && { prints: [print] }),
+          since: job.createdAt,
+          until: job.updatedAt,
+          ...(job.fileSize !== undefined && { size: job.fileSize }),
+        },
+      ];
+    });
   }
 
   /** Fetches metadata, cached under a token so enqueue() can reuse it. */
@@ -401,6 +436,7 @@ export class DownloadManager extends EventEmitter<{
       if (job.status === 'completed') {
         const file = job.outputPath && movedPath(job.outputPath, from, to);
         if (!file || !existsSync(file)) continue;
+        this.followPrint(job.id, job.outputPath!, file);
         job.outputPath = file;
         if (dir) job.outputDir = dir;
         this.emitUpdate(job, true);
@@ -414,12 +450,23 @@ export class DownloadManager extends EventEmitter<{
     this.persist();
   }
 
+  /** A finished file is in a new place: where it was copied there, the copy
+   *  is what was saved from now on. Known by the first being as it was
+   *  saved, and the copy as large. */
+  private followPrint(id: string, from: string, to: string): void {
+    const was = this.prints.get(id);
+    if (!was || !unchanged(was, lookSaved(from))) return;
+    const now = lookSaved(to);
+    if (now?.file && now.size === was.size) this.prints.set(id, now);
+  }
+
   /** Removes the job from the list. Never deletes a finished download. */
   remove(id: string): void {
     if (this.running.has(id)) this.cancel(id);
     else void this.cleanupTemp(id);
     this.jobs.delete(id);
     this.jobInfo.delete(id);
+    this.prints.delete(id);
     this.logs.delete(id);
     this.persist();
     this.emit('job-removed', id);
@@ -543,6 +590,7 @@ export class DownloadManager extends EventEmitter<{
 
   private async execute(job: Job, running: Running): Promise<void> {
     const { signal } = running.controller;
+    const startedAt = Date.now();
     delete job.error;
     delete job.retryAt;
     // A browser's sign-ins macOS won't let the app read: said plainly,
@@ -685,6 +733,7 @@ export class DownloadManager extends EventEmitter<{
     if (result.code === 0 && outputPath) {
       outputPath = await this.whereFollowed(job.id, outputPath);
       job.outputPath = outputPath;
+      this.prints.set(job.id, savedSince(outputPath, startedAt));
       job.progress = { ...tracker.snapshot(), percent: 100 };
       job.fileSize = await sizeOf(outputPath);
       job.aspect = await this.aspectOf(outputPath);
@@ -763,6 +812,7 @@ export class DownloadManager extends EventEmitter<{
       // A rename fails across drives; copy instead.
       await fs.rename(from, target).catch(() => fs.copyFile(from, target));
       job.outputPath = target;
+      this.prints.set(job.id, lookSaved(target));
       job.fileSize = await sizeOf(target);
       job.aspect = await this.aspectOf(target);
       this.setStatus(job, 'completed');
@@ -859,8 +909,30 @@ export class DownloadManager extends EventEmitter<{
   private persist(): void {
     // Progress is recomputed on resume, so it isn't saved.
     this.store.write(
-      this.list().map((job) => ({ ...job, progress: undefined })),
+      this.list().map((job) => {
+        const print = this.prints.get(job.id);
+        return {
+          ...job,
+          progress: undefined,
+          ...(print !== undefined && { print }),
+        };
+      }),
     );
+  }
+}
+
+/** What a file saved since `startedAt` is; null for one that was there
+ *  already, which yt-dlp leaves as it is and names as if it had saved it:
+ *  that may be the person's own. Told by when it was last put or changed
+ *  there, as it may be given its site's older time. */
+function savedSince(file: string, startedAt: number): SavedPrint | null {
+  try {
+    const info = lstatSync(file);
+    return info.ctimeMs >= startedAt - TIME_SLACK_MS
+      ? savedPrintOf(info)
+      : null;
+  } catch {
+    return null;
   }
 }
 

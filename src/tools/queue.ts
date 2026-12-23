@@ -74,6 +74,12 @@ import type { ToolkitId } from '../../shared/toolkits';
 import type { ResolvedFfmpeg } from '../engine/binaries';
 import { ToolkitMissingError } from '../toolkits/store';
 import { openKeptSync } from '../storage/kept';
+import {
+  lookSaved,
+  readSavedPrint,
+  type SavedPrint,
+  type SavedRecord,
+} from '../storage/savedFiles';
 import { plainFileError } from './output';
 import { savedPlaceOf } from './saveWhy';
 import {
@@ -279,6 +285,9 @@ type SavedRun = {
   job: ToolJob;
   inputs: string[];
   outputs: string[];
+  /** What each of `outputs` was as the run ended, in the same order; none
+   *  in a run kept from before this was noted. */
+  prints?: (SavedPrint | null)[];
   journal?: KeptJournal;
   /** Whom it belongs to, and who started it; a run kept before these were
    *  noted has neither, and is read as the app's. */
@@ -455,6 +464,8 @@ type Entry = {
   controller: AbortController;
   /** Full paths of what it wrote, or is writing. */
   outputs: string[];
+  /** What each of them was as it ended (see SavedRun). */
+  prints?: (SavedPrint | null)[];
   /** Folders it made for its outputs. */
   folders: string[];
   /** Folders it claimed as its own whole (see HandlerContext.claimFolder),
@@ -522,7 +533,7 @@ export class ToolQueue extends EventEmitter<{
     if (opened.state !== 'read') return;
     const saved = opened.value as SavedRun[];
     for (const run of saved) {
-      const { job, inputs, outputs, journal, owner, by } = run ?? {};
+      const { job, inputs, outputs, prints, journal, owner, by } = run ?? {};
       if (!job?.id || !finished(job.status) || !Array.isArray(outputs)) {
         continue;
       }
@@ -549,6 +560,12 @@ export class ToolQueue extends EventEmitter<{
         values: {} as OptionValues<Options>,
         controller: new AbortController(),
         outputs,
+        // One that doesn't read back is of a file that can't be told.
+        ...(prints !== undefined && {
+          prints: outputs.map((_, at) =>
+            readSavedPrint(Array.isArray(prints) ? prints[at] : null),
+          ),
+        }),
         folders: [],
         owner: {
           owner: isOwnerKey(owner) ? owner : APP_ITSELF,
@@ -568,10 +585,11 @@ export class ToolQueue extends EventEmitter<{
       .filter((entry) => finished(entry.job.status))
       .sort((a, b) => b.job.createdAt - a.job.createdAt)
       .slice(0, keptRuns)
-      .map(({ job, inputs, outputs, journal, owner }) => ({
+      .map(({ job, inputs, outputs, prints, journal, owner }) => ({
         job,
         inputs,
         outputs,
+        ...(prints && { prints }),
         ...(journal && { journal }),
         owner: owner.owner,
         by: owner.by,
@@ -743,6 +761,22 @@ export class ToolQueue extends EventEmitter<{
   outputsOf(id: string): string[] {
     const entry = this.entries.get(id);
     return entry?.job.status === 'done' ? entry.outputs : [];
+  }
+
+  /** What finished jobs saved, as each file was when its job ended. */
+  savedRecords(): SavedRecord[] {
+    return [...this.entries.values()].flatMap(({ job, outputs, prints }) =>
+      job.status === 'done' && outputs.length > 0
+        ? [
+            {
+              files: outputs,
+              ...(prints && { prints }),
+              since: job.createdAt,
+              ...(job.outputSize !== undefined && { size: job.outputSize }),
+            },
+          ]
+        : [],
+    );
   }
 
   /** Whether a job ended done having saved nothing, as a file already as
@@ -1587,6 +1621,7 @@ export class ToolQueue extends EventEmitter<{
       // A name asked for but never written isn't an output: a job can end
       // done with none, as a picture already as small as it gets does.
       entry.outputs = entry.outputs.filter((output) => existsSync(output));
+      entry.prints = entry.outputs.map(lookSaved);
       // A folder made for files that never came isn't kept; one that holds
       // them is remembered, so undoing the run can take it too once empty.
       for (const folder of entry.folders) removeMadeFolder(folder);
@@ -1636,6 +1671,7 @@ export class ToolQueue extends EventEmitter<{
     } catch (error) {
       for (const output of entry.outputs) rmSync(output, { force: true });
       entry.outputs = [];
+      entry.prints = undefined;
       for (const folder of entry.folders) removeMadeFolder(folder);
       entry.folders = [];
       // What it claimed whole is its own, with all it holds.

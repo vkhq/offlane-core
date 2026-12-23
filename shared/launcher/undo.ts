@@ -46,6 +46,32 @@ export const unchanged = (was: Fingerprint, now: Fingerprint | null) =>
   now.ino === was.ino;
 
 /**
+ * Whether a result is still the file a run made: something is there, and,
+ * where both are known, it is the same file on the disk. One whose
+ * look as it ended hasn't come back yet, or couldn't be had, is taken to be.
+ */
+export function stillMade(
+  was: Fingerprint | null | undefined,
+  now: Fingerprint | boolean,
+): boolean {
+  if (typeof now === 'boolean') return now;
+  return !was || (now.ino === was.ino && now.file === was.file);
+}
+
+/** A fingerprint read back from disk, with nothing else beside it; null
+ *  for anything not well formed. */
+export function readFingerprint(value: unknown): Fingerprint | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { size, mtimeMs, ino, file } = value as Record<string, unknown>;
+  return typeof size === 'number' &&
+    typeof mtimeMs === 'number' &&
+    typeof ino === 'number' &&
+    typeof file === 'boolean'
+    ? { size, mtimeMs, ino, file }
+    : null;
+}
+
+/**
  * Which of what a run made other runs still claim. Another run claims a
  * file only while its own record of it is of the very file there now: one
  * whose result has gone since, or been replaced (by this run's own of the

@@ -11,7 +11,7 @@
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { Fingerprint } from '../../shared/launcher/undo';
+import { type Fingerprint, readFingerprint } from '../../shared/launcher/undo';
 import { readRule } from '../../shared/rules/check';
 import {
   ACTION_ID,
@@ -108,23 +108,6 @@ const strings = (value: unknown, most: number): string[] =>
     ? value.filter((one): one is string => typeof one === 'string').slice(-most)
     : [];
 
-const isPrint = (value: unknown): value is Fingerprint =>
-  isObject(value) &&
-  typeof value.size === 'number' &&
-  typeof value.mtimeMs === 'number' &&
-  typeof value.ino === 'number' &&
-  typeof value.file === 'boolean';
-
-const printOf = (value: unknown): Fingerprint | null =>
-  isPrint(value)
-    ? {
-        size: value.size,
-        mtimeMs: value.mtimeMs,
-        ino: value.ino,
-        file: value.file,
-      }
-    : null;
-
 /** What the files in `seen` last were, those that read well. */
 const readSeenAs = (
   value: unknown,
@@ -183,7 +166,7 @@ function readAction(raw: unknown): KeptAction | null {
   const prints = Array.isArray(raw.prints)
     ? raw.prints.flatMap((pair): [string, Fingerprint | null][] =>
         Array.isArray(pair) && isWholePath(pair[0])
-          ? [[pair[0], printOf(pair[1])]]
+          ? [[pair[0], readFingerprint(pair[1])]]
           : [],
       )
     : [];
@@ -200,9 +183,11 @@ function readAction(raw: unknown): KeptAction | null {
     ...(raw.byHand === true && { byHand: true }),
     ...(raw.undone === true && { undone: true }),
     prints,
-    ...(raw.filePrint !== undefined && { filePrint: printOf(raw.filePrint) }),
+    ...(raw.filePrint !== undefined && {
+      filePrint: readFingerprint(raw.filePrint),
+    }),
     ...(raw.movedPrint !== undefined && {
-      movedPrint: printOf(raw.movedPrint),
+      movedPrint: readFingerprint(raw.movedPrint),
     }),
   };
 }
