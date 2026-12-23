@@ -607,6 +607,100 @@ describe('a rule never takes what Offlane made', () => {
     assert.deepEqual(t.runner.state.started, ['first.mov']);
   });
 
+  test('several renamed while the folder is read stay known', async () => {
+    const { statFile } = timeless();
+    // As the folder is first read after a rename is heard, the next file
+    // is renamed between being listed and being looked at.
+    let between: null | (() => void) = null;
+    const t = setUp({
+      statFile: async (file) => {
+        if (file.endsWith('b.mov')) {
+          between?.();
+          between = null;
+        }
+        return statFile(file);
+      },
+    });
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('a.mov');
+    await t.arrive('b.mov');
+    const at = (name: string) => path.join(t.downloads, name);
+    const heard = (name: string) => {
+      for (const one of t.watched) if (one.on) one.changed(name);
+    };
+    between = () => renameSync(at('b.mov'), at('b2.mov'));
+    renameSync(at('a.mov'), at('a2.mov'));
+    heard('a.mov');
+    await t.settle();
+    assert.equal(between, null);
+    heard('b.mov');
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['a.mov', 'b.mov']);
+  });
+
+  test('a second name of a file the rule put in the Trash isn’t taken', async () => {
+    const { statFile } = timeless();
+    const t = setUp({ statFile });
+    t.runner.state.hold = true;
+    await t.rules.start();
+    await t.saveRule({ original: 'trash' });
+    await t.arrive('a.mov');
+    linkSync(path.join(t.downloads, 'a.mov'), path.join(t.downloads, 'z.mov'));
+    t.runner.state.held.shift()!();
+    await t.settle();
+    assert.deepEqual(t.trashed, [path.join(t.downloads, 'a.mov')]);
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['a.mov']);
+  });
+
+  /** A rule on such a disk whose recipe is still running on a.mov. */
+  const whileRunning = async () => {
+    const { numbers, statFile } = timeless();
+    const t = setUp({ statFile });
+    numbers.set('a.mov', 7).set('b.mov', 7);
+    t.runner.state.hold = true;
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('a.mov');
+    const at = (name: string) => path.join(t.downloads, name);
+    const look = async () => {
+      t.rules.lookAgain();
+      await t.settle();
+    };
+    const end = async () => {
+      t.runner.state.hold = false;
+      t.runner.state.held.shift()!();
+      await t.settle();
+    };
+    return { ...t, at, look, end };
+  };
+
+  test('renamed, then edited, during its run, each step seen, it stays known', async () => {
+    const t = await whileRunning();
+    renameSync(t.at('a.mov'), t.at('b.mov'));
+    await t.look();
+    writeFileSync(t.at('b.mov'), 'edited since');
+    await t.look();
+    await t.end();
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['a.mov']);
+  });
+
+  for (const how of ['seen', 'heard'] as const) {
+    test(`deleted during its run, and ${how} to go, its number is free`, async () => {
+      const t = await whileRunning();
+      rmSync(t.at('a.mov'));
+      if (how === 'seen') await t.look();
+      else for (const one of t.watched) if (one.on) one.changed('a.mov');
+      await t.settle();
+      writeFileSync(t.at('a.mov'), 'another video');
+      await t.end();
+      await t.pass(HOUR);
+      assert.deepEqual(t.runner.state.started, ['a.mov', 'a.mov']);
+    });
+  }
+
   test('turned off, no name of what it saw is kept', async () => {
     const t = await doneWithFirst([]);
     await t.rules.flush();

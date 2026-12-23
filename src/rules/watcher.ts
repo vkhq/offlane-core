@@ -99,6 +99,9 @@ export interface FolderEntry {
    *  tells the two apart; on a disk that doesn't keep that, only its size
    *  and time can. */
   mark: string;
+  /** How many names it has: with more than one, it is still there once one
+   *  is let go. */
+  links: number;
   size: number;
   mtimeMs: number;
   print: Fingerprint;
@@ -115,6 +118,25 @@ const lastOf = ({
 }: FolderEntry): LastSeen | null =>
   mark === key ? null : { name, size, mtimeMs: Math.round(mtimeMs) };
 
+const sameContents = (one: LastSeen, other: LastSeen) =>
+  one.size === other.size && one.mtimeMs === other.mtimeMs;
+
+/**
+ * Which of the files now under one key, in the folder of a disk that
+ * doesn't keep when a file was made, is the one that `last` was;
+ * undefined where its number has gone to another.
+ *
+ * It is another only when both its name and its size or time differ: an
+ * edit alone, or a rename alone, is still the same file. So one both
+ * renamed and edited between two looks is taken again. That is the price
+ * of never missing a person's new file without a word, which is worse. A
+ * new file of the very name can't be told from an edit, unless the first
+ * was seen or heard to go.
+ */
+const stillThere = (last: LastSeen, here: readonly LastSeen[]) =>
+  here.find(({ name }) => name === last.name) ??
+  here.find((one) => sameContents(one, last));
+
 /** What is known of the file at a path, not following a link there. */
 export type StatFile = (file: string) => Promise<Stats>;
 
@@ -124,7 +146,7 @@ export type LookFolder = (folder: string) => Promise<FolderEntry[]>;
 
 /** A file as a rule knows it, by its fingerprint. */
 const entryOf = (name: string, info: Stats): FolderEntry => {
-  const { dev, ino, size, mtimeMs } = info;
+  const { dev, ino, nlink, size, mtimeMs } = info;
   const made = Math.round(info.birthtimeMs);
   const key = `${dev}:${ino}:${made}`;
   return {
@@ -132,6 +154,7 @@ const entryOf = (name: string, info: Stats): FolderEntry => {
     key,
     // macOS gives a time of 0 where the disk keeps none.
     mark: made > 0 ? key : `${key}:${size}:${Math.round(mtimeMs)}`,
+    links: nlink,
     size,
     mtimeMs,
     print: { size, mtimeMs, ino, file: info.isFile() },
@@ -290,7 +313,11 @@ interface Waiting {
 interface Running extends Waiting {
   file: string;
   print: Fingerprint;
+  /** What it was at the last look, as in `seen`. */
   last: LastSeen | null;
+  /** It was seen or heard to leave the folder, on a disk that may give its
+   *  number to the next file: it isn't remembered once its run ends. */
+  gone?: boolean;
 }
 
 /** A rule as it is held while the core runs. */
@@ -309,8 +336,9 @@ interface Live {
   looking: Promise<void> | null;
   again: boolean;
   pumping: boolean;
-  /** Looking for files that went away, and whether to once more. */
-  missing: 'no' | 'looking' | 'again';
+  /** The names of files heard to go, while it is checked that they have. */
+  missing: Set<string>;
+  checking: boolean;
   /** The next look at its folder, and when. */
   next?: { at: number; stop: () => void };
   /** A look asked for by a change heard. */
@@ -464,7 +492,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       looking: null,
       again: false,
       pumping: false,
-      missing: 'no',
+      missing: new Set(),
+      checking: false,
     };
     this.live.set(kept.rule.id, live);
     this.wake(live);
@@ -546,36 +575,64 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   private heard(live: Live, name?: string): void {
     this.soon(live);
     if (name === undefined) return;
-    for (const last of live.seen.values()) {
-      if (last?.name !== name) continue;
-      this.track(this.missed(live, name));
-      return;
-    }
+    const known =
+      [...live.seen.values()].some((last) => last?.name === name) ||
+      [...live.running.values()].some(({ last }) => last?.name === name);
+    if (known) this.track(this.missed(live, name));
   }
 
-  /** Forgets a file the rule is done with at once if it has gone, on a disk
-   *  that may give its number to the next: by the time the burst of
-   *  changes is over, that one could be there under the same name. One
-   *  only renamed is still in the folder, and stays known. */
+  /**
+   * Forgets a file the rule has taken at once if it has gone, on a disk
+   * that may give its number to the next: by the time the burst of changes
+   * is over, that one could be there under the same name. One only renamed
+   * is still in the folder, and stays known. The folder is looked at twice,
+   * as a file being renamed while it is read can be missed.
+   */
   private async missed(live: Live, name: string): Promise<void> {
     const { rule } = live.kept;
-    if (await this.lookFile(path.join(rule.folder, name))) return;
-    if (live.missing !== 'no') {
-      live.missing = 'again';
-      return;
-    }
+    const left = await (this.deps.statFile ?? lstat)(
+      path.join(rule.folder, name),
+    ).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
+    );
+    if (!left) return;
+    live.missing.add(name);
+    if (live.checking) return;
+    live.checking = true;
     try {
-      do {
-        live.missing = 'looking';
-        const entries = await this.look(rule.folder);
+      while (live.missing.size > 0) {
+        const names = live.missing;
+        // Any heard from now on need a look of their own.
+        live.missing = new Set();
+        const entries = [
+          ...(await this.look(rule.folder)),
+          ...(await this.look(rule.folder)),
+        ];
         if (!this.stillFor(live, rule)) return;
-        if (this.settleSeen(live, entries)) this.keep();
-        // Another may have gone while the folder was read.
-      } while ((live.missing as Live['missing']) === 'again');
+        // Back under its own name but changed, it is another file: the
+        // first had left that name.
+        const has = (key: string, last: LastSeen) =>
+          entries.some((entry) => {
+            const now = entry.key === key ? lastOf(entry) : null;
+            return now && (now.name !== last.name || sameContents(now, last));
+          });
+        const went = (key: string, last: LastSeen | null) =>
+          last !== null && names.has(last.name) && !has(key, last);
+        let changed = false;
+        for (const [key, last] of live.seen) {
+          if (went(key, last)) changed = live.seen.delete(key);
+        }
+        for (const item of live.running.values()) {
+          if (went(item.key, item.last)) item.gone = true;
+        }
+        if (changed) this.keep();
+      }
     } catch {
       // The look that follows says why the folder can't be read.
     } finally {
-      live.missing = 'no';
+      live.missing.clear();
+      live.checking = false;
     }
   }
 
@@ -696,17 +753,10 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Brings the files a rule is done with up to what is in its folder now,
-   * and says whether that changed any. What is gone is forgotten, so
-   * nothing is kept of it.
-   *
-   * Where the disk doesn't keep when a file was made, its number may have
-   * gone to another file since the last look. It is taken for another only
-   * when both its name and its size or time differ: an edit alone, or a
-   * rename alone, is still the same file. So one both renamed and edited
-   * between two looks is taken again. That is the price of never missing
-   * a person's new file without a word, which is worse. A new file of the
-   * very name can't be told from an edit, unless the first was seen to go.
+   * Brings the files a rule has taken up to what is in its folder now, and
+   * says whether that changed any it is done with. What is gone is
+   * forgotten, so nothing is kept of it, and so is one whose number another
+   * file has now (see stillThere).
    */
   private settleSeen(live: Live, entries: FolderEntry[]): boolean {
     const present = new Set<string>();
@@ -731,24 +781,24 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       if (!here) continue;
       // Kept by an older Offlane, with nothing to tell it by: it is taken
       // to be the same this once.
-      const same = last
-        ? (here.find(({ name }) => name === last.name) ??
-          here.find(
-            ({ size, mtimeMs }) =>
-              size === last.size && mtimeMs === last.mtimeMs,
-          ))
-        : here[0];
+      const same = last ? stillThere(last, here) : here[0];
       if (!same) {
         live.seen.delete(key);
         changed = true;
       } else if (
-        same.name !== last?.name ||
-        same.size !== last.size ||
-        same.mtimeMs !== last.mtimeMs
+        !last ||
+        same.name !== last.name ||
+        !sameContents(same, last)
       ) {
         live.seen.set(key, same);
         changed = true;
       }
+    }
+    for (const item of live.running.values()) {
+      if (!item.last || item.gone) continue;
+      const same = stillThere(item.last, unsure.get(item.key) ?? []);
+      if (same) item.last = same;
+      else item.gone = true;
     }
     return changed;
   }
@@ -914,7 +964,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       this.keep();
       return this.track(this.pump(live));
     }
-    live.seen.set(item.key, item.last);
+    if (!item.gone) live.seen.set(item.key, item.last);
     const prints = await Promise.all(
       run.results.map(async (file) => {
         const now = await this.lookFile(file);
@@ -946,11 +996,6 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         run.results.length > 0
           ? await this.dealWith(live, item)
           : { original: 'kept' as const };
-      // Offlane took it out of the folder itself, so on a disk that may
-      // give its number to the next file, it is known to be free now.
-      if (item.last && original.original !== 'kept') {
-        live.seen.delete(item.key);
-      }
       this.record(live, item, item.file, {
         outcome: 'done',
         results: run.results,
@@ -988,6 +1033,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       if (!this.deps.trash) return { original: 'kept' };
       try {
         await this.deps.trash(item.file);
+        this.tookAway(live, now);
         return { original: 'trashed' };
       } catch (error) {
         return {
@@ -1009,6 +1055,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         original.moveTo,
         item.name,
       );
+      this.tookAway(live, now);
       const moved = await this.lookFile(movedTo);
       if (moved) this.remember(moved.mark);
       return { original: 'moved', movedTo, movedPrint: moved?.print ?? null };
@@ -1018,6 +1065,13 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         error: plain(error, 'It couldn’t be moved, so it was kept.'),
       };
     }
+  }
+
+  /** Forgets a file the rule itself took out of its folder, on a disk that
+   *  may give its number to the next at once; unless it has another name,
+   *  which may be in the folder too. */
+  private tookAway(live: Live, was: FolderEntry): void {
+    if (lastOf(was) && was.links <= 1) live.seen.delete(was.key);
   }
 
   /** Notes what a run no rule started saved. With no rules there is
