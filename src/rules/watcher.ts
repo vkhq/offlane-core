@@ -987,8 +987,15 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       this.keep();
       return this.track(this.pump(live));
     }
-    if (!item.gone || (await this.cameBack(live, item))) {
+    if (!item.gone) {
       live.seen.set(item.key, item.last);
+    } else if (await this.cameBack(live, item)) {
+      live.seen.set(item.key, item.last);
+      // A look meanwhile knew nothing of it, and took it for a new file.
+      live.pending.delete(item.key);
+      live.queue = live.queue.filter(
+        ({ key, byHand }) => byHand || key !== item.key,
+      );
     } else {
       // A file given its number meanwhile was passed over as this one.
       this.soon(live);

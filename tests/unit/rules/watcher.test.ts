@@ -718,6 +718,45 @@ describe('a rule never takes what Offlane made', () => {
     assert.deepEqual(t.runner.state.started, ['a.mov']);
   });
 
+  test('nor is it left waiting, if looked at just as its run ends', async () => {
+    const { statFile } = timeless();
+    const file = { fails: false, slow: null as null | Promise<void> };
+    const t = setUp({
+      statFile: async (name) => {
+        if (file.fails) throw Object.assign(new Error('read'), { code: 'EIO' });
+        const { slow } = file;
+        file.slow = null;
+        await slow;
+        return statFile(name);
+      },
+    });
+    t.runner.state.hold = true;
+    await t.rules.start();
+    const { id } = await t.saveRule();
+    await t.arrive('a.mov');
+    file.fails = true;
+    t.rules.lookAgain();
+    await t.settle();
+    file.fails = false;
+    // As its run ends it is looked for once more, slowly, and the folder is
+    // looked at meanwhile.
+    let found = () => {};
+    file.slow = new Promise((resolve) => {
+      found = resolve;
+    });
+    t.runner.state.held.shift()!();
+    while (file.slow) await new Promise((resolve) => setImmediate(resolve));
+    t.rules.lookAgain();
+    for (let tries = 0; tries < 200; tries += 1) {
+      if ((await t.view(id)).pending > 0) break;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    found();
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['a.mov']);
+    assert.equal((await t.view(id)).pending, 0);
+  });
+
   test('turned off, no name of what it saw is kept', async () => {
     const t = await doneWithFirst([]);
     await t.rules.flush();
