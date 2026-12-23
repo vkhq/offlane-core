@@ -112,7 +112,9 @@ const refused = 'The request to the Mac helper was turned away.';
 const confused = 'The Mac helper said something unexpected.';
 const tooMuch = 'The Mac helper said too much.';
 const crashed = 'The Mac helper stopped unexpectedly.';
-const tooLong = 'The Mac helper took too long.';
+/** Said of a request that ran out of time, whatever the helper had written
+ *  by then. */
+export const HELPER_TOO_LONG = 'The Mac helper took too long.';
 const cancelled = 'Cancelled.';
 
 type Task = {
@@ -351,7 +353,7 @@ export class HelperRunner {
         cold,
       });
     task.timer = setTimeout(
-      () => this.finish(task, new HelperError('failed', tooLong)),
+      () => this.finish(task, new HelperError('failed', HELPER_TOO_LONG)),
       timeout,
     );
   }
