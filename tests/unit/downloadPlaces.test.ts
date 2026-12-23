@@ -696,6 +696,38 @@ describe('a recording stopped while it is paused', () => {
   });
 });
 
+describe('a recording stopped before anything came in', () => {
+  for (const paused of [true, false]) {
+    test(`is cancelled ${paused ? 'while paused' : 'as it runs'}, leaving no empty file`, async () => {
+      const out = folder();
+      const workDir = folder();
+      // yt-dlp makes its file before the first piece of the stream is there.
+      const manager = managerAt({
+        out,
+        workDir,
+        live: true,
+        before: ': > "$temp/$name.part"; sleep 5',
+      });
+      const [{ id }] = manager.enqueue([
+        { url: 'https://example.com/live', quality: 'best', subtitles: false },
+      ]);
+      const part = path.join(workDir, 'jobs', id, `${NAME}.part`);
+      while (!existsSync(part)) await settled();
+      if (paused) {
+        await pause(manager, id);
+        await settled();
+      }
+      const job = await stop(manager, id);
+      assert.equal(job.status, 'canceled');
+      assert.equal(job.outputPath, undefined);
+      assert.deepEqual(inside(out), {});
+      await settled();
+      assert.deepEqual(readdirSync(path.join(workDir, 'jobs')), []);
+      await manager.shutdown();
+    });
+  }
+});
+
 describe('what is still cleaned away', () => {
   test('a paused recording, when all paused downloads are cleared', async () => {
     const out = folder();

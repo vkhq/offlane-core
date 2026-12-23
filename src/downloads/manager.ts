@@ -1083,7 +1083,8 @@ export class DownloadManager extends EventEmitter<{
   }
 
   /** The biggest file a live job recorded, or null: one still being written
-   *  as it was stopped, or one yt-dlp had just finished. */
+   *  as it was stopped, or one yt-dlp had just finished. An empty one, made
+   *  before anything had come in, is nothing recorded. */
   private async biggestRecorded(id: string): Promise<string | null> {
     let biggest: { file: string; size: number } | null = null;
     for (const dir of [this.tempDirFor(id), this.doneDirFor(id)]) {
@@ -1092,7 +1093,7 @@ export class DownloadManager extends EventEmitter<{
         if (name.endsWith('.ytdl')) continue;
         const file = path.join(dir, name);
         const info = await fs.lstat(file);
-        if (!info.isFile()) continue;
+        if (!info.isFile() || info.size === 0) continue;
         if (!biggest || info.size > biggest.size) {
           biggest = { file, size: info.size };
         }
