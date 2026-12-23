@@ -75,6 +75,54 @@ export function claimedByOthers({
   );
 }
 
+/** The files a run was run on, as Undo of another weighs them: as recorded
+ *  once it has ended, and by path alone while it is under way. */
+export const takenBy = (
+  inputs: ReadonlyMap<string, Fingerprint | null>,
+  ended: boolean,
+): ReadonlyMap<string, Fingerprint | null> =>
+  ended ? inputs : new Map([...inputs.keys()].map((file) => [file, null]));
+
+/**
+ * Which of what a run made are files runs were run on. One another run was
+ * run on is so only while it is still the very file that run took: a file
+ * made since under the name of one that has gone was never run on, so it
+ * can be undone. Where that run has no record of the file it took, its path
+ * alone decides, and the file is left. So it is for what the run being
+ * undone was itself run on: a file of that name is never moved. And for a
+ * run still under way, which may yet take whatever is there by then: its
+ * files are given as having no record until it ends (see takenBy).
+ */
+export function originalsOf({
+  made,
+  now,
+  own,
+  others,
+}: {
+  /** What the run being undone made. */
+  made: readonly string[];
+  /** Each as it is now; null if it is gone. */
+  now: ReadonlyMap<string, Fingerprint | null>;
+  /** The files the run being undone was run on. */
+  own: Iterable<string>;
+  /** The files each other run was run on, as it took each; null for one
+   *  with no record. */
+  others: readonly ReadonlyMap<string, Fingerprint | null>[];
+}): Set<string> {
+  const mine = new Set(own);
+  return new Set(
+    made.filter(
+      (file) =>
+        mine.has(file) ||
+        others.some((inputs) => {
+          const taken = inputs.get(file);
+          if (taken === undefined) return false;
+          return taken === null || unchanged(taken, now.get(file) ?? null);
+        }),
+    ),
+  );
+}
+
 /**
  * Which of what a run made Undo moves to the Trash, and which it leaves:
  * one never recorded, one that is a file some run was run on, one another
@@ -95,7 +143,7 @@ export function undoPlan({
   recorded: ReadonlyMap<string, Fingerprint | null>;
   /** Each as it is now; null if it is gone. */
   now: ReadonlyMap<string, Fingerprint | null>;
-  /** Every file any run was run on. */
+  /** What runs were run on, and still claim: see originalsOf. */
   originals: ReadonlySet<string>;
   /** What other runs made and still claim: see claimedByOthers. */
   others: ReadonlySet<string>;

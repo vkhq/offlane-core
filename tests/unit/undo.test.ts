@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import {
   claimedByOthers,
   type Fingerprint,
+  originalsOf,
   undoNote,
   undoPlan,
 } from '../../shared/launcher/undo';
@@ -74,6 +75,37 @@ describe('what Undo may move to the Trash', () => {
       }),
       { trash: [], left: ['/out/a.mov'], theirs: [] },
     );
+  });
+
+  test('a file another run was run on is its original only while still the one it took', () => {
+    const originals = (
+      now: Fingerprint | null,
+      taken: Fingerprint | null | undefined,
+      own: string[] = [],
+    ) => [
+      ...originalsOf({
+        made: ['/out/a.mov'],
+        now: new Map([['/out/a.mov', now]]),
+        own,
+        others: [
+          new Map([['/in/a.mov', print()]]),
+          new Map(taken === undefined ? [] : [['/out/a.mov', taken]]),
+        ],
+      }),
+    ];
+    assert.deepEqual(originals(print(), print()), ['/out/a.mov']);
+    // Another file is there now, or none is.
+    assert.deepEqual(originals(print({ ino: 2 }), print()), []);
+    assert.deepEqual(originals(print({ size: 11 }), print()), []);
+    assert.deepEqual(originals(null, print()), []);
+    // With no record of the file that run took, its path decides.
+    assert.deepEqual(originals(print({ ino: 2 }), null), ['/out/a.mov']);
+    // No run was run on it.
+    assert.deepEqual(originals(print(), undefined), []);
+    // What the run itself was run on is never moved, whatever is there.
+    assert.deepEqual(originals(print({ ino: 2 }), undefined, ['/out/a.mov']), [
+      '/out/a.mov',
+    ]);
   });
 
   test('another run claims a file only while its record of it still matches', () => {
@@ -422,6 +454,66 @@ describe('Undo', () => {
       slow: true,
       whole: true,
     });
+    assert.deepEqual(trashed, []);
+  });
+
+  test('a file made under the name of one a run was run on, gone since, is undone', async () => {
+    const { quick, trashed, run, files } = undoable();
+    files.set('/out/a-muted.mov', print({ ino: 50 }));
+    run(['/out/a-muted.mov'], 0);
+    // Put in the Trash in Finder, then made anew by another run.
+    files.delete('/out/a-muted.mov');
+    run(['/in/a.mov'], 1);
+    assert.equal(await quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/a-muted.mov']);
+  });
+
+  test('never one replaced while a run on it waited its turn, during it or after', async () => {
+    const { quick, trashed, run, files, end } = undoable();
+    files.set('/out/a-muted.mov', print({ ino: 50 }));
+    quick.start({ toolId: 'mute-video', paths: ['/out/a-muted.mov'] });
+    const later = run(['/in/a.mov'], 1);
+    // Still waiting: it will take whatever is there.
+    assert.equal(
+      await quick.undoLatest(),
+      'Didn’t undo: “a-muted.mov” is also another run’s.',
+    );
+    // Ended: it took the file made meanwhile.
+    end('0', { status: 'done' });
+    quick.list();
+    quick.closed();
+    quick.finished();
+    assert.equal(
+      (await quick.undoRow(`run:${later}`)).said,
+      'Didn’t undo: “a-muted.mov” is also another run’s.',
+    );
+    assert.deepEqual(trashed, []);
+  });
+
+  test('and is left where that run’s file couldn’t be looked at', async () => {
+    const { quick, trashed, run } = undoable();
+    // Nothing is there to look at as this run starts.
+    run(['/out/a-muted.mov'], 0);
+    run(['/in/a.mov'], 1);
+    assert.equal(
+      await quick.undoLatest(),
+      'Didn’t undo: “a-muted.mov” is also another run’s.',
+    );
+    assert.deepEqual(trashed, []);
+  });
+
+  test('never the file a run was itself run on, though it saved over it', async () => {
+    const { quick, trashed, files, end } = undoable();
+    files.set('/out/a-muted.mov', print({ ino: 50 }));
+    // Its one output has the name of its other file.
+    quick.start({
+      toolId: 'mute-video',
+      paths: ['/in/a.mov', '/out/a-muted.mov'],
+    });
+    files.set('/out/a-muted.mov', print({ ino: 51 }));
+    end('0', { status: 'done' });
+    end('1', { status: 'cancelled' });
+    await quick.undoLatest();
     assert.deepEqual(trashed, []);
   });
 });

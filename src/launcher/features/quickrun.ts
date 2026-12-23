@@ -26,6 +26,8 @@ import { Confirm } from '../../../shared/launcher/confirm';
 import {
   claimedByOthers,
   type Fingerprint,
+  originalsOf,
+  takenBy,
   UNDO_KEY_MS,
   undoNote,
   undoPlan,
@@ -250,6 +252,10 @@ interface Batch {
   rowSeen: boolean;
   /** The files it was run on, in order. */
   paths: string[];
+  /** Each of them as it was when the run ended, or as it started for one
+   *  gone by then, for another run's Undo to tell it from a file made
+   *  since under its name; null for one that couldn't be looked at. */
+  inputs: Map<string, Fingerprint | null>;
   /** Which of them each job ran on. */
   jobFiles: Map<string, string[]>;
   /** How it was started, to start what failed of it again. */
@@ -432,6 +438,7 @@ export class QuickRuns {
       rowShown: false,
       rowSeen: false,
       paths: [...paths],
+      inputs: new Map(paths.map((file) => [file, null])),
       // One job a file, in order; one that joins them runs on them all.
       jobFiles: new Map(
         jobs.map((job, at) => [
@@ -448,6 +455,7 @@ export class QuickRuns {
       undone: false,
       ...(worked && { worked }),
     };
+    this.lookAt(batch, paths, batch.inputs);
     this.batches = [batch, ...this.batches];
     this.keepFew();
     if (
@@ -856,6 +864,7 @@ export class QuickRuns {
       rowShown: false,
       rowSeen: false,
       paths,
+      inputs: new Map(paths.map((file) => [file, null])),
       jobFiles: new Map([[runId, paths]]),
       start: run.first,
       values: run.values,
@@ -867,6 +876,7 @@ export class QuickRuns {
       undone: false,
       chain: true,
     };
+    this.lookAt(batch, paths, batch.inputs);
     this.batches = [batch, ...this.batches];
     this.keepFew();
     this.deps.changed();
@@ -901,17 +911,28 @@ export class QuickRuns {
     ) {
       this.deps.deliver?.(run.then, run.results);
     }
-    const look = this.deps.look;
-    if (look) {
-      batch.looking.push(
-        Promise.all(
-          run.results.map(async (file) => {
-            batch.made.set(file, await look(file).catch(() => null));
-          }),
-        ).then(() => undefined),
-      );
-    }
+    this.lookAt(batch, run.results, batch.made);
     this.leave(batch, run.id);
+  }
+
+  /** Notes in `as` what each of `files` is now, for Undo, keeping what was
+   *  noted before of one that is gone; the run's `looking` holds it until
+   *  it is in. */
+  private lookAt(
+    batch: Batch,
+    files: readonly string[],
+    as: Map<string, Fingerprint | null>,
+  ): void {
+    const { look } = this.deps;
+    if (!look) return;
+    batch.looking.push(
+      Promise.all(
+        files.map(async (file) => {
+          const found = await look(file).catch(() => null);
+          as.set(file, found ?? as.get(file) ?? null);
+        }),
+      ).then(() => undefined),
+    );
   }
 
   /** A step's name: its choice's title, or its tool's action. */
@@ -1008,17 +1029,7 @@ export class QuickRuns {
     batch.folders.push(...(this.deps.queue.foldersOf?.(job.id) ?? []));
     batch.owned.push(...(this.deps.queue.ownedFoldersOf?.(job.id) ?? []));
     // What each is as it ends, so Undo can tell it is still the run's own.
-    const look = this.deps.look;
-    if (look) {
-      batch.looking.push(
-        Promise.all(
-          outputs.map(async (file) => {
-            const found = await look(file).catch(() => null);
-            batch.made.set(file, found);
-          }),
-        ).then(() => undefined),
-      );
-    }
+    this.lookAt(batch, outputs, batch.made);
     this.leave(batch, job.id);
   }
 
@@ -1117,10 +1128,9 @@ export class QuickRuns {
       return { said: undoNote(0, 0), moved: 0, left: 0, theirs: 0 };
     }
     batch.undone = true;
-    // Every run's look at what it made as it ended, this one's and the
-    // others', is in before their claims are weighed.
+    // Every run's look at what it was run on and at what it made, this
+    // one's and the others', is in before their claims are weighed.
     await Promise.all(this.batches.flatMap(({ looking }) => looking));
-    const originals = new Set(this.batches.flatMap(({ paths }) => paths));
     const now = new Map(
       await Promise.all(
         batch.outputs.map(
@@ -1129,14 +1139,19 @@ export class QuickRuns {
       ),
     );
     // Another run claims a file only while it is still as that run left
-    // it, so a run saved under the names of an earlier one's results,
-    // gone or replaced since, can be undone.
+    // or took it, so a run saved under the names of an earlier one's
+    // results or files, gone or replaced since, can be undone.
+    const rest = this.batches.filter((one) => one !== batch);
+    const originals = originalsOf({
+      made: batch.outputs,
+      now,
+      own: batch.paths,
+      others: rest.map(({ inputs, ended }) => takenBy(inputs, ended)),
+    });
     const others = claimedByOthers({
       made: batch.outputs,
       now,
-      others: this.batches
-        .filter((one) => one !== batch)
-        .map(({ made }) => made),
+      others: rest.map(({ made }) => made),
     });
     const plan = undoPlan({
       made: batch.outputs,
@@ -1249,6 +1264,9 @@ export class QuickRuns {
     if (batch.waiting.size > 0) return this.deps.changed();
     // Nothing left but what was cancelled, on purpose.
     if (endedOf(batch).length === 0) return this.drop(batch);
+    // A job may have waited long for its turn, and its file been replaced
+    // meanwhile: what the run took is what is there as it ends.
+    this.lookAt(batch, batch.paths, batch.inputs);
     batch.ended = true;
     batch.endedAt = (this.deps.now ?? Date.now)();
     // Kept until something of it has worked, for a run that tries again.
