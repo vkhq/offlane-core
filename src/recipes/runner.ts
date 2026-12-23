@@ -18,14 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, realpathSync, statSync } from 'node:fs';
-import {
-  constants,
-  copyFile,
-  link,
-  readdir,
-  rm,
-  unlink,
-} from 'node:fs/promises';
+import { readdir, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 import { fileKindOf } from '../../shared/fileKinds';
@@ -53,6 +46,7 @@ import type {
   Values,
 } from '../../shared/recipes/types';
 import type { ToolJob } from '../../shared/tools';
+import { placeNew } from '../files';
 import {
   CLEARED_NOTE,
   canWrite as canWriteDir,
@@ -241,25 +235,12 @@ function sizesOf(run: Run): { sizes?: number[] } {
 }
 
 /**
- * Moves `from` to `to`, never over a file there: by a hard link, which
- * fails on one that is there, then the old name let go; or, across disks,
- * by a copy that fails the same way. A copy cut short is deleted.
+ * Moves `from` to `to`, never over a file there: it is put there too, by a
+ * hard link or, across disks, a copy, then the old name let go. If that
+ * fails, a file that was at `to` is still there (see placeNew).
  */
-async function placeFile(from: string, to: string): Promise<void> {
-  try {
-    await link(from, to);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EEXIST') throw error;
-    try {
-      await copyFile(from, to, constants.COPYFILE_EXCL);
-    } catch (copying) {
-      if ((copying as NodeJS.ErrnoException).code !== 'EEXIST') {
-        await rm(to, { force: true }).catch(() => {});
-      }
-      throw copying;
-    }
-  }
+export async function placeFile(from: string, to: string): Promise<void> {
+  await placeNew(from, to);
   await unlink(from).catch(() => {});
 }
 

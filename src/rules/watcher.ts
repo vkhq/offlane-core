@@ -26,16 +26,7 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Stats } from 'node:fs';
-import {
-  constants,
-  copyFile,
-  link,
-  lstat,
-  readdir,
-  rm,
-  stat,
-  unlink,
-} from 'node:fs/promises';
+import { lstat, readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 import { RULE_KEPT_OUT } from '../../shared/folder/keptOut';
@@ -75,6 +66,7 @@ import {
   type RuleView,
   STILL_MS,
 } from '../../shared/rules/types';
+import { type PlacingDisk, placeNew } from '../files';
 import { deleteThrough, type FolderTold, tellChanged } from '../folder/joining';
 import { LIMIT_REACHED } from '../recipes/runner';
 import { type SavedPrint, savedPrintOf } from '../storage/savedFiles';
@@ -191,24 +183,16 @@ const lookFile = async (
 };
 
 /**
- * Moves `from` to `to`, never over a file there: by a hard link, which
- * fails on one that is there, then the old name let go; or, across disks,
- * by a copy that fails the same way. A copy cut short is deleted.
+ * Moves `from` to `to`, never over a file there: it is put there too, by a
+ * hard link or, across disks, a copy, then the old name let go. If that
+ * fails, a file that was at `to` is still there (see placeNew).
  */
-export async function moveNew(from: string, to: string): Promise<void> {
-  try {
-    await link(from, to);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
-    try {
-      await copyFile(from, to, constants.COPYFILE_EXCL);
-    } catch (copying) {
-      if ((copying as NodeJS.ErrnoException).code !== 'EEXIST') {
-        await rm(to, { force: true }).catch(() => {});
-      }
-      throw copying;
-    }
-  }
+export async function moveNew(
+  from: string,
+  to: string,
+  disk?: PlacingDisk,
+): Promise<void> {
+  await placeNew(from, to, disk);
   await unlink(from);
 }
 
