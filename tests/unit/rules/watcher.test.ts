@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -586,6 +587,10 @@ describe('the log, with Undo', () => {
     const { result, later, earlier } = await twice(t, (made) => {
       const other = path.join(t.home, 'other.mov');
       writeFileSync(other, 'put there by hand');
+      // The result replaced is kept under another name: its number, let
+      // go of, could go to the next file made in the same millisecond,
+      // which would then be taken for it.
+      linkSync(made, path.join(t.home, 'replaced.mov'));
       renameSync(other, made);
     });
     // The earlier action's result is no longer its own: changed, and not
