@@ -1329,8 +1329,9 @@ function undoneJobs(batch: Batch, left: readonly string[]): string[] {
 
 /**
  * A recipe's run as the one job a launcher card shows it as: how it stands,
- * what it saved and how large, and why its results went where they did,
- * then what failed. `job` is that card's job as it was.
+ * what a step is doing while its progress can't move, what it saved and how
+ * large, and why its results went where they did, then what failed. `job` is
+ * that card's job as it was.
  */
 export function recipeRunJob(run: RecipeRunView, job: ToolJob): ToolJob {
   const [failed] = run.failed;
@@ -1358,10 +1359,13 @@ export function recipeRunJob(run: RecipeRunView, job: ToolJob): ToolJob {
     run.sizes?.length === run.results.length && run.results.length > 0
       ? run.sizes
       : undefined;
+  // What a step was doing goes once the run no longer says it.
+  const { step: _passed, ...rest } = job;
   return {
-    ...job,
+    ...rest,
     status,
     progress: status === 'running' ? run.progress : null,
+    ...(status === 'running' && run.doing && { step: run.doing }),
     outputs: run.results.map((file) => path.basename(file)),
     ...(sizes && {
       outputSize: sizes.reduce((total, size) => total + size, 0),

@@ -841,6 +841,38 @@ describe('what a recipe does with its results, run from the launcher', () => {
     );
   });
 
+  test('what a step is doing is said under how far the run is, while it does it', () => {
+    const events = new EventEmitter();
+    const chains: QuickChains = {
+      start: () => 'run1',
+      cancel: () => {},
+      on: (event, listener) => events.on(event, listener),
+    };
+    const ready =
+      'Getting text recognition ready… This takes longer the first time.';
+    const going = (change: Partial<RecipeRunView>) =>
+      events.emit(
+        'run-updated',
+        view({ state: 'running', results: [], ...change }),
+      );
+    for (const paths of [['/v/a.mov'], ['/v/a.mov', '/v/b.mov']]) {
+      const { quick } = runs({ chains });
+      const card = quick.startRecipe(recipe(), { paths });
+      const says = () => quick.job(card)?.detail;
+      going({ progress: 0, doing: ready });
+      assert.equal(says(), `0%\n${ready}`);
+      going({ progress: 40 });
+      assert.equal(says(), '40%');
+      // It may get ready again half-way.
+      going({ progress: 40, doing: ready });
+      assert.equal(says(), `40%\n${ready}`);
+      // Ended, its card says only how it went.
+      events.emit('run-updated', view({}));
+      assert.equal(says(), 'Saved as a small.mov.');
+      events.removeAllListeners();
+    }
+  });
+
   test('why its results went to the save folder, said once on its card', () => {
     const events = new EventEmitter();
     const chains: QuickChains = {
