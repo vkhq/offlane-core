@@ -155,6 +155,10 @@ const KEPT_RUNS = 20;
 export const LIMIT_REACHED =
   'Today’s free uses of this tool are used up. It can run again tomorrow.';
 
+/** A job under way: how far it is, and what it says it is doing while that
+ *  can't move, if anything. Let go of as the job ends, words and all. */
+type LiveJob = { progress: number | null; doing?: string };
+
 /** One line of files going down the steps: a file run on, or, after a
  *  join, every file that reached it. */
 interface Chain {
@@ -164,7 +168,7 @@ interface Chain {
   /** The step it is at, from 0. */
   step: number;
   /** Its jobs under way at that step, with how far each is. */
-  live: Map<string, number | null>;
+  live: Map<string, LiveJob>;
   /** What its jobs at that step have made so far. */
   made: string[];
   ended: boolean;
@@ -530,7 +534,7 @@ export class RecipeRunner extends EventEmitter<{
     for (const job of jobs) {
       this.byJob.set(job.id, { run, chain });
       this.jobInputs.set(job.id, files);
-      chain.live.set(job.id, null);
+      chain.live.set(job.id, { progress: null });
     }
   }
 
@@ -564,7 +568,10 @@ export class RecipeRunner extends EventEmitter<{
     if (!found) return;
     const { run, chain } = found;
     if (job.status === 'queued' || job.status === 'running') {
-      chain.live.set(job.id, job.progress);
+      chain.live.set(job.id, {
+        progress: job.progress,
+        ...(job.step && { doing: job.step }),
+      });
       return this.changed(run);
     }
     this.byJob.delete(job.id);
@@ -911,6 +918,9 @@ export class RecipeRunner extends EventEmitter<{
       going.length > 0
         ? Math.min(...going.map(({ step }) => step)) + 1
         : run.steps.length;
+    const doing = run.chains
+      .flatMap(({ live }) => [...live.values()])
+      .find((job) => job.doing)?.doing;
     return {
       id: run.id,
       ...(run.recipeId && { recipeId: run.recipeId }),
@@ -923,13 +933,14 @@ export class RecipeRunner extends EventEmitter<{
               run.chains.map((chain) => ({
                 weight: chain.originals.length,
                 step: chain.step,
-                jobs: [...chain.live.values()],
+                jobs: [...chain.live.values()].map(({ progress }) => progress),
                 ended: chain.ended,
               })),
               run.steps.length,
             ),
       step,
       steps: run.steps.length,
+      ...(doing && { doing }),
       files: run.files,
       results: [...run.results],
       ...(run.saved.length > 0 && {

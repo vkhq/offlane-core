@@ -153,7 +153,7 @@ function fakeQueue() {
       if (job.status === 'running') finish(id);
     }
   };
-  return { queue, state, release, jobs };
+  return { queue, state, release, jobs, emit, finish };
 }
 
 function setup(more: Partial<RecipeRunnerDeps> = {}) {
@@ -815,6 +815,112 @@ describe('stopping it', () => {
     }
     assert.ok(seen.some((value) => value > 0 && value < 100));
     void fake;
+  });
+});
+
+describe('what a step says it is doing', () => {
+  const READY = 'Getting text recognition ready…';
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+  /** A run whose jobs are all held under way, and what it says now. */
+  const held = async (names: string[], steps: RecipeStep[]) => {
+    const made = setup();
+    made.fake.state.hold = true;
+    const id = made.runner.start(recipe(steps), {
+      paths: made.given(...names),
+    });
+    await turn();
+    return {
+      ...made,
+      id,
+      says: () => made.runner.get(id)!.doing,
+      jobs: () => [...made.fake.jobs.keys()],
+    };
+  };
+
+  test('is said while the job says it, and again when it says it again', async () => {
+    const { runner, fake, id, says, jobs } = await held(
+      ['a.pdf'],
+      [step('compress-pdf')],
+    );
+    const told: (string | undefined)[] = [];
+    runner.on('run-updated', ({ doing }) => told.push(doing));
+    assert.equal('doing' in runner.get(id)!, false);
+    const [job] = jobs();
+    fake.emit(job, { step: READY });
+    assert.equal(says(), READY);
+    // The words are beside the step's number, never in place of it.
+    assert.equal(runner.get(id)!.step, 1);
+    fake.emit(job, { progress: 60, step: undefined });
+    assert.equal('doing' in runner.get(id)!, false);
+    fake.emit(job, { step: READY });
+    fake.emit(job, { progress: 80, step: undefined });
+    assert.deepEqual(told, [READY, undefined, READY, undefined]);
+    fake.release();
+    await runner.ended(id);
+  });
+
+  test('goes as its step ends, though the job never took it back', async () => {
+    const { runner, fake, id, says, jobs } = await held(
+      ['a.pdf'],
+      [step('compress-pdf'), step('remove-pdf-metadata')],
+    );
+    const [first] = jobs();
+    fake.emit(first, { step: READY });
+    fake.finish(first);
+    assert.equal(runner.get(id)!.step, 2);
+    assert.equal(says(), undefined);
+    // The step after may say its own.
+    await turn();
+    const second = jobs()[1];
+    fake.emit(second, { step: 'Working on it…' });
+    assert.equal(says(), 'Working on it…');
+    fake.finish(second);
+    assert.equal(says(), undefined);
+    await runner.ended(id);
+    assert.equal(runner.get(id)!.state, 'done');
+    assert.equal(says(), undefined);
+  });
+
+  test('goes as the job fails, or the run is cancelled', async () => {
+    const failing = await held(['a.pdf'], [step('compress-pdf')]);
+    failing.fake.emit(failing.jobs()[0], { step: READY });
+    failing.fake.state.fail = () => 'Broken.';
+    failing.fake.finish(failing.jobs()[0]);
+    assert.equal(failing.says(), undefined);
+    await failing.runner.ended(failing.id);
+    assert.equal(failing.runner.get(failing.id)!.state, 'failed');
+    assert.equal(failing.says(), undefined);
+
+    const stopped = await held(['a.pdf'], [step('compress-pdf')]);
+    stopped.fake.emit(stopped.jobs()[0], { step: READY });
+    stopped.runner.cancel(stopped.id);
+    assert.equal(stopped.says(), undefined);
+    await stopped.runner.ended(stopped.id);
+    assert.equal(stopped.runner.get(stopped.id)!.state, 'cancelled');
+    assert.equal(stopped.says(), undefined);
+  });
+
+  test('of several files, is the first’s that says any, until none does', async () => {
+    const { runner, fake, id, says, jobs } = await held(
+      ['a.pdf', 'b.pdf', 'c.pdf'],
+      [step('compress-pdf')],
+    );
+    const [a, b, c] = jobs();
+    fake.emit(c, { step: 'Third' });
+    assert.equal(says(), 'Third');
+    fake.emit(b, { step: 'Second' });
+    assert.equal(says(), 'Second');
+    // One without any moving on takes nothing away.
+    fake.emit(a, { progress: 70 });
+    assert.equal(says(), 'Second');
+    fake.finish(b);
+    assert.equal(says(), 'Third');
+    fake.emit(c, { step: undefined });
+    assert.equal(says(), undefined);
+    fake.release();
+    await runner.ended(id);
+    assert.equal(runner.get(id)!.results.length, 3);
   });
 });
 

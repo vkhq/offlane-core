@@ -22,6 +22,12 @@ export interface RecipeRunView {
   /** The step furthest behind, from 1; the last once it has ended. */
   step: number;
   steps: number;
+  /** What a step's job is doing while its progress can't move for a while,
+   *  in the words its own card would say: "Getting text recognition
+   *  ready…". With several files, the first one's that has any. None while
+   *  no job says any, so it can come and go more than once in a run, and
+   *  none once the run has ended. */
+  doing?: string;
   /** How many files it was run on. */
   files: number;
   /** What it saved, where it saved it. */
