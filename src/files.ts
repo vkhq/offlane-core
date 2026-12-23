@@ -36,11 +36,18 @@ export const exeName = (name: string) =>
  * Writes JSON via a temp file and a rename, so a crash never half-writes it.
  * A write that fails part way (the disk full) takes its temp file away
  * again, so no half-written file is left beside the whole one.
+ *
+ * Only for Offlane's own data: the file is readable by the person alone.
  */
 export function writeJsonAtomic(file: string, value: unknown) {
   const tmp = `${file}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
+    // One left by a crash would keep the mode it had, so it goes first.
+    rmSync(tmp, { force: true });
+    writeFileSync(tmp, JSON.stringify(value, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
     renameSync(tmp, file);
   } catch (error) {
     rmSync(tmp, { force: true });
@@ -51,12 +58,13 @@ export function writeJsonAtomic(file: string, value: unknown) {
 /**
  * Writes `text` whole, by way of a temp file of its own beside `file` and a
  * rename: a crash leaves the old contents or the new, never part of them,
- * and a failed write leaves no temp file behind.
+ * and a failed write leaves no temp file behind. Only for Offlane's own
+ * data: the file is readable by the person alone.
  */
 export async function writeTextAtomic(file: string, text: string) {
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tmp, text, { flag: 'wx' });
+    await writeFile(tmp, text, { flag: 'wx', mode: 0o600 });
     await rename(tmp, file);
   } catch (error) {
     await rm(tmp, { force: true }).catch(() => {});
