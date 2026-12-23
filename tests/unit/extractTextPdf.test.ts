@@ -69,6 +69,7 @@ import { layoutText } from '../../shared/text/layout';
 import { type ToolJob, defaultValues } from '../../shared/tools';
 import handler, {
   GETTING_READY,
+  GETTING_READY_AGAIN_MS,
   GETTING_READY_FIRST,
   GETTING_READY_MS,
   pdfRecognitionProblem,
@@ -834,7 +835,7 @@ describe('Extract Text, run on a PDF', () => {
       {},
       {
         FAKE_HELPER_FIRST_MARK: `${log}.first`,
-        FAKE_HELPER_FIRST_SLOW_MS: String(GETTING_READY_MS + 2500),
+        FAKE_HELPER_FIRST_SLOW_MS: String(GETTING_READY_AGAIN_MS + 2500),
       },
       {
         helper: { timeoutMs: 20_000 },

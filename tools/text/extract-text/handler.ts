@@ -296,9 +296,14 @@ export const GETTING_READY = 'Getting text recognition ready…';
 export const GETTING_READY_FIRST = `${GETTING_READY} This takes longer the first time.`;
 
 /** How long recognition may go without word of its progress before the
- *  card says it is getting ready: one that is ready answers well within
- *  it, so the words don't flash past. */
+ *  card says it is getting ready, until the engine chosen has recognized
+ *  text once since the core started: the wait is then likely a long one. */
 export const GETTING_READY_MS = 1000;
+
+/** As GETTING_READY_MS, once the engine has recognized text: a silence is
+ *  then most often only a page that takes a few seconds to read, and the
+ *  words would flash past, the card growing and shrinking with them. */
+export const GETTING_READY_AGAIN_MS = 5000;
 
 type ReadyWords = {
   /** Says the words now: recognition has said it wasn't ready. */
@@ -312,23 +317,27 @@ type ReadyWords = {
  * Says on the run's card that recognition is getting ready, if its
  * progress hasn't moved past 0 within GETTING_READY_MS, and that it takes
  * longer the first time while the engine chosen hasn't recognized text
- * yet.
+ * yet. Once it has, the words wait for GETTING_READY_AGAIN_MS.
  */
 function readyWords(context: Context): ReadyWords {
   let said = false;
+  // Asked each time it matters: another run may have got the engine ready
+  // since this one began.
+  const answered = () =>
+    engineHasAnswered('text', context.values.engine, 'recognize-text');
   const say = () => {
     clearTimeout(timer);
     said = true;
-    // Asked as the words are said: another run may have got the engine
-    // ready since this one began.
-    const before = engineHasAnswered(
-      'text',
-      context.values.engine,
-      'recognize-text',
-    );
-    context.step?.(before ? GETTING_READY : GETTING_READY_FIRST);
+    context.step?.(answered() ? GETTING_READY : GETTING_READY_FIRST);
   };
-  const timer = setTimeout(say, GETTING_READY_MS);
+  let timer = setTimeout(() => {
+    if (!answered()) {
+      say();
+      return;
+    }
+    timer = setTimeout(say, GETTING_READY_AGAIN_MS - GETTING_READY_MS);
+    timer.unref?.();
+  }, GETTING_READY_MS);
   timer.unref?.();
   return {
     say,
