@@ -657,7 +657,13 @@ describe('a rule never takes what Offlane made', () => {
   /** A rule on such a disk whose recipe is still running on a.mov. */
   const whileRunning = async () => {
     const { numbers, statFile } = timeless();
-    const t = setUp({ statFile });
+    const fails = { on: false };
+    const t = setUp({
+      statFile: async (file) => {
+        if (fails.on) throw Object.assign(new Error('read'), { code: 'EIO' });
+        return statFile(file);
+      },
+    });
     numbers.set('a.mov', 7).set('b.mov', 7);
     t.runner.state.hold = true;
     await t.rules.start();
@@ -673,7 +679,7 @@ describe('a rule never takes what Offlane made', () => {
       t.runner.state.held.shift()!();
       await t.settle();
     };
-    return { ...t, at, look, end };
+    return { ...t, at, look, end, fails };
   };
 
   test('renamed, then edited, during its run, each step seen, it stays known', async () => {
@@ -696,10 +702,21 @@ describe('a rule never takes what Offlane made', () => {
       await t.settle();
       writeFileSync(t.at('a.mov'), 'another video');
       await t.end();
-      await t.pass(HOUR);
+      // Soon, though nothing more is heard.
+      await t.pass(20_000);
       assert.deepEqual(t.runner.state.started, ['a.mov', 'a.mov']);
     });
   }
+
+  test('one a single look couldn’t read during its run stays known', async () => {
+    const t = await whileRunning();
+    t.fails.on = true;
+    await t.look();
+    t.fails.on = false;
+    await t.end();
+    await t.pass(HOUR);
+    assert.deepEqual(t.runner.state.started, ['a.mov']);
+  });
 
   test('turned off, no name of what it saw is kept', async () => {
     const t = await doneWithFirst([]);

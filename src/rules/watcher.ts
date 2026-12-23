@@ -575,10 +575,33 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   private heard(live: Live, name?: string): void {
     this.soon(live);
     if (name === undefined) return;
-    const known =
-      [...live.seen.values()].some((last) => last?.name === name) ||
-      [...live.running.values()].some(({ last }) => last?.name === name);
-    if (known) this.track(this.missed(live, name));
+    if (this.knows(live, name)) this.track(this.missed(live, name));
+  }
+
+  /** Whether a file by this name is one the rule has taken, on a disk that
+   *  may give its number to another. */
+  private knows(live: Live, name: string): boolean {
+    for (const last of live.seen.values()) {
+      if (last?.name === name) return true;
+    }
+    for (const { last } of live.running.values()) {
+      if (last?.name === name) return true;
+    }
+    return false;
+  }
+
+  /** Whether a file that seemed to go during its run is in the folder all
+   *  the same, unchanged: one look can miss a file, as a read of it fails
+   *  or it is being renamed. */
+  private async cameBack(live: Live, item: Running): Promise<boolean> {
+    const entries = await this.look(live.kept.rule.folder).catch(() => []);
+    for (const entry of entries) {
+      const now = entry.key === item.key ? lastOf(entry) : null;
+      if (!now || !item.last || !sameContents(now, item.last)) continue;
+      item.last = now;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -964,7 +987,12 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       this.keep();
       return this.track(this.pump(live));
     }
-    if (!item.gone) live.seen.set(item.key, item.last);
+    if (!item.gone || (await this.cameBack(live, item))) {
+      live.seen.set(item.key, item.last);
+    } else {
+      // A file given its number meanwhile was passed over as this one.
+      this.soon(live);
+    }
     const prints = await Promise.all(
       run.results.map(async (file) => {
         const now = await this.lookFile(file);
