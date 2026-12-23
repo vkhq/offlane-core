@@ -8,20 +8,21 @@
 //
 // No Electron import: what needs a window is passed in.
 import { existsSync, statSync } from 'node:fs';
-import { open, readFile, rm } from 'node:fs/promises';
+import { open, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { type OwnerKey } from '../../shared/core/owner';
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import { mayHold } from '../../shared/core/principal';
 import type { Scope } from '../../shared/core/scopes';
 import type { OutputText } from '../../shared/textResult';
 import { showsOriginal } from '../../shared/textResult';
 import { videoUnderSubtitles } from '../../shared/text/subtitleVideo';
 import { gifDelays } from '../../shared/gif';
-import type { ToolJob, ToolPreview } from '../../shared/tools';
+import type { MadePreview, ToolJob, ToolPreview } from '../../shared/tools';
 import type { FilePreview, SavedFile } from '../../shared/types';
 import type { CallContext } from '../api/method';
 import type { Registry } from '../api/registry';
+import { KeptPreviews } from '../tools/keptPreviews';
 import {
   checkOutputIndex,
   readOriginalText,
@@ -65,9 +66,23 @@ export type JobMethodsDeps = {
     owner: OwnerKey,
     progress: { id: string; percent: number | null },
   ) => void;
-  /** Where previews are written, each deleted once it is read. */
+  /** Where previews are written, each deleted once it is read, or once
+   *  nobody will read it. */
   previewDir: string;
+  /** How long a preview waits to be fetched; tests give their own. */
+  previewKeptMs?: number;
 };
+
+/** What the methods hold for each caller, and how it is let go of. */
+export interface JobMethods {
+  /** Stops `owner`'s previews and deletes those it hasn't fetched. Its page
+   *  went. */
+  dropOwner(owner: OwnerKey): void;
+  /** The same for every owner on `connection`: it closed. */
+  forgetConnection(connection: string): void;
+  /** The same for everyone: the core is shutting down. */
+  stopAll(): void;
+}
 
 const isString = (value: unknown, max = 4096): value is string =>
   typeof value === 'string' && value.length <= max;
@@ -88,8 +103,14 @@ const fields = (raw: unknown): Record<string, unknown> =>
 
 const byId = (raw: unknown) => ({ id: checkJobId(fields(raw).id) });
 
-/** The most of a GIF sent in one piece: well inside a binary frame. */
-export const GIF_PIECE_BYTES = 8 * 1024 * 1024;
+/** The most of a GIF or a preview sent in one piece: well inside a binary
+ *  frame. */
+export const PIECE_BYTES = 8 * 1024 * 1024;
+
+/** The largest preview handed over: a client holds all of it in memory. */
+export const PREVIEW_MAX_BYTES = 256 * 1024 * 1024;
+
+const PREVIEW_GONE = 'This preview is no longer there. Make it again.';
 
 /**
  * Up to `most` bytes of `file` from `start`, and the file's whole size, read
@@ -121,6 +142,39 @@ async function readPiece(
   } finally {
     await handle.close();
   }
+}
+
+/** Where in a file a piece is asked from, or undefined if not said. */
+function pieceStart(raw: unknown): number | undefined {
+  const { start } = fields(raw);
+  if (
+    start !== undefined &&
+    (!Number.isSafeInteger(start) || (start as number) < 0)
+  ) {
+    throw new Error('Invalid request');
+  }
+  return start as number | undefined;
+}
+
+/** One piece of a file, as its answer says it: its bytes follow in a binary
+ *  frame. */
+type PieceAnswer = {
+  binary: true;
+  /** The whole file's size. */
+  size: number;
+  start: number;
+  length: number;
+};
+
+/** Sends the piece of `file` from `start` as binary, and gives its answer. */
+async function sendPiece(
+  binary: NonNullable<CallContext['binary']>,
+  file: string,
+  start: number,
+): Promise<PieceAnswer> {
+  const { bytes, size } = await readPiece(file, start, PIECE_BYTES);
+  binary(bytes);
+  return { binary: true as const, size, start, length: bytes.byteLength };
 }
 
 const byOutput = (raw: unknown) => {
@@ -183,11 +237,20 @@ function saveOutput(deps: JobMethodsDeps, file: string, type = ''): SavedFile {
   });
 }
 
-/** Checks a preview's params: its id, the tool, the editor's file and the
- *  token chosen for each file option. */
+/** Checks a preview's params: its id, the tool, the editor's file, the
+ *  token chosen for each file option, and whether its bytes are fetched
+ *  after. */
 function previewParams(raw: unknown) {
-  const { id, toolId, media, values, attachments = {} } = fields(raw);
+  const {
+    id,
+    toolId,
+    media,
+    values,
+    attachments = {},
+    pieces = false,
+  } = fields(raw);
   const previewId = checkJobId(id);
+  if (typeof pieces !== 'boolean') throw new Error('Invalid request');
   if (!isString(toolId, 128)) throw new Error('Invalid request');
   if (
     typeof attachments !== 'object' ||
@@ -209,13 +272,17 @@ function previewParams(raw: unknown) {
     media,
     values,
     attachments: given as [string, string][],
+    pieces,
   };
 }
 
 const none: FilePreview = { thumbnail: null, duration: null };
 
 /** Adds the jobs' methods to `registry`. */
-export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
+export function addJobMethods(
+  registry: Registry,
+  deps: JobMethodsDeps,
+): JobMethods {
   const { queue } = deps;
   /** The job `id`, if the caller may see it. */
   const seen = (ctx: CallContext, id: string) =>
@@ -279,8 +346,24 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
 
   // Previews under way, by their caller and id: a new one with the same id
   // stops the last, and no caller can stop another's.
-  const previewRuns = new Map<string, AbortController>();
+  const previewRuns = new Map<
+    string,
+    { owner: OwnerKey; controller: AbortController }
+  >();
   const previewKey = (owner: OwnerKey, id: string) => `${owner}|${id}`;
+  // Those made and waiting to be fetched, a piece at a time.
+  const keptPreviews = new KeptPreviews(deps.previewKeptMs);
+  /** Stops the caller's preview `id`, and deletes it if it was made. */
+  const stopPreview = (owner: OwnerKey, id: string) => {
+    previewRuns.get(previewKey(owner, id))?.controller.abort();
+    keptPreviews.drop(owner, id);
+  };
+  const stopPreviews = (which: (owner: OwnerKey) => boolean) => {
+    for (const { owner, controller } of previewRuns.values()) {
+      if (which(owner)) controller.abort();
+    }
+    keptPreviews.dropWhere(which);
+  };
 
   registry.add({
     name: 'jobs.list',
@@ -473,12 +556,16 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     },
   });
   // A tool run on an editor's file without a job (see
-  // ToolQueue.preview), its file handed back as bytes and then deleted.
+  // ToolQueue.preview). A client that asks for it in `pieces` is told its
+  // size, and fetches its bytes with jobs.previewBytes, which has room for
+  // any preview; until then its file is kept for that client alone. One that
+  // doesn't ask, as older versions of the app don't, gets the bytes in the
+  // answer itself, where only a small preview fits.
   registry.add({
     name: 'jobs.makePreview',
     scope: 'files.tokens',
     params: previewParams,
-    run: async (ctx, request): Promise<ToolPreview> => {
+    run: async (ctx, request): Promise<ToolPreview | MadePreview> => {
       const file = deps.mediaFile(request.media);
       // The file chosen for each file option, by the token it was saved
       // with: its path comes from our own records, never from the caller.
@@ -490,9 +577,10 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
         }),
       );
       const key = previewKey(ctx.owner, request.id);
-      previewRuns.get(key)?.abort();
+      stopPreview(ctx.owner, request.id);
       const controller = new AbortController();
-      previewRuns.set(key, controller);
+      const underWay = { owner: ctx.owner, controller };
+      previewRuns.set(key, underWay);
       // The caller going away stops it too.
       const stop = () => controller.abort();
       ctx.signal.addEventListener('abort', stop);
@@ -507,7 +595,19 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
               deps.previewProgress(ctx.owner, { id: request.id, percent }),
           },
         );
+        let kept = false;
         try {
+          const { size } = await stat(made);
+          if (size > PREVIEW_MAX_BYTES) {
+            throw new Error('This preview is too large to show.');
+          }
+          if (request.pieces) {
+            // Stopped since it was made: nobody would fetch it.
+            if (controller.signal.aborted) throw new Error('Cancelled');
+            keptPreviews.keep(ctx.owner, request.id, made);
+            kept = true;
+            return { size, ...(note && { note }) };
+          }
           const bytes = await readFile(made);
           return {
             bytes: new Uint8Array(bytes),
@@ -515,11 +615,11 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
             ...(note && { note }),
           };
         } finally {
-          await rm(made, { force: true });
+          if (!kept) await rm(made, { force: true });
         }
       } finally {
         ctx.signal.removeEventListener('abort', stop);
-        if (previewRuns.get(key) === controller) previewRuns.delete(key);
+        if (previewRuns.get(key) === underWay) previewRuns.delete(key);
       }
     },
   });
@@ -528,27 +628,44 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     scope: 'files.tokens',
     params: byId,
     run: (ctx, { id }) => {
-      previewRuns.get(previewKey(ctx.owner, id))?.abort();
+      stopPreview(ctx.owner, id);
+    },
+  });
+  // A piece of a preview made with `pieces`, from `start`, sent as binary
+  // after its answer as a GIF's is. Asked piece after piece, in order: the
+  // file is deleted as its last piece is read, so it is fetched only once,
+  // and only by the client that made it.
+  registry.add({
+    name: 'jobs.previewBytes',
+    scope: 'files.tokens',
+    params: (raw: unknown) => ({ ...byId(raw), start: pieceStart(raw) ?? 0 }),
+    run: async (ctx, { id, start }): Promise<PieceAnswer> => {
+      if (!ctx.binary) throw new Error('This needs a binary answer.');
+      const file = keptPreviews.use(ctx.owner, id);
+      if (!file) throw new Error(PREVIEW_GONE);
+      let answer: PieceAnswer;
+      try {
+        answer = await sendPiece(ctx.binary, file, start);
+      } catch {
+        // It can't be read, so what is left of it is no use.
+        keptPreviews.drop(ctx.owner, id, file);
+        throw new Error(PREVIEW_GONE);
+      }
+      if (answer.start + answer.length === answer.size) {
+        keptPreviews.drop(ctx.owner, id, file);
+      }
+      return answer;
     },
   });
   // A finished GIF, for the app's GIF player, which draws its frames
   // itself: sent as binary after the answer, which says only its size.
-  // Asked from `start`, it is one piece of at most GIF_PIECE_BYTES, which
-  // fits in one binary frame over the socket, and the answer says the whole
+  // Asked from `start`, it is one piece of at most PIECE_BYTES, which fits
+  // in one binary frame over the socket, and the answer says the whole
   // file's size, so a client asks piece after piece until it has it all.
   registry.add({
     name: 'jobs.gifBytes',
     scope: 'jobs.own',
-    params: (raw: unknown) => {
-      const { start } = fields(raw);
-      if (
-        start !== undefined &&
-        (!Number.isSafeInteger(start) || (start as number) < 0)
-      ) {
-        throw new Error('Invalid request');
-      }
-      return { ...byId(raw), start: start as number | undefined };
-    },
+    params: (raw: unknown) => ({ ...byId(raw), start: pieceStart(raw) }),
     // One object, `binary` at its top, which is how a client reading the
     // API's description knows bytes follow: the whole file's size, and, for
     // a piece, where it starts and how long it is.
@@ -577,14 +694,14 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
         ctx.binary(bytes);
         return { binary: true as const, size: bytes.byteLength };
       }
-      const piece = await readPiece(file, start, GIF_PIECE_BYTES);
-      ctx.binary(piece.bytes);
-      return {
-        binary: true as const,
-        size: piece.size,
-        start,
-        length: piece.bytes.byteLength,
-      };
+      return sendPiece(ctx.binary, file, start);
     },
   });
+
+  return {
+    dropOwner: (owner) => stopPreviews((held) => held === owner),
+    forgetConnection: (connection) =>
+      stopPreviews((held) => onConnection(held, connection)),
+    stopAll: () => stopPreviews(() => true),
+  };
 }

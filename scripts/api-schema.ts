@@ -267,7 +267,10 @@ export const WIRE_PARAMS: Readonly<Record<string, string>> = {
     media: unknown;
     values?: unknown;
     attachments?: Record<string, string>;
+    pieces?: boolean;
   }`,
+  // The preview's first piece is what no start says.
+  'jobs.previewBytes': '{ id: string; start?: number }',
   // Every field but the name may be left out, and is filled in by the check.
   'grants.create': 'Partial<GrantDraft> & { name: string }',
   'grants.update': '{ id: string } & Partial<GrantDraft>',

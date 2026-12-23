@@ -1080,5 +1080,11 @@ export type ToolPreview = {
   note?: string;
 };
 
+/**
+ * What a preview made to be fetched in pieces is answered with: everything
+ * but its bytes, which the core sends as binary, a piece at a time.
+ */
+export type MadePreview = Omit<ToolPreview, 'bytes'>;
+
 /** How far a preview has got: 0–100, or null while it can't tell. */
 export type PreviewProgress = { id: string; percent: number | null };

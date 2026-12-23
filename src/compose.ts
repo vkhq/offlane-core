@@ -397,7 +397,8 @@ export interface Core {
    *  installs left unfinished, sweeps of old files. Once. */
   start(): void;
   /** Lets go of what every page on `connection` owned: PDFs, passwords,
-   *  which runs it started, recordings it was making (kept on disk). */
+   *  which runs it started, its tools' previews, recordings it was making
+   *  (kept on disk). */
   forgetConnection(connection: string): void;
   /** Lets go of what one page owned: its page went. */
   forgetOwner(owner: OwnerKey): void;
@@ -1196,7 +1197,8 @@ export function composeCore(options: ComposeOptions): Core {
   });
 
   /** Tools' previews (see ToolQueue.preview), each deleted once the page
-   *  has it; anything left from before is cleared at launch. */
+   *  has it, or once nobody will fetch it; anything left from before is
+   *  cleared at launch. */
   const previewDir = path.join(userData, 'previews');
   rmSync(previewDir, { recursive: true, force: true });
 
@@ -1339,7 +1341,7 @@ export function composeCore(options: ComposeOptions): Core {
     grantOf: (id) => grants.active(id),
     grantFiles,
   });
-  addJobMethods(registry, {
+  const jobMethods = addJobMethods(registry, {
     queue: tools,
     pageOpen: options.pageOpen,
     saveFile,
@@ -2562,6 +2564,7 @@ export function composeCore(options: ComposeOptions): Core {
       // So does an Activity Board it had open.
       launcher?.forgetActivity(connection);
       tools.releaseConnection(connection);
+      jobMethods.forgetConnection(connection);
       recordings.forgetConnection(connection);
       // A meeting it was recording ends, and is kept.
       meetings.forgetConnection(connection);
@@ -2571,6 +2574,7 @@ export function composeCore(options: ComposeOptions): Core {
     },
 
     forgetOwner(owner) {
+      jobMethods.dropOwner(owner);
       pdfMethods.dropOwner(owner);
       prepares.forgetOwner(owner);
     },
@@ -2675,6 +2679,8 @@ export function composeCore(options: ComposeOptions): Core {
     step('tools', () => {
       toolsStopped = tools.stopAll();
     });
+    // So are previews, and those nobody fetched are deleted.
+    step('previews', () => jobMethods.stopAll());
     // A file being made playable is no use once no one can play it.
     step('playing', () => prepares.stopAll());
     step('pauses', () => silenceReads.stopAll());

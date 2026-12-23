@@ -44,8 +44,16 @@ export const sleep = (ms: number) =>
  * - `finish` writes its whole file, then waits to be let go before it
  *   ends, so a test can stop the core at the moment it finishes.
  * - `gif` writes a GIF big enough to take a while to send.
+ * - `look` can be previewed too, and its preview is what `work.look` does.
  */
-export const CRASH_TOOLS = ['quick', 'half', 'pages', 'finish', 'gif'] as const;
+export const CRASH_TOOLS = [
+  'quick',
+  'half',
+  'pages',
+  'finish',
+  'gif',
+  'look',
+] as const;
 
 /** Bytes of the GIF `gif` makes: well over what a socket's buffers hold. */
 export const GIF_BYTES = 12 * 1024 * 1024;
@@ -56,6 +64,8 @@ export type Work = {
   onHalf?: (file: string) => void;
   /** How long `half` takes to end once cancelled. */
   stopMs: number;
+  /** Makes a preview of `look`. */
+  look: (context: HandlerContext<unknown>) => Promise<void>;
   /** Lets every `finish` run that is waiting end. */
   finish(): void;
   /** How many `finish` runs are waiting to be let go. */
@@ -66,6 +76,9 @@ function crashTools(): { tools: ToolModules; work: Work } {
   const finishing = new Set<() => void>();
   const work: Work = {
     stopMs: 0,
+    look: async (context) => {
+      await writeFile(context.outputPath('', 'png'), 'A picture.');
+    },
     finish: () => {
       for (const end of finishing) end();
     },
@@ -124,6 +137,7 @@ function crashTools(): { tools: ToolModules; work: Work } {
       bytes.write('GIF89a', 0, 'latin1');
       await writeFile(context.outputPath('', 'gif'), bytes);
     },
+    look: (context) => work.look(context),
   };
   const options: Options = {};
   const ids = [...CRASH_TOOLS];
@@ -131,6 +145,7 @@ function crashTools(): { tools: ToolModules; work: Work } {
     options,
     accepts: 'files',
     run: runs[id],
+    ...(id === 'look' && { previews: true }),
   });
   return {
     work,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -129,7 +130,10 @@ const gifTool: ToolHandler = {
 type World = ReturnType<typeof world>;
 
 /** A queue, its methods and the files a page could name. */
-function world({ file }: { file?: string } = {}) {
+function world({
+  file,
+  previewKeptMs,
+}: { file?: string; previewKeptMs?: number } = {}) {
   const out = freshDir('out');
   const queue = new ToolQueue({
     handlers: new Map([
@@ -181,7 +185,8 @@ function world({ file }: { file?: string } = {}) {
     grantOf: () => ({ tools: ['echo', 'gif'] }),
     exposureOf: () => ({ exposure: 'on' }),
   });
-  addJobMethods(registry, {
+  const previewDir = freshDir('previews');
+  const jobMethods = addJobMethods(registry, {
     queue,
     pageOpen: (owner) => open.has(owner),
     saveFile,
@@ -194,7 +199,8 @@ function world({ file }: { file?: string } = {}) {
     previewFile: async () => ({ thumbnail: null, duration: 1 }),
     sourceThumbnail: async () => null,
     previewProgress: () => {},
-    previewDir: freshDir('previews'),
+    previewDir,
+    ...(previewKeptMs !== undefined && { previewKeptMs }),
   });
   const recordings = new Recordings(freshDir('recordings'));
   addRecordingMethods(registry, { recordings, saveFile });
@@ -204,6 +210,9 @@ function world({ file }: { file?: string } = {}) {
   return {
     queue,
     registry,
+    jobMethods,
+    /** The files in the previews' folder now. */
+    previews: () => readdirSync(previewDir),
     input,
     tokens,
     noted,
@@ -655,6 +664,7 @@ describe('what a run may be given', () => {
       'jobs.subtitledVideo',
       'jobs.makePreview',
       'jobs.cancelPreview',
+      'jobs.previewBytes',
       'tools.renameInfo',
       'recordings.begin',
       'recordings.append',
@@ -827,6 +837,94 @@ describe('the app’s file methods', () => {
     const second = w.call(page(1), 'jobs.makePreview', request);
     result(await w.call(page(1), 'jobs.cancelPreview', { id }));
     assert.equal(refusal(await second).message, 'Cancelled');
+  });
+
+  const lookId = '33333333-3333-3333-3333-333333333333';
+  /** Makes a preview to be fetched, for `ctx`. */
+  const lookIn = async (w: World, ctx: CallContext) => {
+    w.tokens.set('t1', w.input);
+    assert.deepEqual(
+      result(
+        await w.call(ctx, 'jobs.makePreview', {
+          id: lookId,
+          toolId: 'echo',
+          media: { source: 'file', token: 't1' },
+          values: {},
+          pieces: true,
+        }),
+      ),
+      { size: 7 },
+    );
+    assert.equal(w.previews().length, 1);
+  };
+
+  test('a preview nobody fetches is deleted after its time', async () => {
+    const w = world({ previewKeptMs: 20 });
+    // Made without a check of the folder: it may be gone by then.
+    w.tokens.set('t1', w.input);
+    result(
+      await w.call(page(1), 'jobs.makePreview', {
+        id: lookId,
+        toolId: 'echo',
+        media: { source: 'file', token: 't1' },
+        values: {},
+        pieces: true,
+      }),
+    );
+    const end = Date.now() + 10_000;
+    while (w.previews().length > 0 && Date.now() < end) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.deepEqual(w.previews(), []);
+    assert.equal(
+      refusal(await w.call(page(1), 'jobs.previewBytes', { id: lookId }))
+        .message,
+      'This preview is no longer there. Make it again.',
+    );
+  });
+
+  test('a page’s previews go with it, and no other page’s do', async () => {
+    const w = world();
+    await lookIn(w, page(1));
+    w.jobMethods.dropOwner(localOwner(2));
+    assert.equal(w.previews().length, 1);
+    w.jobMethods.dropOwner(localOwner(1));
+    assert.deepEqual(w.previews(), []);
+  });
+
+  test('an odd place to start from, or way to ask, is refused', async () => {
+    const w = world();
+    await lookIn(w, page(1));
+    for (const start of [-1, 0.5, '0', null]) {
+      assert.equal(
+        refusal(
+          await w.call(page(1), 'jobs.previewBytes', { id: lookId, start }),
+        ).code,
+        errorCodes.badParams,
+      );
+    }
+    for (const pieces of [1, 'yes', null]) {
+      assert.equal(
+        refusal(
+          await w.call(page(1), 'jobs.makePreview', {
+            id: lookId,
+            toolId: 'echo',
+            media: { source: 'file', token: 't1' },
+            pieces,
+          }),
+        ).code,
+        errorCodes.badParams,
+      );
+    }
+    // Past the end there is nothing, and what is there still waits.
+    const ctx = page(1);
+    assert.deepEqual(
+      result(await w.call(ctx, 'jobs.previewBytes', { id: lookId, start: 9 })),
+      { binary: true, size: 7, start: 9, length: 0 },
+    );
+    assert.equal(w.previews().length, 1);
+    w.jobMethods.stopAll();
+    assert.deepEqual(w.previews(), []);
   });
 });
 
