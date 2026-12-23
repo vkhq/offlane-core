@@ -49,9 +49,9 @@ export const TIME_SLACK_MS = 2_000;
 
 /** How long after a run or download was asked for its files may date from,
  *  where they were never noted. A run's record doesn't say when it ended,
- *  and a download's may have changed since, as its folder moved: a file edited or replaced later can be
- *  just as large, as pictures and sound that aren't compressed are. What
- *  took longer is left. */
+ *  and a download's may have changed since, as its folder moved; and a file
+ *  edited or replaced later can be just as large, as pictures and sound that
+ *  aren't compressed are. What took longer is left. */
 export const OLD_RUN_MS = 10 * 60_000;
 
 export const savedPrintOf = (info: Stats): SavedPrint => {
