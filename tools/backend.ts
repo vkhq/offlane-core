@@ -957,6 +957,7 @@ export {
   runEngine,
 } from '../src/engines';
 export { HelperError } from '../src/helper/run';
+export { recognizeText } from '../src/engines/recognizeText';
 // Office files to PDF and back, and PDF/A copies, by the Documents
 // toolkit's converter: a handler names the work and the files, never the
 // program.

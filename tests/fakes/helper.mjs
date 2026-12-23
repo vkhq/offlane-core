@@ -34,6 +34,10 @@
 // FAKE_HELPER_FIRST_FRACTION is the progress that first request tells
 // before it waits (none known, by default), as recognize-text tells 0
 // before it reads its first picture.
+// FAKE_HELPER_NOT_READY, a JSON list of numbers, says which requests in
+// FAKE_HELPER_LOG, counted from 1, recognize-text fails as macOS's does when
+// its recognizer isn't ready: with its error on stderr, after telling the
+// progress in FAKE_HELPER_NOT_READY_FRACTION (default 0).
 // FAKE_HELPER_LOG names a file each request is
 // added to, as "<command> <request JSON>", so tests can see what was sent.
 // FAKE_HELPER_TRANSLATION_MISSING, a JSON list, names translation languages
@@ -259,6 +263,24 @@ function translationStatus(caps, from, to) {
     : 'installed';
 }
 
+/** Fails this request as a recognizer that isn't ready does, if it is one
+ *  that should; whether it did. */
+async function notReady() {
+  const fails = JSON.parse(process.env.FAKE_HELPER_NOT_READY ?? '[]');
+  if (fails.length === 0) return false;
+  const log = readFileSync(process.env.FAKE_HELPER_LOG, 'utf8');
+  if (!fails.includes(log.trim().split('\n').length)) return false;
+  const fraction = Number(process.env.FAKE_HELPER_NOT_READY_FRACTION ?? 0);
+  say({ type: 'progress', fraction });
+  process.stderr.write(
+    'recognize-text: e5rtError("e5rt_execution_stream_operation_create_precompiled_compute_operation_with_options call failed", 13)\n',
+  );
+  // The real one tries again itself between its error and its answer.
+  await sleep(200);
+  fail('failed', "macOS couldn't read the text in this picture. Try again.");
+  return true;
+}
+
 async function answer(request) {
   const caps = capabilities();
   switch (command) {
@@ -266,6 +288,7 @@ async function answer(request) {
       return say({ type: 'result', value: caps });
 
     case 'recognize-text': {
+      if (await notReady()) return;
       const pages = [];
       for (const image of request.images) {
         if (!existsSync(image)) {

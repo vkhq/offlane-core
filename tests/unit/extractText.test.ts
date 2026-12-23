@@ -622,6 +622,19 @@ describe('Extract Text, run on the fake helper', () => {
     assert.equal(job.error, 'Receipt.png can’t be read as a picture.');
   });
 
+  test('a recognizer that wasn’t ready is tried once more by itself', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const { job, outputs, sent } = await extract(
+      picture,
+      {},
+      { FAKE_HELPER_NOT_READY: '[1]' },
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(readFileSync(outputs[0], 'utf8'), 'Offlane\non this Mac\n');
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1], sent[0]);
+  });
+
   test('a name the helper can’t be sent is read through a plain link', async () => {
     const odd = path.join(root, 'line\nbreak.png');
     writeFileSync(odd, 'a picture');

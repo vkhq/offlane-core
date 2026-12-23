@@ -449,10 +449,13 @@ describe('Extract Text, run on a PDF', () => {
     env: Record<string, string> = {},
     {
       cancelOnJob = false,
+      cancelOnStep = false,
       helper: helperDeps = {},
       recognizedBefore = false,
     }: {
       cancelOnJob?: boolean;
+      /** Cancelled as soon as its card says what it waits for. */
+      cancelOnStep?: boolean;
       helper?: Partial<HelperDeps>;
       /** The engine has recognized text once already, as on a later run. */
       recognizedBefore?: boolean;
@@ -505,6 +508,8 @@ describe('Extract Text, run on a PDF', () => {
     let slow = false;
     // The steps it was said to be at, while it ran, in order.
     const steps: string[] = [];
+    // How far it was said to be, while it ran, in order.
+    const progress: number[] = [];
     setPdfJobs({
       run: (job, jobOptions) => {
         jobs.push(job);
@@ -524,6 +529,13 @@ describe('Extract Text, run on a PDF', () => {
           const now = queue.list().find((one) => one.id === job.id)!;
           if (now.status === 'running' && now.slow) slow = true;
           if (now.step && steps.at(-1) !== now.step) steps.push(now.step);
+          if (now.status === 'running' && now.progress !== null) {
+            progress.push(now.progress);
+          }
+          if (cancelOnStep && now.step && now.status === 'running') {
+            // Not while the queue is still telling of the step.
+            setImmediate(() => queue.cancel(job.id));
+          }
           if (now.status !== 'queued' && now.status !== 'running') {
             queue.off('job-updated', check);
             resolve(now);
@@ -550,6 +562,7 @@ describe('Extract Text, run on a PDF', () => {
         sent,
         slow,
         steps,
+        progress,
       };
     } finally {
       helper.stop();
@@ -862,7 +875,7 @@ describe('Extract Text, run on a PDF', () => {
     const { input, save, log } = setup(
       await made.scan(1, made.sizes.poster, 72),
     );
-    const { job } = await extract(
+    const { job, sent } = await extract(
       input,
       save,
       log,
@@ -870,6 +883,8 @@ describe('Extract Text, run on a PDF', () => {
       { FAKE_HELPER: 'crash' },
     );
     assert.equal(job.status, 'failed');
+    // Nothing said the recognizer wasn't ready: it isn't tried again.
+    assert.equal(sent.length, 1);
     assert.equal(
       job.error,
       'The text in Scan.pdf couldn’t be read. Try again.',
@@ -883,6 +898,114 @@ describe('Extract Text, run on a PDF', () => {
     assert.match(said, /Pictures: \d{4}×\d{4}\./);
     // Nothing of it reaches the person.
     assert.doesNotMatch(job.error ?? '', /helper|broke/);
+  });
+
+  /** The lines Extract Text logged. */
+  const logged = (calls: readonly { arguments: unknown[] }[]) =>
+    calls
+      .map((call) => call.arguments.join(' '))
+      .filter((line) => line.startsWith('[extract-text]'));
+
+  /** Whether each of `told` is at least the one before it. */
+  const onlyForward = (told: readonly number[]) =>
+    told.every((one, at) => at === 0 || one >= told[at - 1]);
+
+  test('a recognizer that wasn’t ready is tried once more by itself', async (t) => {
+    const warned = t.mock.method(console, 'warn', () => {});
+    const { input, save, log } = setup(await made.scan(2));
+    const { job, outputs, sent, steps, progress } = await extract(
+      input,
+      save,
+      log,
+      {},
+      {
+        FAKE_HELPER_NOT_READY: '[1]',
+        // It fails having told of a page read, which the second try starts
+        // over from.
+        FAKE_HELPER_NOT_READY_FRACTION: '0.5',
+      },
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(
+      readFileSync(outputs[0], 'utf8'),
+      'Offlane\non this Mac\n\nOfflane\non this Mac\n',
+    );
+    // The same pictures, still there for the second try and gone after it.
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1], sent[0]);
+    assert.deepEqual(leftBehind(sent), []);
+    assert.deepEqual(steps, [GETTING_READY_FIRST]);
+    assert.equal(job.step, undefined);
+    assert.ok(onlyForward(progress), progress.join(', '));
+    const lines = logged(warned.mock.calls);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /e5rtError/);
+    assert.match(lines[0], /It is tried once more\.$/);
+  });
+
+  test('one that fails twice fails the run, in the same words as ever', async (t) => {
+    const warned = t.mock.method(console, 'warn', () => {});
+    const { input, save, log } = setup(await made.scan(1));
+    const { job, outputs, sent } = await extract(
+      input,
+      save,
+      log,
+      {},
+      { FAKE_HELPER_NOT_READY: '[1, 2]' },
+    );
+    assert.equal(job.status, 'failed');
+    assert.equal(
+      job.error,
+      'The text in Scan.pdf couldn’t be read. Try again.',
+    );
+    assert.deepEqual(outputs, []);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(leftBehind(sent), []);
+    const lines = logged(warned.mock.calls);
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /tried once more/);
+    assert.doesNotMatch(lines[1], /tried once more/);
+  });
+
+  test('one that fails on later pages reads only those again', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const { input, save, log } = setup(await made.scan(10));
+    const { job, jobs, sent, steps, progress } = await extract(
+      input,
+      save,
+      log,
+      {},
+      { FAKE_HELPER_NOT_READY: '[2]' },
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(job.note, 'Recognized the text on 10 pages.');
+    assert.equal(jobs.length, 2);
+    assert.deepEqual(
+      sent.map((images) => images.length),
+      [8, 2, 2],
+    );
+    assert.deepEqual(sent[2], sent[1]);
+    // The engine has read pages already, so this isn't its first wait.
+    assert.equal(steps.at(-1), GETTING_READY);
+    assert.ok(onlyForward(progress), progress.join(', '));
+    assert.deepEqual(leftBehind(sent), []);
+  });
+
+  test('cancelled before the second try, it leaves nothing', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const { input, save, log } = setup(await made.scan(1));
+    const { job, outputs, sent } = await extract(
+      input,
+      save,
+      log,
+      {},
+      { FAKE_HELPER_NOT_READY: '[1]' },
+      { cancelOnStep: true },
+    );
+    assert.equal(job.status, 'cancelled');
+    assert.deepEqual(outputs, []);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(readdirSync(save), []);
   });
 
   test('a locked PDF needs its password, given by a ticket', async () => {

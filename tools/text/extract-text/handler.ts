@@ -39,7 +39,7 @@ import {
   pdfJobs,
   pdfPassword,
   pdfText,
-  runEngine,
+  recognizeText,
 } from '../../backend';
 import type { OptionValues } from '../../options';
 import { options } from './options';
@@ -201,12 +201,13 @@ const SIZES_LOGGED = 8;
  * Logs why recognition of `images` failed: the engine's own words, which
  * the person is never shown, what it wrote as it failed, and the size of
  * each picture, so a failure that comes from what was given can be told
- * from one that comes from the Mac.
+ * from one that comes from the Mac. `again` says that it is tried once more.
  */
 async function logFailure(
   error: HelperError,
   images: readonly string[],
   engine: string,
+  again = false,
 ): Promise<void> {
   const sizes = await Promise.all(images.slice(0, SIZES_LOGGED).map(sizeOf));
   const said = sizes
@@ -218,33 +219,53 @@ async function logFailure(
     `[extract-text] Recognition on ${engine || 'the default engine'} failed (${error.code}): ${error.message}`,
     `Pictures: ${said}${more}.`,
     stderr ? `It said: ${stderr}` : 'It said nothing more.',
+    ...(again ? ['It is tried once more.'] : []),
   );
 }
 
 /**
  * The lines recognition finds in each of `images`, in their order, on the
- * engine chosen. A failure is said in words for the person by `problem`,
- * never the helper's own, which are logged.
+ * engine chosen. A recognizer that wasn't ready is tried once more, with
+ * the card saying meanwhile that it is getting ready, and without
+ * `onProgress` hearing of less than it already has. A failure is said in
+ * words for the person by `problem`, never the helper's own, which are
+ * logged.
  */
 async function recognize(
   images: string[],
   values: Values,
   signal: AbortSignal,
+  ready: ReadyWords,
   onProgress: (fraction: number | null) => void,
   problem: (code: HelperErrorCode) => string,
 ): Promise<RecognizedLine[][]> {
+  let again = false;
+  let furthest = 0;
   try {
-    const { pages } = await runEngine(
-      'text',
+    const { pages } = await recognizeText(
       values.engine,
       {
-        command: 'recognize-text',
-        input: {
-          images,
-          languages: values.language ? [values.language] : 'auto',
+        images,
+        languages: values.language ? [values.language] : 'auto',
+      },
+      {
+        signal,
+        onProgress: (fraction) => {
+          // The helper tells 0 before it reads its first picture, and only
+          // then gets ready: progress has moved once past it.
+          if (fraction !== null && fraction > 0) ready.stop();
+          // The second try starts over: what the first already told, or
+          // not knowing, would take the bar back.
+          if (again && (fraction === null || fraction <= furthest)) return;
+          furthest = Math.max(furthest, fraction ?? 0);
+          onProgress(fraction);
         },
       },
-      { signal, onProgress },
+      async (error) => {
+        again = true;
+        ready.say();
+        await logFailure(error, images, values.engine, true).catch(() => {});
+      },
     );
     return pages.map((page) => page.lines);
   } catch (error) {
@@ -279,16 +300,24 @@ export const GETTING_READY_FIRST = `${GETTING_READY} This takes longer the first
  *  it, so the words don't flash past. */
 export const GETTING_READY_MS = 1000;
 
+type ReadyWords = {
+  /** Says the words now: recognition has said it wasn't ready. */
+  say: () => void;
+  /** Takes the words away again: once progress moves, or recognition has
+   *  ended either way. */
+  stop: () => void;
+};
+
 /**
  * Says on the run's card that recognition is getting ready, if its
  * progress hasn't moved past 0 within GETTING_READY_MS, and that it takes
  * longer the first time while the engine chosen hasn't recognized text
- * yet. `stop` takes the words away again: once progress moves, or
- * recognition has ended either way.
+ * yet.
  */
-function readyWords(context: Context): () => void {
+function readyWords(context: Context): ReadyWords {
   let said = false;
-  const timer = setTimeout(() => {
+  const say = () => {
+    clearTimeout(timer);
     said = true;
     // Asked as the words are said: another run may have got the engine
     // ready since this one began.
@@ -298,13 +327,17 @@ function readyWords(context: Context): () => void {
       'recognize-text',
     );
     context.step?.(before ? GETTING_READY : GETTING_READY_FIRST);
-  }, GETTING_READY_MS);
+  };
+  const timer = setTimeout(say, GETTING_READY_MS);
   timer.unref?.();
-  return () => {
-    clearTimeout(timer);
-    if (!said) return;
-    said = false;
-    context.step?.(null);
+  return {
+    say,
+    stop: () => {
+      clearTimeout(timer);
+      if (!said) return;
+      said = false;
+      context.step?.(null);
+    },
   };
 }
 
@@ -373,12 +406,9 @@ async function recognizePages(
             drawn.map((one) => one.file),
             values,
             signal,
+            ready,
             (fraction) => {
-              if (fraction === null) return;
-              // The helper tells 0 before it reads its first picture, and
-              // only then gets ready: progress has moved once past it.
-              if (fraction > 0) ready();
-              step(0.5 + fraction / 2);
+              if (fraction !== null) step(0.5 + fraction / 2);
             },
             (code) => pdfRecognitionProblem(code, name),
           );
@@ -393,7 +423,7 @@ async function recognizePages(
           }
         }
       } finally {
-        ready();
+        ready.stop();
         // Read, or not wanted: either way, gone before the next pages.
         await Promise.all(
           drawn.map((one) => rm(one.file, { force: true })),
@@ -650,16 +680,14 @@ export default defineHandler({
           picture.paths,
           values,
           context.signal,
-          (fraction) => {
-            // As for a PDF's pages: 0 is told before it gets ready.
-            if (fraction !== null && fraction > 0) ready();
-            context.progress(fraction === null ? null : fraction * 95);
-          },
+          ready,
+          (fraction) =>
+            context.progress(fraction === null ? null : fraction * 95),
           (code) => recognitionProblem(code, name),
         );
         text = context.signal.aborted ? null : layoutText(lines ?? [], layout);
       } finally {
-        ready();
+        ready.stop();
         await picture.done();
         await readable.done();
       }
