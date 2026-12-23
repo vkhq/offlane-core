@@ -247,6 +247,34 @@ describe('when the helper says no or goes wrong', () => {
     assert.match(error.stderr, /something broke/);
   });
 
+  test('why a helper failed is kept, though read with its answer', async () => {
+    // Progress goes to stdout first, as the real one's does, so stdout is
+    // the first of the two to be read; then the reason goes to stderr just
+    // before the answer. It stays alive, so its end can't be what has the
+    // reason read.
+    const failing = [
+      "const { writeSync } = require('node:fs');",
+      `writeSync(1, '${JSON.stringify({ type: 'progress', fraction: 0 })}\\n');`,
+      "writeSync(2, 'the reason\\n');",
+      `writeSync(1, '${JSON.stringify({ type: 'error', code: 'failed', message: 'No.' })}\\n');`,
+      'setTimeout(() => {}, 60_000);',
+    ].join('\n');
+    const { runner } = fakeRunner(
+      {},
+      { program: () => ({ file: process.execPath, args: ['-e', failing] }) },
+    );
+    for (let i = 0; i < 5; i++) {
+      const run = failure(runner.run('count-tokens', { text: 'x' }));
+      // Kept busy until both are there to be read at once.
+      await sleep(5);
+      const free = Date.now() + 500;
+      while (Date.now() < free);
+      const error = await run;
+      assert.equal(error.message, 'No.');
+      assert.match(error.stderr, /the reason/);
+    }
+  });
+
   test('a hang is stopped when its time is up', async () => {
     const { runner } = fakeRunner({ FAKE_HELPER: 'hang' }, { timeoutMs: 400 });
     const started = Date.now();

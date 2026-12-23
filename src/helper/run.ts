@@ -127,6 +127,9 @@ type Task = {
   release: () => void;
   child: ChildProcess | null;
   settled: boolean;
+  /** The failure the helper answered with, while the rest of what it wrote
+   *  to stderr is read. */
+  failure: HelperError | null;
   timer: ReturnType<typeof setTimeout> | null;
   stderr: string;
 };
@@ -244,6 +247,7 @@ export class HelperRunner {
         release: () => signal?.removeEventListener('abort', cancel),
         child: null,
         settled: false,
+        failure: null,
         timer: null,
         stderr: '',
       };
@@ -323,7 +327,8 @@ export class HelperRunner {
 
     const lines = lineReader(
       (line) => this.heard(task, line),
-      () => this.finish(task, new HelperError('failed', tooMuch)),
+      () =>
+        this.finish(task, task.failure ?? new HelperError('failed', tooMuch)),
     );
     child.stdout?.on('data', (chunk: Buffer) => lines.push(chunk));
     child.stderr?.on('data', (chunk: Buffer) => {
@@ -333,7 +338,7 @@ export class HelperRunner {
     // result written just before the helper ended is never lost.
     child.once('close', () => {
       lines.end();
-      this.finish(task, new HelperError('failed', crashed));
+      this.finish(task, task.failure ?? new HelperError('failed', crashed));
       this.leave(task);
     });
 
@@ -360,7 +365,7 @@ export class HelperRunner {
 
   /** One line from the helper. */
   private heard(task: Task, text: string) {
-    if (task.settled) return;
+    if (task.settled || task.failure) return;
     const line = parseHelperLine(task.command, task.request, text);
     if (!line) return this.finish(task, new HelperError('failed', confused));
     switch (line.type) {
@@ -378,8 +383,19 @@ export class HelperRunner {
         this.answered.add(task.command);
         return this.finish(task, line.value as HelperResults[HelperCommand]);
       case 'error':
-        return this.finish(task, new HelperError(line.code, line.message));
+        return this.fail(task, new HelperError(line.code, line.message));
     }
+  }
+
+  /** Ends a request with the failure its helper answered with, once what
+   *  the helper wrote to stderr before it has been read: that says why, and
+   *  comes through another pipe, which may be read after the answer. It is
+   *  there by the time the answer is, so one more look at the pipes is
+   *  enough: the first turn may end the look under way, the second comes
+   *  after a whole one. */
+  private fail(task: Task, error: HelperError) {
+    task.failure = error;
+    setImmediate(() => setImmediate(() => this.finish(task, error)));
   }
 
   /** A request's end: answered, and its helper told to stop. The place is
