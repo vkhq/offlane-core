@@ -405,6 +405,35 @@ describe('stopping meanwhile', () => {
     await manager.shutdown();
   });
 
+  test('one cancelled as its move fails is cancelled, not failed', async () => {
+    const workDir = folder();
+    let id = '';
+    const manager = managerAt({
+      out: folder(),
+      workDir,
+      move: () => {
+        manager.cancel(id);
+        return failing('ENOSPC')();
+      },
+    });
+    const done = download(manager);
+    id = manager.list()[0].id;
+    assert.equal((await done).status, 'canceled');
+    assert.deepEqual(readdirSync(path.join(workDir, 'jobs')), []);
+    await manager.shutdown();
+  });
+
+  test('a recording paused right after it was stopped is still kept', async () => {
+    const out = folder();
+    const manager = managerAt({ out, live: true });
+    const id = await record(manager);
+    manager.cancel(id);
+    manager.pause(id);
+    const job = await jobWhen(manager, id, ended);
+    assert.equal(job.outputPath, path.join(out, NAME));
+    await manager.shutdown();
+  });
+
   test('a recording stopped right before a quit is kept', async () => {
     const out = folder();
     const manager = managerAt({ out, live: true });

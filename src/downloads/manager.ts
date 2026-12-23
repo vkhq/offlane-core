@@ -427,15 +427,17 @@ export class DownloadManager extends EventEmitter<{
     }
     if (job.status === 'completed' || job.status === 'canceled') return;
     // Stopped already, and waiting to be put in the save folder.
-    if (job.status === 'queued' && this.stopped.has(id)) return;
+    if (job.status !== 'failed' && this.stopped.has(id)) return;
     void this.cleanupTemp(id).then(() => this.setStatus(job, 'canceled'));
   }
 
   pause(id: string): void {
     const job = this.jobs.get(id);
-    if (!job) return;
+    // A stopped recording only has to be moved: there is nothing to pause.
+    if (!job || this.stopped.has(id)) return;
     const running = this.running.get(id);
     if (running) {
+      if (running.reason === 'cancel') return;
       running.reason = 'pause';
       running.controller.abort();
     } else if (job.status === 'queued') {
@@ -784,7 +786,12 @@ export class DownloadManager extends EventEmitter<{
           outputPath = saved.file;
           this.prints.set(job.id, saved.print);
         } catch (error) {
-          // Kept in the job's folder, for when it is tried again.
+          if (running.reason === 'cancel' && !job.isLive) {
+            return this.afterStop(job, 'cancel');
+          }
+          // Kept in the job's folder, for when it is tried again. A live
+          // recording can't be made again, so that only moves it.
+          if (job.isLive) this.stopped.add(job.id);
           return this.fail(job, saveError(error));
         }
       } else {
