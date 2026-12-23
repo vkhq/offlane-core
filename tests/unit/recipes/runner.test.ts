@@ -670,6 +670,92 @@ describe('stopping it', () => {
     assert.deepEqual(trashed, []);
   });
 
+  test('a result saved under the name of a file a run was run on, gone since, is undone', async () => {
+    const { runner, run, given, save, inbox, trashed } = setup({
+      look: onDisk,
+    });
+    const [file] = given('a.pdf');
+    const result = path.join(save, 'a-compress-pdf.pdf');
+    writeFileSync(result, 'there before');
+    await run(recipe([step('compress-pdf')]), [result]);
+    // Moved away as the Trash takes a file: it is still a file, elsewhere.
+    renameSync(result, path.join(inbox, 'binned.pdf'));
+    const second = await run(recipe([step('compress-pdf')]), [file]);
+    assert.deepEqual(second.results, [result]);
+    assert.deepEqual(await runner.undo(second.id), { moved: 1, left: 0 });
+    assert.deepEqual(trashed, [result]);
+  });
+
+  test('never a result another run was run on that is still there, unchanged', async () => {
+    const { runner, run, given, trashed } = setup({ look: onDisk });
+    const first = await run(recipe([step('compress-pdf')]), given('a.pdf'));
+    await run(recipe([step('compress-pdf')]), first.results);
+    assert.deepEqual(await runner.undo(first.id), {
+      moved: 0,
+      left: 1,
+      theirs: 1,
+    });
+    assert.deepEqual(trashed, []);
+  });
+
+  test('nor one replaced while a run on it waited its turn, during it or after', async () => {
+    const { runner, run, fake, given, save, inbox, trashed } = setup({
+      look: onDisk,
+    });
+    const [file] = given('a.pdf');
+    const result = path.join(save, 'a-compress-pdf.pdf');
+    writeFileSync(result, 'there before');
+    const queue = fake.queue;
+    // The run on it waits, as another is under way.
+    const start = queue.run;
+    let begin = () => {};
+    queue.run = (toolId, request) => {
+      queue.run = start;
+      const [job] = start(toolId, request);
+      fake.jobs.set(job.id, { ...fake.jobs.get(job.id)!, status: 'running' });
+      begin = fake.release;
+      return [job];
+    };
+    const waiting = runner.start(recipe([step('compress-pdf')]), {
+      paths: [result],
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    renameSync(result, path.join(inbox, 'binned.pdf'));
+    const made = await run(recipe([step('compress-pdf')]), [file]);
+    assert.deepEqual(made.results, [result]);
+    const left = { moved: 0, left: 1, theirs: 1 };
+    assert.equal(runner.get(waiting)?.state, 'running');
+    assert.deepEqual(await runner.undo(made.id), left);
+    begin();
+    await runner.ended(waiting);
+    assert.deepEqual(await runner.undo(made.id), left);
+    assert.deepEqual(trashed, []);
+  });
+
+  test('nor one by its path alone, where that run’s file couldn’t be looked at', async () => {
+    let blind = true;
+    const { runner, run, given, save, inbox, trashed } = setup({
+      look: async (file) => {
+        if (blind) throw new Error('not now');
+        return onDisk(file);
+      },
+    });
+    const [file] = given('a.pdf');
+    const result = path.join(save, 'a-compress-pdf.pdf');
+    writeFileSync(result, 'there before');
+    await run(recipe([step('compress-pdf')]), [result]);
+    blind = false;
+    renameSync(result, path.join(inbox, 'binned.pdf'));
+    const second = await run(recipe([step('compress-pdf')]), [file]);
+    assert.deepEqual(second.results, [result]);
+    assert.deepEqual(await runner.undo(second.id), {
+      moved: 0,
+      left: 1,
+      theirs: 1,
+    });
+    assert.deepEqual(trashed, []);
+  });
+
   test('one progress across every step and file', async () => {
     const { runner, given, fake } = setup();
     const seen: number[] = [];

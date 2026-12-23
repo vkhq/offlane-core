@@ -33,6 +33,8 @@ import { RECIPE_KEPT_OUT } from '../../shared/folder/keptOut';
 import {
   claimedByOthers,
   type Fingerprint,
+  originalsOf,
+  takenBy,
   undoPlan,
 } from '../../shared/launcher/undo';
 import { checkRecipe, type RecipeTools } from '../../shared/recipes/check';
@@ -193,6 +195,13 @@ interface Run {
   endedAt?: number;
   /** Each result as it was once saved: what Undo checks. */
   made: Map<string, Fingerprint | null>;
+  /** Each file it was run on as it was when the run ended, or as it
+   *  started for one gone by then, for another run's Undo to tell it from
+   *  a file made since under its name; null for one that couldn't be
+   *  looked at. */
+  inputs: Map<string, Fingerprint | null>;
+  /** Settled once those have been looked at. */
+  looked: Promise<void>;
   undone: boolean;
   /** Settled once the run has ended and cleaned up after itself. */
   done: Promise<void>;
@@ -306,6 +315,9 @@ export class RecipeRunner extends EventEmitter<{
     const done = new Promise<void>((resolve) => {
       settle = resolve;
     });
+    const inputs = new Map<string, Fingerprint | null>(
+      paths.map((file) => [file, null]),
+    );
     const run: Run = {
       id,
       ...(start.recipeId && { recipeId: start.recipeId }),
@@ -336,6 +348,8 @@ export class RecipeRunner extends EventEmitter<{
       finishing: false,
       startedAt: this.now(),
       made: new Map(),
+      inputs,
+      looked: this.lookAt(inputs),
       undone: false,
       done,
       settle,
@@ -349,6 +363,19 @@ export class RecipeRunner extends EventEmitter<{
     }
     this.changed(run);
     return id;
+  }
+
+  /** Notes what each of a run's files is now, for Undo, keeping what was
+   *  noted before of one that is gone. */
+  private async lookAt(inputs: Map<string, Fingerprint | null>): Promise<void> {
+    const { look } = this.deps;
+    if (!look) return;
+    await Promise.all(
+      [...inputs.keys()].map(async (file) => {
+        const found = await look(file).catch(() => null);
+        inputs.set(file, found ?? inputs.get(file) ?? null);
+      }),
+    );
   }
 
   /** Throws where a recipe's own folder can't be saved in now: a run of
@@ -608,6 +635,9 @@ export class RecipeRunner extends EventEmitter<{
       await rm(run.dir, { recursive: true, force: true }).catch((error) =>
         console.error('[recipes] A run’s folder couldn’t be deleted:', error),
       );
+      // A step may have waited long for its turn, and its file been
+      // replaced meanwhile: what the run took is what is there as it ends.
+      run.looked = run.looked.then(() => this.lookAt(run.inputs));
       run.endedAt = this.now();
       run.state = run.cancelled
         ? 'cancelled'
@@ -784,6 +814,9 @@ export class RecipeRunner extends EventEmitter<{
       return { moved: 0, left: 0 };
     }
     run.undone = true;
+    // Every run's look at what it was run on is in before their claims
+    // are weighed.
+    await Promise.all(this.runs.map(({ looked }) => looked));
     const now = new Map(
       await Promise.all(
         run.results.map(
@@ -791,22 +824,27 @@ export class RecipeRunner extends EventEmitter<{
         ),
       ),
     );
+    const rest = this.runs.filter((one) => one !== run);
     const plan = undoPlan({
       made: run.results,
       recorded: run.made,
       now,
-      originals: new Set(
-        this.runs.flatMap(({ chains }) =>
-          chains.flatMap(({ originals }) => originals),
-        ),
-      ),
       // Another run claims a result only while it is still as that run
-      // saved it: one whose result has gone or been replaced since doesn't
-      // hold back a later run saved under the same names.
+      // took or saved it: one whose file or result has gone or been
+      // replaced since doesn't hold back a later run saved under the same
+      // names.
+      originals: originalsOf({
+        made: run.results,
+        now,
+        own: run.inputs.keys(),
+        others: rest.map(({ inputs, endedAt }) =>
+          takenBy(inputs, endedAt !== undefined),
+        ),
+      }),
       others: claimedByOthers({
         made: run.results,
         now,
-        others: this.runs.filter((one) => one !== run).map(({ made }) => made),
+        others: rest.map(({ made }) => made),
       }),
     });
     let moved = 0;
