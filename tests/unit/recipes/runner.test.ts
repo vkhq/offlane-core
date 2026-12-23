@@ -732,6 +732,50 @@ describe('stopping it', () => {
     assert.deepEqual(trashed, []);
   });
 
+  test('nor one a run took that ends while Undo looks', async () => {
+    let looking = async (_file: string) => {};
+    const { runner, run, fake, given, save, inbox, trashed } = setup({
+      look: async (file) => {
+        const found = await onDisk(file);
+        await looking(file);
+        return found;
+      },
+    });
+    const [file] = given('a.pdf');
+    const result = path.join(save, 'a-compress-pdf.pdf');
+    writeFileSync(result, 'there before');
+    fake.state.hold = true;
+    const waiting = runner.start(recipe([step('compress-pdf')]), {
+      paths: [result],
+    });
+    // Its job is under way, and held there.
+    for (let n = 0; n < 3; n += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    fake.state.hold = false;
+    renameSync(result, path.join(inbox, 'binned.pdf'));
+    const made = await run(recipe([step('compress-pdf')]), [file]);
+    assert.deepEqual(made.results, [result]);
+    // It ends as Undo looks at what the later run saved, and its own last
+    // look comes back only after Undo is done.
+    let undone = () => {};
+    const after = new Promise<void>((resolve) => {
+      undone = resolve;
+    });
+    looking = async () => {
+      looking = async (asked) => {
+        if (asked === result) await after;
+      };
+      fake.release();
+      await runner.ended(waiting);
+    };
+    const said = await runner.undo(made.id);
+    undone();
+    assert.equal(runner.get(waiting)?.state, 'done');
+    assert.deepEqual(said, { moved: 0, left: 1, theirs: 1 });
+    assert.deepEqual(trashed, []);
+  });
+
   test('nor one by its path alone, where that run’s file couldn’t be looked at', async () => {
     let blind = true;
     const { runner, run, given, save, inbox, trashed } = setup({

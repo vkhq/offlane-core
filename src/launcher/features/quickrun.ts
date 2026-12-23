@@ -1128,6 +1128,9 @@ export class QuickRuns {
       return { said: undoNote(0, 0), moved: 0, left: 0, theirs: 0 };
     }
     batch.undone = true;
+    // One that ends from here on isn't waited for, so it is weighed as one
+    // still under way: its last look may not be in.
+    const ended = new Set(this.batches.filter((one) => one.ended));
     // Every run's look at what it was run on and at what it made, this
     // one's and the others', is in before their claims are weighed.
     await Promise.all(this.batches.flatMap(({ looking }) => looking));
@@ -1146,7 +1149,7 @@ export class QuickRuns {
       made: batch.outputs,
       now,
       own: batch.paths,
-      others: rest.map(({ inputs, ended }) => takenBy(inputs, ended)),
+      others: rest.map((one) => takenBy(one.inputs, ended.has(one))),
     });
     const others = claimedByOthers({
       made: batch.outputs,

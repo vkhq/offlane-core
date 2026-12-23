@@ -490,6 +490,42 @@ describe('Undo', () => {
     assert.deepEqual(trashed, []);
   });
 
+  test('nor one a run took that ends while Undo looks', async () => {
+    const files = new Map([['/out/a-muted.mov', print({ ino: 50 })]]);
+    const trashed: string[] = [];
+    let looking = () => {};
+    let ticks = 1;
+    const { quick, end } = runs({
+      // What is there as it is asked, answered a moment later.
+      look: async (file) => {
+        const found = files.get(file) ?? null;
+        const wait = ticks;
+        looking();
+        for (let n = 0; n < wait; n += 1) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        return found;
+      },
+      trash: async (file) => void trashed.push(file),
+    });
+    quick.start({ toolId: 'mute-video', paths: ['/out/a-muted.mov'] });
+    files.set('/out/a-muted.mov', print({ ino: 51 }));
+    quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    end('1', { status: 'done' });
+    for (let n = 0; n < 3; n += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    // The first run ends as Undo looks at what the second made, and its
+    // own last look comes back after Undo's.
+    looking = () => {
+      looking = () => {};
+      ticks = 10;
+      end('0', { status: 'done' });
+    };
+    await quick.undoLatest();
+    assert.deepEqual(trashed, []);
+  });
+
   test('and is left where that run’s file couldn’t be looked at', async () => {
     const { quick, trashed, run } = undoable();
     // Nothing is there to look at as this run starts.

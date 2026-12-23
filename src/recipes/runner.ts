@@ -814,6 +814,11 @@ export class RecipeRunner extends EventEmitter<{
       return { moved: 0, left: 0 };
     }
     run.undone = true;
+    // One that ends from here on isn't waited for, so it is weighed as one
+    // still under way: its last look may not be in.
+    const ended = new Set(
+      this.runs.filter(({ endedAt }) => endedAt !== undefined),
+    );
     // Every run's look at what it was run on is in before their claims
     // are weighed.
     await Promise.all(this.runs.map(({ looked }) => looked));
@@ -837,9 +842,7 @@ export class RecipeRunner extends EventEmitter<{
         made: run.results,
         now,
         own: run.inputs.keys(),
-        others: rest.map(({ inputs, endedAt }) =>
-          takenBy(inputs, endedAt !== undefined),
-        ),
+        others: rest.map((one) => takenBy(one.inputs, ended.has(one))),
       }),
       others: claimedByOthers({
         made: run.results,
