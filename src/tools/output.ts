@@ -92,14 +92,17 @@ async function giveNewFileMode(file: string): Promise<void> {
 
 /**
  * Moves `from` to `to` only if nothing is at `to`: a hard link (instant, and
- * refused if `to` exists), or, where the disk has none, a copy that is also
- * refused if `to` exists. Throws EEXIST if something is there. It is given
- * the permissions a new file gets first, so every result has the same.
+ * refused if `to` exists), or, where the disk has none or `to` is on
+ * another, a copy that is also refused if `to` exists. Throws EEXIST if
+ * something is there. `linked` makes the link: one that fails in tests.
  */
-export async function placeFile(from: string, to: string) {
-  await giveNewFileMode(from);
+export async function moveNew(
+  from: string,
+  to: string,
+  linked: (from: string, to: string) => Promise<void> = link,
+): Promise<void> {
   try {
-    await link(from, to);
+    await linked(from, to);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
     await copyFile(
@@ -109,6 +112,15 @@ export async function placeFile(from: string, to: string) {
     );
   }
   await unlink(from).catch(() => {});
+}
+
+/**
+ * Moves a tool's result as moveNew does. It is given the permissions a new
+ * file gets first, so every result has the same.
+ */
+export async function placeFile(from: string, to: string) {
+  await giveNewFileMode(from);
+  await moveNew(from, to);
 }
 
 /**
