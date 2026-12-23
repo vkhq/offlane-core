@@ -42,6 +42,7 @@ import {
   savedPrintOf,
   type SavedPrint,
   type SavedRecord,
+  stillSaved,
   TIME_SLACK_MS,
 } from '../storage/savedFiles';
 
@@ -452,12 +453,15 @@ export class DownloadManager extends EventEmitter<{
 
   /** A finished file is in a new place: where it was copied there, the copy
    *  is what was saved from now on. Known by the first being as it was
-   *  saved, and the copy as large. */
+   *  saved, and the copy as large. Of one edited since, the copy is known
+   *  only by where it is: rules leave it, and so does the Trash. */
   private followPrint(id: string, from: string, to: string): void {
     const was = this.prints.get(id);
-    if (!was || !unchanged(was, lookSaved(from))) return;
+    const first = lookSaved(from);
+    if (!was || !first || !stillSaved(was, first)) return;
     const now = lookSaved(to);
-    if (now?.file && now.size === was.size) this.prints.set(id, now);
+    const same = unchanged(was, first) && now?.file && now.size === was.size;
+    this.prints.set(id, same ? now : null);
   }
 
   /** Removes the job from the list. Never deletes a finished download. */
@@ -689,6 +693,9 @@ export class DownloadManager extends EventEmitter<{
 
     const tracker = new ProgressTracker(job.isLive === true);
     let outputPath: string | null = null;
+    /** yt-dlp found a finished file under the name in the save folder, and
+     *  used that. */
+    let wasThere = false;
     const log: string[] = [];
     const keepLog = (line: string) => {
       log.push(line);
@@ -713,6 +720,12 @@ export class DownloadManager extends EventEmitter<{
         onStdout: (line) => {
           const parsed = parseLine(line);
           if (parsed.type === 'other') keepLog(line);
+          if (
+            line.includes(ALREADY_THERE) &&
+            !line.startsWith(`[download] ${tempDir}${path.sep}`)
+          ) {
+            wasThere = true;
+          }
           if (parsed.type === 'file') outputPath = parsed.path;
           if (!tracker.feed(parsed)) return;
           job.progress = tracker.snapshot();
@@ -733,7 +746,10 @@ export class DownloadManager extends EventEmitter<{
     if (result.code === 0 && outputPath) {
       outputPath = await this.whereFollowed(job.id, outputPath);
       job.outputPath = outputPath;
-      this.prints.set(job.id, savedSince(outputPath, startedAt));
+      this.prints.set(
+        job.id,
+        wasThere ? null : savedSince(outputPath, startedAt),
+      );
       job.progress = { ...tracker.snapshot(), percent: 100 };
       job.fileSize = await sizeOf(outputPath);
       job.aspect = await this.aspectOf(outputPath);
@@ -921,9 +937,15 @@ export class DownloadManager extends EventEmitter<{
   }
 }
 
+/** What yt-dlp says of a file it doesn't download again, as one by that name
+ *  is there. It may be the person's own, and yt-dlp still writes its details
+ *  into it, so its times don't tell. In the job's own temp folder, it is only
+ *  a part this job had finished before. */
+const ALREADY_THERE = 'has already been downloaded';
+
 /** What a file saved since `startedAt` is; null for one that was there
- *  already, which yt-dlp leaves as it is and names as if it had saved it:
- *  that may be the person's own. Told by when it was last put or changed
+ *  already, untouched, which yt-dlp names as if it had saved it: that may
+ *  be the person's own. Told by when it was last put or changed
  *  there, as it may be given its site's older time. */
 function savedSince(file: string, startedAt: number): SavedPrint | null {
   try {

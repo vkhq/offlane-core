@@ -37,7 +37,7 @@ export interface SavedRecord {
   prints?: readonly (SavedPrint | null)[];
   /** When the run or download was asked for (ms). */
   since: number;
-  /** When it last changed, for one that says (ms). */
+  /** When it last changed (ms), for one that says: a run's doesn't. */
   until?: number;
   /** How large its files were, all together, for one that says. */
   size?: number;
@@ -46,6 +46,13 @@ export interface SavedRecord {
 /** How far a file's time may be outside its run's and still fit: some disks
  *  keep times to two seconds only. */
 export const TIME_SLACK_MS = 2_000;
+
+/** How long after a run or download was asked for its files may date from,
+ *  where they were never noted. A run's record doesn't say when it ended,
+ *  and a download's may have changed since, as its folder moved: a file edited or replaced later can be
+ *  just as large, as pictures and sound that aren't compressed are. What
+ *  took longer is left. */
+export const OLD_RUN_MS = 10 * 60_000;
 
 export const savedPrintOf = (info: Stats): SavedPrint => {
   const born = Math.round(info.birthtimeMs);
@@ -91,14 +98,16 @@ const sameTime = (one: number, other: number) => {
  * not. One as large and as old is, even under another number, which some
  * network disks give a file anew. Else when it was made says: an app that
  * saves over a file by replacing it keeps that, where a file of the
- * person's own has its own. On a disk that doesn't keep it, its number is
- * all there is, as for Undo.
+ * person's own has its own. A file given an older date is made to look made
+ * then, too, by macOS, and is known by its number. On a disk that doesn't
+ * keep when a file was made, its number is all there is, as for Undo.
  */
 export const stillSaved = (was: SavedPrint, now: SavedPrint): boolean => {
   if (!was.file || !now.file) return false;
   if (was.size === now.size && sameTime(was.mtimeMs, now.mtimeMs)) return true;
   if (was.born !== undefined && now.born !== undefined) {
-    return was.born === now.born;
+    if (was.born === now.born) return true;
+    return now.born < was.born && stillMade(was, now);
   }
   return stillMade(was, now);
 };
@@ -106,18 +115,17 @@ export const stillSaved = (was: SavedPrint, now: SavedPrint): boolean => {
 /**
  * Whether the files at the paths of a record with nothing else to know them
  * by fit what it says of its run: all there, as large together as it saved,
- * and neither made nor changed before the run, nor after it where the record
- * says when that was. A record that doesn't say how large they were fits
+ * and neither made nor changed before the run, nor after it as far as the
+ * record says when that was (see OLD_RUN_MS). A record that doesn't say how large they were fits
  * nothing.
  */
 function fits(
-  { since, until, size }: SavedRecord,
+  { since, until = Infinity, size }: SavedRecord,
   now: readonly (SavedPrint | null)[],
 ): now is readonly SavedPrint[] {
   if (size === undefined) return false;
-  const within = (at: number) =>
-    at >= since - TIME_SLACK_MS &&
-    (until === undefined || at <= until + TIME_SLACK_MS);
+  const last = Math.min(until, since + OLD_RUN_MS) + TIME_SLACK_MS;
+  const within = (at: number) => at >= since - TIME_SLACK_MS && at <= last;
   let total = 0;
   for (const print of now) {
     if (!print?.file || !within(print.mtimeMs)) return false;

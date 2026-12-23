@@ -126,6 +126,11 @@ describe('whether a file is still the one saved', () => {
     assert.ok(stillSaved(was, edited));
     // An app that saves by replacing the file keeps when it was made.
     assert.ok(stillSaved(was, { ...edited, ino: 9 }));
+    // Given an older date, macOS says it was made then.
+    const dated = { ...edited, mtimeMs: 1_000.4, born: 1_000 };
+    assert.ok(stillSaved(was, dated));
+    assert.ok(stillSaved(was, { ...dated, mtimeMs: 9_500 }));
+    assert.ok(!stillSaved(was, { ...dated, ino: 9 }));
     // Its number given to another file since.
     assert.ok(!stillSaved(was, { ...edited, born: 8_000 }));
   });
@@ -199,11 +204,11 @@ describe('what tools saved', () => {
 
 describe('records from before files were noted', () => {
   const since = Date.now();
-  /** A record with only its paths, asked for an hour before its files. */
+  /** A record with only its paths, asked for a minute before its files. */
   const old = (
     files: string[],
     more: Partial<SavedRecord> = {},
-  ): SavedRecord => ({ files, since: since - 3_600_000, ...more });
+  ): SavedRecord => ({ files, since: since - 60_000, ...more });
 
   test('pass over any file there for rules, and are listed as before', () => {
     const file = path.join(folder(), 'a.png');
@@ -224,7 +229,11 @@ describe('records from before files were noted', () => {
     assert.equal(sure({ size: 5 }), 0);
     assert.equal(sure({}), 0);
     // Made or changed after the run ended, or made before it began.
-    assert.equal(sure({ size: 4, until: since - 60_000 }), 0);
+    assert.equal(sure({ size: 4, until: since - 30_000 }), 0);
+    // Long after it, whether the record says it changed since or doesn't.
+    const longAgo = { size: 4, since: since - 3_600_000 };
+    assert.equal(sure(longAgo), 0);
+    assert.equal(sure({ ...longAgo, until: Date.now() }), 0);
     assert.equal(sure({ size: 4, since: Date.now() + 60_000 }), 0);
     // A person's own, older than the run, as a copy keeps its time.
     utimesSync(file, 1_000, 1_000);
@@ -378,6 +387,51 @@ echo '${MARK.file}${JSON.stringify(file)}'
     const saved = savedBy(manager);
     assert.deepEqual(saved.untouched(), []);
     assert.ok(saved.known()(file, lookSaved(file)!));
+    await manager.shutdown();
+  });
+
+  test('nor is one yt-dlp found there and wrote details into', async () => {
+    const file = path.join(folder(), 'Film.mp4');
+    const said = (found: string) =>
+      `echo '[download] ${found} has already been downloaded'`;
+    const manager = managerAt(
+      folder(),
+      file,
+      `${said(file)}; printf details >> '${file}'`,
+    );
+    writeFileSync(file, 'their own film');
+    await download(manager);
+    assert.deepEqual(savedBy(manager).untouched(), []);
+    assert.ok(savedBy(manager).known()(file, lookSaved(file)!));
+    await manager.shutdown();
+    // A part of it finished before, in the job's own folder, is no matter.
+    const workDir = folder();
+    const resumed = managerAt(
+      workDir,
+      `${file}.mkv`,
+      `for dir in '${workDir}'/jobs/*; do
+  echo "[download] $dir/Film.f137.mp4 has already been downloaded"
+done
+printf film > '${file}.mkv'`,
+    );
+    await download(resumed);
+    assert.deepEqual(savedBy(resumed).untouched(), [`${file}.mkv`]);
+    await resumed.shutdown();
+  });
+
+  test('an edited one the move copied is known only by where it is', async () => {
+    const from = folder();
+    const to = folder();
+    const file = path.join(from, 'Film.mp4');
+    const manager = managerAt(folder(), file, `printf film > '${file}'`);
+    await download(manager);
+    writeFileSync(file, 'film, edited');
+    await aMoment();
+    const copy = path.join(to, 'Film.mp4');
+    copyFileSync(file, copy);
+    manager.followFolder(from, to);
+    assert.deepEqual(savedBy(manager).untouched(), []);
+    assert.ok(savedBy(manager).known()(copy, lookSaved(copy)!));
     await manager.shutdown();
   });
 
