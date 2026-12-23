@@ -260,6 +260,9 @@ interface Batch {
   retried: boolean;
   /** What it made, as each was when its job ended: what Undo checks. */
   made: Map<string, Fingerprint | null>;
+  /** Which of `outputs` each job made, by its id: History is told a job
+   *  was undone only once none of its own is still there. */
+  madeBy: Map<string, string[]>;
   /** Told once, when it ends, if any of its jobs worked; handed on to
    *  the run that tries it again if none did. */
   worked?: () => void;
@@ -440,6 +443,7 @@ export class QuickRuns {
       values,
       retried: false,
       made: new Map(),
+      madeBy: new Map(),
       looking: [],
       undone: false,
       ...(worked && { worked }),
@@ -858,6 +862,7 @@ export class QuickRuns {
       // Tried again, it would be its first step alone.
       retried: true,
       made: new Map(),
+      madeBy: new Map(),
       looking: [],
       undone: false,
       chain: true,
@@ -886,6 +891,7 @@ export class QuickRuns {
     const { status } = updated;
     if (status === 'running') return this.deps.changed();
     batch.outputs.push(...run.results);
+    batch.madeBy.set(run.id, [...run.results]);
     batch.saved.push(...run.results.map((_, at) => run.saved?.[at]));
     // One stopped on purpose leaves the clipboard and Finder alone.
     if (
@@ -992,6 +998,7 @@ export class QuickRuns {
     }
     const outputs = this.deps.queue.outputsOf(job.id);
     batch.outputs.push(...outputs);
+    batch.madeBy.set(job.id, [...outputs]);
     // Every output of a job is saved in the one place its job chose.
     const place: SavedPlace | undefined = job.savedTo && {
       savedTo: job.savedTo,
@@ -1185,10 +1192,12 @@ export class QuickRuns {
       };
     }
     this.drop(batch);
-    // History no longer says its tool's word of it: what it made is gone.
-    if (batch.session) {
+    // History no longer says its tool's word of a job whose results are
+    // gone; one with a result still there keeps saying what it made.
+    const undone = undoneJobs(batch, leftFiles);
+    if (batch.session && undone.length > 0) {
       try {
-        this.deps.undone?.([...batch.jobs.keys()]);
+        this.deps.undone?.(undone);
       } catch (error) {
         console.error('[launcher] History wasn’t told of an undo:', error);
       }
@@ -1273,6 +1282,25 @@ export class QuickRuns {
       console.error('[launcher] A run’s news wasn’t passed on:', error);
     }
   }
+}
+
+/**
+ * The jobs of a run that Undo took back, `left` being those of its results
+ * still there afterwards: each job that made something, none of which is
+ * left. A result the person had deleted already isn't there, so it holds
+ * nothing back. A job that made nothing (it failed, was cancelled, or
+ * saved nothing) has nothing to take back: it goes with the rest only
+ * when every job that made something was undone, and so never makes a run
+ * undone in part look undone whole.
+ */
+function undoneJobs(batch: Batch, left: readonly string[]): string[] {
+  const still = new Set(left);
+  const ids = [...batch.jobs.keys()];
+  const made = ids.filter((id) => (batch.madeBy.get(id) ?? []).length > 0);
+  const undone = made.filter((id) =>
+    (batch.madeBy.get(id) ?? []).every((file) => !still.has(file)),
+  );
+  return undone.length === made.length ? ids : undone;
 }
 
 /**

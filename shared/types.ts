@@ -402,8 +402,10 @@ export type SessionMeta = {
    *  "Undone" for one whose runs were all undone. */
   done?: string;
   /**
-   * Those of its runs, by id, whose results Undo moved to the Trash. Only
-   * the core sets it, whatever a page saves; a session from before there
+   * Those of its runs, by id, that Undo took back: none of what the run
+   * made is still there. A run with a result Undo left isn't listed, so a
+   * session undone in part lists fewer runs than it has. Only the core
+   * sets it, whatever a page saves; a session from before there
    * was one has none, and none of its runs counts as undone.
    */
   undone?: string[];
