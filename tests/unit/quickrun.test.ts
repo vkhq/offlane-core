@@ -237,7 +237,7 @@ describe('running', () => {
     const { quick, end } = setup({ open: true });
     quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
     const ready =
-      'Getting text recognition ready… about a minute the first time.';
+      'Getting text recognition ready… This takes longer the first time.';
     end('0', { status: 'running', progress: 55, slow: true, step: ready });
     assert.equal(quick.list()[0].detail, `55%\n${ready}`);
     // The step passed: how long it can take is said again.

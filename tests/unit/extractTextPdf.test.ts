@@ -803,7 +803,7 @@ describe('Extract Text, run on a PDF', () => {
     assert.deepEqual(steps, [GETTING_READY_FIRST]);
     assert.equal(
       GETTING_READY_FIRST,
-      'Getting text recognition ready… about a minute the first time.',
+      'Getting text recognition ready… This takes longer the first time.',
     );
     assert.equal(job.step, undefined);
   });
