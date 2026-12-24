@@ -316,7 +316,8 @@ export function toolNote(
 export function downloadNote(job: Job): Note | null {
   const what = job.title?.trim() || job.url;
   if (job.status === 'completed') {
-    return { title: 'Download Finished', body: what };
+    const body = job.note ? `${what}: ${job.note}` : what;
+    return { title: 'Download Finished', body };
   }
   // One that will be tried again on its own hasn't ended yet.
   if (job.status === 'failed' && job.retryAt === undefined) {

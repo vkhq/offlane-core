@@ -405,9 +405,17 @@ for arg in "$@"; do
     echo '{"id":"a","title":"Film","extractor_key":"Test","formats":[]}'
     exit 0
   fi
+  if [ "$last" = -P ]; then
+    case "$arg" in
+      temp:*) ;;
+      *) home="$arg" ;;
+    esac
+  fi
+  last="$arg"
 done
+file="$home/${path.basename(file)}"
 ${save}
-echo '${MARK.file}${JSON.stringify(file)}'
+echo "${MARK.file}\\"$file\\""
 `,
     );
     chmodSync(ytdlp, 0o755);
@@ -447,7 +455,7 @@ echo '${MARK.file}${JSON.stringify(file)}'
     const manager = managerAt(
       workDir,
       file,
-      `printf film > '${file}'; touch -t 202001010000 '${file}'`,
+      'printf film > "$file"; touch -t 202001010000 "$file"',
     );
     const told = await download(manager);
     assert.ok(!JSON.stringify([told, manager.list()]).includes('mtimeMs'));
@@ -461,54 +469,24 @@ echo '${MARK.file}${JSON.stringify(file)}'
     await again.shutdown();
   });
 
-  test('a file that was there already is never sure to be Offlane’s', async () => {
+  test('a file that was there already is never taken for it', async () => {
     const out = folder();
     const file = path.join(out, 'Film.mp4');
     writeFileSync(file, 'their own film');
-    // Longer ago than a disk's times can be out by.
-    await new Promise((resolve) => setTimeout(resolve, 2_200));
-    const manager = managerAt(folder(), file);
+    const manager = managerAt(folder(), file, 'printf film > "$file"');
     await download(manager);
     const saved = savedBy(manager);
-    assert.deepEqual(saved.untouched(), []);
-    assert.ok(saved.known()(file, lookSaved(file)!));
+    assert.deepEqual(saved.untouched(), [path.join(out, 'Film (2).mp4')]);
+    assert.ok(!saved.known()(file, lookSaved(file)!));
+    assert.equal(readFileSync(file, 'utf8'), 'their own film');
     await manager.shutdown();
-  });
-
-  test('nor is one yt-dlp found there and wrote details into', async () => {
-    const file = path.join(folder(), 'Film.mp4');
-    const said = (found: string) =>
-      `echo '[download] ${found} has already been downloaded'`;
-    const manager = managerAt(
-      folder(),
-      file,
-      `${said(file)}; printf details >> '${file}'`,
-    );
-    writeFileSync(file, 'their own film');
-    await download(manager);
-    assert.deepEqual(savedBy(manager).untouched(), []);
-    assert.ok(savedBy(manager).known()(file, lookSaved(file)!));
-    await manager.shutdown();
-    // A part of it finished before, in the job's own folder, is no matter.
-    const workDir = folder();
-    const resumed = managerAt(
-      workDir,
-      `${file}.mkv`,
-      `for dir in '${workDir}'/jobs/*; do
-  echo "[download] $dir/Film.f137.mp4 has already been downloaded"
-done
-printf film > '${file}.mkv'`,
-    );
-    await download(resumed);
-    assert.deepEqual(savedBy(resumed).untouched(), [`${file}.mkv`]);
-    await resumed.shutdown();
   });
 
   test('an edited one the move copied is known only by where it is', async () => {
     const from = folder();
     const to = folder();
     const file = path.join(from, 'Film.mp4');
-    const manager = managerAt(folder(), file, `printf film > '${file}'`);
+    const manager = managerAt(folder(), file, 'printf film > "$file"');
     await download(manager);
     writeFileSync(file, 'film, edited');
     await aMoment();
@@ -524,7 +502,7 @@ printf film > '${file}.mkv'`,
     const from = folder();
     const to = folder();
     const file = path.join(from, 'Film.mp4');
-    const manager = managerAt(folder(), file, `printf film > '${file}'`);
+    const manager = managerAt(folder(), file, 'printf film > "$file"');
     await download(manager);
     await aMoment();
     const copy = path.join(to, 'Film.mp4');

@@ -177,15 +177,10 @@ export type DownloadArgsInput = CommonOptions & {
   /** `subtitleLanguage` is the site's automatic captions. */
   subtitleAuto?: boolean;
   audio?: AudioChoice;
-  /** Where yt-dlp puts the finished file. It replaces a file that takes the
-   *  name meanwhile, so this is a folder of the job's own, unless the file
-   *  to use is in the save folder already. */
+  /** Where yt-dlp puts the finished file. It writes into a file that is there
+   *  under its name, and replaces one that takes the name meanwhile, so this
+   *  is always a folder of the job's own. */
   outputDir: string;
-  /** Given when files in `outputDir` are the person's: yt-dlp may use the one
-   *  it finds under the download's name, and replaces none. Its subtitles go
-   *  in this folder instead, as it deletes automatic ones once they are in
-   *  the video, and would take the person's for its own. */
-  subtitlesDir?: string;
   /** Per-job folder for .part files, so pause/resume and cleanup are easy. */
   tempDir: string;
   /** A URL, or a saved -J result (skips scraping the page again). */
@@ -215,9 +210,6 @@ export function buildDownloadArgs(input: DownloadArgsInput): string[] {
     String(settings.fragmentConcurrency),
   );
 
-  if (input.subtitlesDir) {
-    args.push('--no-overwrites', '-P', `subtitle:${input.subtitlesDir}`);
-  }
   if (settings.rateLimit) args.push('--limit-rate', settings.rateLimit);
   if (settings.embedMetadata) args.push('--embed-metadata', '--embed-chapters');
   // --sub-langs takes regular expressions; a code is matched exactly.

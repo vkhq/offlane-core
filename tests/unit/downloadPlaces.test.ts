@@ -82,7 +82,6 @@ for arg in "$@"; do
   if [ "$last" = -P ]; then
     case "$arg" in
       temp:*) temp="\${arg#temp:}" ;;
-      subtitle:*) subs="\${arg#subtitle:}" ;;
       *) home="$arg" ;;
     esac
   fi
@@ -285,53 +284,22 @@ for (const [where, move] of ways) {
 }
 
 describe('a download, with the save folder', () => {
-  test('uses the finished file that is there already', async () => {
-    const out = folder();
-    writeFileSync(path.join(out, NAME), 'finished before');
-    const manager = managerAt({ out });
-    const job = await download(manager);
-    assert.equal(job.outputPath, path.join(out, NAME));
-    assert.deepEqual(inside(out), { [NAME]: 'finished before, details' });
-    // It may be the person's own.
-    assert.deepEqual(manager.savedRecords()[0].prints, [null]);
-    await manager.shutdown();
-  });
-
-  test('leaves the subtitles there, and adds those that aren’t', async () => {
+  test('leaves the subtitles there, and gives its own its name', async () => {
     const out = folder();
     writeFileSync(path.join(out, NAME), 'finished before');
     writeFileSync(path.join(out, 'Film [a].en.vtt'), 'theirs');
     const manager = managerAt({
       out,
-      before: `if [ -n "$subs" ]; then
-  printf words > "$subs/Film [a].en.vtt"
-  printf palabras > "$subs/Film [a].es.vtt"
-fi`,
+      before: `printf words > "$home/Film [a].en.vtt"
+printf palabras > "$home/Film [a].es.vtt"`,
     });
     await download(manager);
     assert.deepEqual(inside(out), {
-      [NAME]: 'finished before, details',
+      [NAME]: 'finished before',
       'Film [a].en.vtt': 'theirs',
-      'Film [a].es.vtt': 'palabras',
-    });
-    await manager.shutdown();
-  });
-
-  test('is downloaded after all when the file there goes meanwhile', async () => {
-    const out = folder();
-    const file = path.join(out, NAME);
-    writeFileSync(file, 'finished before');
-    // Gone as yt-dlp looks for it, and another there as it has finished.
-    const manager = managerAt({
-      out,
-      before: `if [ "$home" = '${out}' ]; then rm '${file}'; fi`,
-      during: `printf theirs > '${file}'`,
-    });
-    const job = await download(manager);
-    assert.equal(job.outputPath, path.join(out, 'Film [a] (2).mp4'));
-    assert.deepEqual(inside(out), {
-      [NAME]: 'theirs',
       'Film [a] (2).mp4': 'film',
+      'Film [a] (2).en.vtt': 'words',
+      'Film [a] (2).es.vtt': 'palabras',
     });
     await manager.shutdown();
   });

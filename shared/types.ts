@@ -122,6 +122,9 @@ export type Job = {
   /** Width over height of the finished video's picture (9:16 for a reel). */
   aspect?: number;
   error?: JobError;
+  /** Once completed, anything the person should know about the result: that a
+   *  recording was saved as several files. */
+  note?: string;
   attempts: number;
   retryAt?: number;
 };

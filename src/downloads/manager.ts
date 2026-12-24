@@ -12,7 +12,7 @@ import { unchanged } from '../../shared/launcher/undo';
 import { splitExtension } from '../../shared/recipes/run';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, lstatSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -40,13 +40,18 @@ import { JsonFile } from '../storage/json-file';
 import {
   lookSaved,
   readSavedPrint,
-  savedPrintOf,
   type SavedPrint,
   type SavedRecord,
   stillSaved,
-  TIME_SLACK_MS,
 } from '../storage/savedFiles';
 import { moveNew } from '../tools/output';
+import {
+  DONE,
+  finishedName,
+  joinPieces,
+  nextRunDir,
+  recordedPieces,
+} from './pieces';
 import { type MoveNew, placeUnder } from './place';
 
 /** Saved info JSON holds signed media URLs that expire within hours. */
@@ -65,10 +70,57 @@ function movedPath(file: string, from: string, to: string): string | null {
   return path.join(to, within);
 }
 
-/** A job as jobs.json keeps it: with what its file was as it was saved, and
+/** What a finished download was made from and as, to know the very same one
+ *  asked for again, and the subtitles it saved beside its file. */
+type Made = { key: string; beside: string[] };
+
+/** One of several files a job saved, what it was then, and the name it was
+ *  to have. `whole` is the one file the pieces were joined into. */
+type Placed = {
+  file: string;
+  print: SavedPrint | null;
+  name: string;
+  whole?: boolean;
+};
+
+/** A job as jobs.json keeps it: with what its file was as it was saved, what
+ *  that was made from, every file of a recording saved as several, and
  *  whether it is a live recording the person stopped that isn't in the save
- *  folder yet. Neither is ever told to a page. */
-type KeptJob = Job & { print?: SavedPrint | null; stopped?: boolean };
+ *  folder yet. None is ever told to a page. */
+type KeptJob = Job & {
+  print?: SavedPrint | null;
+  made?: Made;
+  placed?: Placed[];
+  stopped?: boolean;
+};
+
+/** What the last session noted a download was made as, or nothing if it
+ *  isn't well formed. */
+function readMade(value: unknown): Made | null {
+  const { key, beside } = (value ?? {}) as Partial<Made>;
+  return typeof key === 'string' &&
+    Array.isArray(beside) &&
+    beside.every((file) => typeof file === 'string')
+    ? { key, beside }
+    : null;
+}
+
+/** The files the last session noted a recording was saved as. */
+function readPlaced(value: unknown): Placed[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((one: Partial<Placed> | null) =>
+    typeof one?.file === 'string' && typeof one.name === 'string'
+      ? [
+          {
+            file: one.file,
+            print: readSavedPrint(one.print),
+            name: path.basename(one.name),
+            ...(one.whole === true && { whole: true }),
+          },
+        ]
+      : [],
+  );
+}
 
 /** Why a running process was stopped; decides what happens once it exits. */
 type StopReason = 'cancel' | 'pause' | 'shutdown';
@@ -94,12 +146,10 @@ type Turn = {
   result: RunResult;
   tracker: ProgressTracker;
   outputPath: string | null;
-  /** yt-dlp found a finished file under the name in the save folder, and
-   *  used that. */
-  wasThere: boolean;
-  /** It was stopped, as the finished file is, or no longer is, in the save
-   *  folder, and yt-dlp must run the other way. */
-  otherWay: boolean;
+  /** What it makes, once yt-dlp has said (see Made). */
+  key: string | null;
+  /** It was stopped, as the very same download is in the save folder. */
+  saved: boolean;
 };
 
 /** Groups jobs by site: "www.youtube.com" and "m.youtube.com" → "youtube.com". */
@@ -134,6 +184,11 @@ export class DownloadManager extends EventEmitter<{
    *  one that couldn't be told, and none for one kept from before this was
    *  noted. */
   private prints = new Map<string, SavedPrint | null>();
+  /** What each finished job's file was made from and as, where known. */
+  private made = new Map<string, Made>();
+  /** The files of a recording saved as several, in the order recorded: all
+   *  of them once it is finished, and until then those saved so far. */
+  private placed = new Map<string, Placed[]>();
   /** Recent yt-dlp output per job, for "Copy debug info". */
   private logs = new Map<string, string[]>();
   /** Live recordings the person stopped that aren't in the save folder yet:
@@ -146,13 +201,20 @@ export class DownloadManager extends EventEmitter<{
   private retryTimer: NodeJS.Timeout | null = null;
   private store: JsonFile<KeptJob[]>;
   private shuttingDown = false;
+  /** Aborted as Offlane quits, for work a stop of its job doesn't end. */
+  private quitting = new AbortController();
 
   constructor(private readonly deps: ManagerDeps) {
     super();
     this.store = new JsonFile(path.join(deps.workDir, 'jobs.json'), 1000, {
       shape: 'list',
     });
-    for (const { print, stopped, ...job } of this.store.read([])) {
+    for (const kept of this.store.read([])) {
+      const { print, made, placed, stopped, ...job } = kept;
+      const madeAs = readMade(made);
+      if (madeAs) this.made.set(job.id, madeAs);
+      const files = readPlaced(placed);
+      if (files.length > 0) this.placed.set(job.id, files);
       if (stopped === true) this.stopped.add(job.id);
       if (print !== undefined) this.prints.set(job.id, readSavedPrint(print));
       // Jobs running at quit go back in the queue; their .part files are
@@ -256,12 +318,6 @@ export class DownloadManager extends EventEmitter<{
     return path.join(this.deps.workDir, 'jobs', id);
   }
 
-  /** Where yt-dlp puts a job's finished files, to be moved from there into
-   *  the save folder: yt-dlp's own move replaces a file that is there. */
-  private doneDirFor(id: string) {
-    return path.join(this.tempDirFor(id), 'done');
-  }
-
   private get probeDir() {
     return path.join(this.deps.workDir, 'probes');
   }
@@ -279,10 +335,14 @@ export class DownloadManager extends EventEmitter<{
     return this.list().flatMap((job) => {
       if (job.status !== 'completed' || !job.outputPath) return [];
       const print = this.prints.get(job.id);
+      // The first of several is its outputPath.
+      const others = (this.placed.get(job.id) ?? []).slice(1);
       return [
         {
-          files: [job.outputPath],
-          ...(print !== undefined && { prints: [print] }),
+          files: [job.outputPath, ...others.map(({ file }) => file)],
+          ...(print !== undefined && {
+            prints: [print, ...others.map((one) => one.print)],
+          }),
           since: job.createdAt,
           until: job.updatedAt,
           ...(job.fileSize !== undefined && { size: job.fileSize }),
@@ -445,6 +505,7 @@ export class DownloadManager extends EventEmitter<{
     // Noted first, so a stop meanwhile doesn't try to save a recording that
     // is being deleted. Said once no files are left.
     job.status = 'canceled';
+    this.placed.delete(job.id);
     await this.cleanupTemp(job.id);
     // One tried again meanwhile says itself how it is.
     if (this.jobs.get(job.id)?.status === 'canceled') {
@@ -494,10 +555,25 @@ export class DownloadManager extends EventEmitter<{
     if (!path.isAbsolute(from) || !path.isAbsolute(to) || from === to) return;
     for (const job of this.jobs.values()) {
       const dir = movedPath(job.outputDir, from, to);
+      for (const one of this.placed.get(job.id) ?? []) {
+        const file = movedPath(one.file, from, to);
+        if (!file || !existsSync(file)) continue;
+        one.print = one.print && followedPrint(one.print, one.file, file);
+        one.file = file;
+      }
       if (job.status === 'completed') {
         const file = job.outputPath && movedPath(job.outputPath, from, to);
         if (!file || !existsSync(file)) continue;
-        this.followPrint(job.id, job.outputPath!, file);
+        const was = this.prints.get(job.id);
+        if (was) {
+          this.prints.set(job.id, followedPrint(was, job.outputPath!, file));
+        }
+        const made = this.made.get(job.id);
+        if (made) {
+          made.beside = made.beside.map(
+            (one) => movedPath(one, from, to) ?? one,
+          );
+        }
         job.outputPath = file;
         if (dir) job.outputDir = dir;
         this.emitUpdate(job, true);
@@ -511,19 +587,6 @@ export class DownloadManager extends EventEmitter<{
     this.persist();
   }
 
-  /** A finished file is in a new place: where it was copied there, the copy
-   *  is what was saved from now on. Known by the first being as it was
-   *  saved, and the copy as large. Of one edited since, the copy is known
-   *  only by where it is: rules leave it, and so does the Trash. */
-  private followPrint(id: string, from: string, to: string): void {
-    const was = this.prints.get(id);
-    const first = lookSaved(from);
-    if (!was || !first || !stillSaved(was, first)) return;
-    const now = lookSaved(to);
-    const same = unchanged(was, first) && now?.file && now.size === was.size;
-    this.prints.set(id, same ? now : null);
-  }
-
   /** Removes the job from the list. Never deletes a finished download. */
   remove(id: string): void {
     if (this.running.has(id)) this.cancel(id);
@@ -531,6 +594,8 @@ export class DownloadManager extends EventEmitter<{
     this.jobs.delete(id);
     this.jobInfo.delete(id);
     this.prints.delete(id);
+    this.made.delete(id);
+    this.placed.delete(id);
     this.logs.delete(id);
     this.persist();
     this.emit('job-removed', id);
@@ -573,6 +638,7 @@ export class DownloadManager extends EventEmitter<{
    */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    this.quitting.abort();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     for (const running of this.running.values()) {
       // One cancelled right before still ends as cancelled.
@@ -663,9 +729,9 @@ export class DownloadManager extends EventEmitter<{
 
   private async execute(job: Job, running: Running): Promise<void> {
     const { signal } = running.controller;
-    const startedAt = Date.now();
     delete job.error;
     delete job.retryAt;
+    delete job.note;
     if (this.stopped.has(job.id)) {
       this.setStatus(job, 'processing');
       return this.finalizeLive(job);
@@ -688,6 +754,15 @@ export class DownloadManager extends EventEmitter<{
       return this.fail(job, engineStartError(error));
     }
     const settings = this.deps.getSettings();
+    const tempDir = this.tempDirFor(job.id);
+    // What it recorded before it was paused, or failed: never lost to what
+    // comes of this run.
+    let recorded: number;
+    try {
+      recorded = job.isLive ? (await recordedPieces(tempDir)).length : 0;
+    } catch (error) {
+      return this.fail(job, saveError(error));
+    }
 
     // Metadata, unless a fresh probe is at hand.
     let info = this.jobInfo.get(job.id);
@@ -708,6 +783,15 @@ export class DownloadManager extends EventEmitter<{
           probeDir: this.probeDir,
           signal,
         });
+        if (running.reason) return this.afterStop(job, running.reason);
+        // The stream ended while it was paused: what was recorded of it is
+        // all there will be.
+        if (
+          recorded > 0 &&
+          (outcome.result.kind === 'playlist' || !outcome.result.isLive)
+        ) {
+          return this.finalizeLive(job);
+        }
         if (outcome.result.kind === 'playlist') {
           // Added without a preview and turned out to be a playlist: one
           // job per entry instead.
@@ -737,17 +821,21 @@ export class DownloadManager extends EventEmitter<{
         this.jobInfo.set(job.id, info);
       } catch (error) {
         if (running.reason) return this.afterStop(job, running.reason);
-        return this.fail(
-          job,
+        const why =
           error instanceof ProbeError
             ? error.jobError
-            : engineStartError(error),
-        );
+            : engineStartError(error);
+        if (recorded > 0 && isOver(why)) return this.finalizeLive(job);
+        return this.fail(job, why);
       }
     }
 
-    const tempDir = this.tempDirFor(job.id);
-    const doneDir = this.doneDirFor(job.id);
+    // yt-dlp works in a folder of the job's own, and what it finishes is
+    // moved from there: it writes into a file that is at the name in the
+    // save folder, and its own move replaces one. A live recording can't be
+    // gone on with, so each run of one has a folder to itself.
+    const runDir = job.isLive ? await nextRunDir(tempDir) : tempDir;
+    const doneDir = path.join(runDir, DONE);
     await fs.mkdir(doneDir, { recursive: true });
     // Said now rather than once everything has been downloaded.
     try {
@@ -756,21 +844,19 @@ export class DownloadManager extends EventEmitter<{
       return this.fail(job, saveError(error));
     }
 
-    const argsFor = (inPlace: boolean) =>
-      buildDownloadArgs({
-        bin,
-        settings,
-        quality: job.quality,
-        subtitles: job.subtitles,
-        subtitleLanguage: job.subtitleLanguage,
-        subtitleAuto: job.subtitleAuto,
-        audio: { language: job.audioLanguage, original: job.originalLanguage },
-        outputDir: inPlace ? job.outputDir : doneDir,
-        ...(inPlace && { subtitlesDir: doneDir }),
-        tempDir,
-        source: { infoJsonPath: info.path },
-        isLive: job.isLive,
-      });
+    const args = buildDownloadArgs({
+      bin,
+      settings,
+      quality: job.quality,
+      subtitles: job.subtitles,
+      subtitleLanguage: job.subtitleLanguage,
+      subtitleAuto: job.subtitleAuto,
+      audio: { language: job.audioLanguage, original: job.originalLanguage },
+      outputDir: doneDir,
+      tempDir: runDir,
+      source: { infoJsonPath: info.path },
+      isLive: job.isLive,
+    });
 
     const log: string[] = [];
     const keepLog = (line: string) => {
@@ -780,62 +866,77 @@ export class DownloadManager extends EventEmitter<{
     this.logs.set(job.id, log);
     this.setStatus(job, 'downloading');
 
-    // yt-dlp works in the job's own folder, unless the finished file turns
-    // out to be in the save folder already: then it runs there, to use that
-    // one. Should that go before yt-dlp gets to it, it is downloaded after
-    // all, and not looked for again. Nor is it when an earlier run finished
-    // the file, which only has to be moved.
-    let look = (await fs.readdir(doneDir)).length === 0;
-    let inPlace = false;
+    // The very same download, saved before and untouched since, isn't made
+    // again. It is not looked for when an earlier run finished this one,
+    // which only has to be moved, and no two recordings are the same.
+    const video =
+      !job.isLive && (await fs.readdir(doneDir)).length === 0
+        ? await videoOf(info.path)
+        : null;
+    const keyOf = (formats: string[], name: string) =>
+      video &&
+      JSON.stringify([
+        video,
+        formats,
+        name,
+        job.quality,
+        job.subtitles,
+        job.subtitleLanguage ?? null,
+        job.subtitleAuto === true,
+        job.audioLanguage ?? null,
+        job.originalLanguage ?? null,
+        settings.embedMetadata === true,
+      ]);
+    let look = true;
     let turn: Turn;
     try {
       for (;;) {
         turn = await this.engineTurn(job, signal, {
           bin,
-          args: argsFor(inPlace),
+          args,
           keepLog,
-          inPlace,
+          keyOf,
           look,
         });
         if (running.reason) return this.afterStop(job, running.reason);
-        if (!turn.otherWay) break;
+        if (!turn.saved) break;
+        // Looked at again, as yt-dlp took a moment to stop: one that has
+        // gone or changed meanwhile is downloaded after all.
+        const same = this.savedAlready(job, turn.key);
+        if (same) return this.useSaved(job, same, turn);
         look = false;
-        inPlace = !inPlace;
       }
     } catch (error) {
       return this.fail(job, engineStartError(error));
     }
 
-    const { result, tracker, wasThere } = turn;
+    const { result, tracker } = turn;
     if (result.code === 0 && turn.outputPath) {
-      let outputPath = turn.outputPath;
-      if (path.dirname(outputPath) === doneDir) {
-        try {
-          const saved = await this.saveDone(job, running, outputPath, keepLog);
-          if (!saved) return this.afterStop(job, 'cancel');
-          outputPath = saved.file;
-          this.prints.set(job.id, saved.print);
-        } catch (error) {
-          if (running.reason === 'cancel' && !job.isLive) {
-            return this.afterStop(job, 'cancel');
-          }
-          // Kept in the job's folder, for when it is tried again. A live
-          // recording can't be made again, so that only moves it.
-          if (job.isLive) this.stopped.add(job.id);
-          return this.fail(job, saveError(error));
+      // Its last piece, now that the stream has ended.
+      if (recorded > 0) return this.finalizeLive(job);
+      const finished = path.join(doneDir, path.basename(turn.outputPath));
+      try {
+        const saved = await this.saveDone(job, running, finished, keepLog);
+        if (!saved) return this.afterStop(job, 'cancel');
+        job.outputPath = saved.file;
+        this.prints.set(job.id, saved.print);
+        if (turn.key && saved.print) {
+          this.made.set(job.id, { key: turn.key, beside: saved.beside });
+        } else {
+          this.made.delete(job.id);
         }
-      } else {
-        await this.saveSubtitles(doneDir, path.dirname(outputPath), keepLog);
-        outputPath = await this.whereFollowed(job.id, outputPath);
-        this.prints.set(
-          job.id,
-          wasThere ? null : savedSince(outputPath, startedAt),
-        );
+      } catch (error) {
+        if (running.reason === 'cancel' && !job.isLive) {
+          return this.afterStop(job, 'cancel');
+        }
+        // Kept in the job's folder, for when it is tried again. A live
+        // recording can't be made again, so that only moves it.
+        if (job.isLive) this.stopped.add(job.id);
+        return this.fail(job, job.isLive ? keptError(error) : saveError(error));
       }
-      job.outputPath = outputPath;
       job.progress = { ...tracker.snapshot(), percent: 100 };
-      job.fileSize = await sizeOf(outputPath);
-      job.aspect = await this.aspectOf(outputPath);
+      job.fileSize = await sizeOf(job.outputPath);
+      job.aspect = await this.aspectOf(job.outputPath);
       await this.cleanupTemp(job.id);
       this.setStatus(job, 'completed');
       return;
@@ -844,19 +945,63 @@ export class DownloadManager extends EventEmitter<{
     // A site refusing the links an earlier lookup saved (YouTube's, when
     // they were made without their challenge solved, or have gone stale):
     // once, looked up again and retried straight away, from where the
-    // .part files left off.
-    if (!lookedUp && /HTTP Error 403/i.test(error.raw)) {
+    // .part files left off. So is a stream that gave nothing more once it was
+    // resumed, which may be over.
+    const nothingMore =
+      recorded > 0 && (await recordedPieces(tempDir)).length === recorded;
+    if (
+      !lookedUp &&
+      (/HTTP Error 403/i.test(error.raw) || (nothingMore && isOver(error)))
+    ) {
       this.forgetLookup(info.path);
       this.setStatus(job, 'queued');
       return;
     }
+    if (nothingMore && isOver(error)) return this.finalizeLive(job);
     this.fail(job, error);
   }
 
   /**
+   * The finished download that is the very same as the one `key` says, if
+   * its file is in the save folder and surely the one saved, untouched
+   * since, with the subtitles it came with. One that can't be told is the
+   * person's own.
+   */
+  private savedAlready(job: Job, key: string | null): Job | undefined {
+    if (!key) return undefined;
+    return this.list().find((other) => {
+      const made = this.made.get(other.id);
+      const print = this.prints.get(other.id);
+      return (
+        other.id !== job.id &&
+        other.status === 'completed' &&
+        made?.key === key &&
+        !!print &&
+        !!other.outputPath &&
+        path.dirname(other.outputPath) === path.normalize(job.outputDir) &&
+        unchanged(print, lookSaved(other.outputPath)) &&
+        made.beside.every((file) => existsSync(file))
+      );
+    });
+  }
+
+  /** Finishes a job with the file an earlier one saved, left as it is. */
+  private async useSaved(job: Job, same: Job, turn: Turn): Promise<void> {
+    this.followed.delete(job.id);
+    const { key, beside } = this.made.get(same.id)!;
+    this.made.set(job.id, { key, beside: [...beside] });
+    this.prints.set(job.id, this.prints.get(same.id)!);
+    job.outputPath = same.outputPath!;
+    job.progress = { ...turn.tracker.snapshot(), percent: 100 };
+    job.fileSize = same.fileSize;
+    job.aspect = same.aspect;
+    await this.cleanupTemp(job.id);
+    this.setStatus(job, 'completed');
+  }
+
+  /**
    * Runs yt-dlp once for a job. With `look`, it is stopped as soon as it
-   * says the name it will download under, if the finished file is in the
-   * save folder already; with `inPlace`, once it downloads after all.
+   * says what it will download, if the very same is saved already.
    */
   private async engineTurn(
     job: Job,
@@ -865,23 +1010,18 @@ export class DownloadManager extends EventEmitter<{
       bin: Binaries;
       args: string[];
       keepLog: (line: string) => void;
-      inPlace: boolean;
+      /** What a download of these formats, under this name, is known by. */
+      keyOf: (formats: string[], name: string) => string | null;
       look: boolean;
     },
   ): Promise<Turn> {
     const { bin, keepLog } = turn;
-    const tempDir = this.tempDirFor(job.id);
     const tracker = new ProgressTracker(job.isLive === true);
     const stop = new AbortController();
     let outputPath: string | null = null;
-    let wasThere = false;
-    let otherWay = false;
-    /** Past its subtitles, which report progress of their own. */
-    let begun = false;
-    const goOtherWay = () => {
-      otherWay = true;
-      stop.abort();
-    };
+    let formats: string[] = [];
+    let key: string | null = null;
+    let saved = false;
     // A demo link runs its predefined flow instead (see ../engine/demo).
     const runner = isDemo(job.url)
       ? (_: string, demoArgs: string[], opts: RunOptions) =>
@@ -891,24 +1031,18 @@ export class DownloadManager extends EventEmitter<{
       signal: AbortSignal.any([signal, stop.signal]),
       prependPath: [...(bin.ffmpegDir ? [bin.ffmpegDir] : []), ...bin.pathDirs],
       onStdout: (line) => {
-        if (otherWay) return;
+        if (saved) return;
         const parsed = parseLine(line);
         if (parsed.type === 'other') keepLog(line);
-        if (
-          line.includes(ALREADY_THERE) &&
-          !line.startsWith(`[download] ${tempDir}${path.sep}`)
-        ) {
-          wasThere = true;
-        }
+        if (parsed.type === 'formats') formats = parsed.formatIds;
         if (parsed.type === 'name') {
-          if (turn.look && usableThere(job, path.basename(parsed.path))) {
-            goOtherWay();
+          key = formats.length
+            ? turn.keyOf(formats, path.basename(parsed.path))
+            : null;
+          if (turn.look && this.savedAlready(job, key)) {
+            saved = true;
+            stop.abort();
           }
-          return;
-        }
-        if (parsed.type === 'formats') begun = true;
-        if (turn.inPlace && begun && !wasThere && parsed.type === 'progress') {
-          goOtherWay();
           return;
         }
         if (parsed.type === 'file') outputPath = parsed.path;
@@ -921,25 +1055,30 @@ export class DownloadManager extends EventEmitter<{
         }
       },
       onStderr: (line) => {
-        if (!otherWay) keepLog(line);
+        if (!saved) keepLog(line);
       },
     });
-    return { result, tracker, outputPath, wasThere, otherWay };
+    return { result, tracker, outputPath, key, saved };
   }
 
   /**
    * Moves what yt-dlp finished in the job's folder into the save folder,
    * never over a file there: `finished`, and any subtitles beside it, which
-   * keep the video's name so players find them. Says where `finished` went
-   * and what it is there; null if it was cancelled meanwhile, as a copy to
-   * another drive takes its time. Throws if it can't be moved.
+   * keep the video's name so players find them. Says where `finished` went,
+   * what it is there and what went beside it; null if it was cancelled
+   * meanwhile, as a copy to another drive takes its time. Throws if it can't
+   * be moved.
    */
   private async saveDone(
     job: Job,
     running: Running,
     finished: string,
     keepLog: (line: string) => void,
-  ): Promise<{ file: string; print: SavedPrint | null } | null> {
+  ): Promise<{
+    file: string;
+    print: SavedPrint | null;
+    beside: string[];
+  } | null> {
     const doneDir = path.dirname(finished);
     const name = path.basename(finished);
     // Where the save folder is now; a move of it from here on is followed.
@@ -949,7 +1088,7 @@ export class DownloadManager extends EventEmitter<{
     // Without FFmpeg, yt-dlp names a file it couldn't merge, and leaves its
     // streams, which are then all there is to save.
     const merged = existsSync(finished);
-    const file = merged
+    let file = merged
       ? await this.whereFollowed(
           job.id,
           await placeUnder(finished, dir, name, this.deps.move),
@@ -965,48 +1104,39 @@ export class DownloadManager extends EventEmitter<{
     }
     const stem = splitExtension(name).stem;
     const newStem = splitExtension(path.basename(file)).stem;
+    const besideDir = path.dirname(file);
+    const beside: string[] = [];
+    let biggest = -1;
     for (const other of await fs.readdir(doneDir)) {
       if (other === name) continue;
       const wanted = other.startsWith(stem)
         ? `${newStem}${other.slice(stem.length)}`
         : other;
       try {
-        await placeUnder(
+        const size = (await sizeOf(path.join(doneDir, other))) ?? 0;
+        const placed = await placeUnder(
           path.join(doneDir, other),
-          path.dirname(file),
+          besideDir,
           wanted,
           this.deps.move,
         );
+        beside.push(placed);
+        // Of streams that weren't merged, the biggest is what was saved: a
+        // file at the name itself would be the person's.
+        if (!merged && size > biggest) {
+          biggest = size;
+          file = placed;
+        }
       } catch (error) {
         if (!merged) throw error;
         // The video is saved, with its subtitles in it too.
         keepLog(saveError(error).raw);
       }
     }
-    return { file, print };
-  }
-
-  /**
-   * Moves the subtitles of a video that was in the save folder already
-   * beside it. Any that are there too are left, and used as the video is.
-   */
-  private async saveSubtitles(
-    doneDir: string,
-    dir: string,
-    keepLog: (line: string) => void,
-  ): Promise<void> {
-    for (const name of await fs.readdir(doneDir)) {
-      try {
-        await (this.deps.move ?? moveNew)(
-          path.join(doneDir, name),
-          path.join(dir, name),
-        );
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-          keepLog(saveError(error).raw);
-        }
-      }
+    if (!merged && beside.length === 0) {
+      throw Object.assign(new Error('Nothing was made'), { code: 'ENOENT' });
     }
+    return { file, print, beside };
   }
 
   /** What a user's stop means, once the process has exited. */
@@ -1045,36 +1175,86 @@ export class DownloadManager extends EventEmitter<{
 
   /**
    * Moves a stopped live recording out of the temp folder. With
-   * --hls-use-mpegts the .part file is a playable .ts stream already. One
-   * that can't be moved stays there, and the job says so: trying again
-   * moves it.
+   * --hls-use-mpegts the .part file is a playable .ts stream already. The
+   * pieces of one that was paused and resumed are joined first, or else
+   * each is saved, and the job says how many files there are. What can't be
+   * moved stays there, and the job says so: trying again moves it.
    */
   private async finalizeLive(job: Job): Promise<void> {
     // Noted first, so a quit before it is moved doesn't record over it.
     this.stopped.add(job.id);
     this.persist();
-    let target: string | null = null;
+    const tempDir = this.tempDirFor(job.id);
+    const joinDir = path.join(tempDir, 'joined');
+    const placed = this.placed.get(job.id) ?? [];
     try {
-      const biggest = await this.biggestRecorded(job.id);
-      if (biggest) {
+      let pieces = await recordedPieces(tempDir);
+      // Saved as one right before Offlane ended: the pieces are in that.
+      if (placed[0]?.whole) pieces = [];
+      // One name for all, however many files it takes.
+      const name =
+        placed[0]?.name ?? (pieces[0] ? finishedName(pieces[0]) : '');
+      let whole = false;
+      // Once some are saved on their own, so are the rest.
+      if (pieces.length > 1 && placed.length === 0) {
+        this.setStatus(job, 'processing');
+        const { ext } = splitExtension(name);
+        const joined = await this.join(pieces, joinDir, ext);
+        // Quitting: joined at the next start. One off the list won't have
+        // one, so its pieces are saved as they are.
+        if (this.shuttingDown && !joined?.file && this.jobs.has(job.id)) {
+          job.status = 'queued';
+          this.persist();
+          return;
+        }
+        whole = !!joined?.file;
+        if (joined) pieces = joined.file ? [joined.file] : joined.pieces;
+      }
+      for (const piece of pieces) {
         // Where the save folder is now; a move of it from here on is
         // followed.
         this.followed.delete(job.id);
         const dir = job.outputDir;
         await fs.mkdir(dir, { recursive: true });
-        const name = path.basename(biggest).replace(/\.part$/, '');
-        target = await placeUnder(biggest, dir, name, this.deps.move);
+        const { ext } = splitExtension(finishedName(piece));
+        const file = await this.whereFollowed(
+          job.id,
+          await placeUnder(
+            piece,
+            dir,
+            `${splitExtension(name).stem}${ext}`,
+            this.deps.move,
+          ),
+        );
+        placed.push({
+          file,
+          print: lookSaved(file),
+          name,
+          ...(whole && { whole }),
+        });
+        // Kept at once, so a crash before the rest are saved forgets none.
+        this.placed.set(job.id, placed);
+        this.persist();
+        this.store.flush();
       }
     } catch (error) {
-      return this.fail(job, saveError(error));
+      return this.fail(job, keptError(error));
+    } finally {
+      await fs.rm(joinDir, { recursive: true, force: true }).catch(() => {});
     }
     this.stopped.delete(job.id);
-    if (target) {
-      target = await this.whereFollowed(job.id, target);
-      job.outputPath = target;
-      this.prints.set(job.id, lookSaved(target));
-      job.fileSize = await sizeOf(target);
-      job.aspect = await this.aspectOf(target);
+    this.made.delete(job.id);
+    const [first] = placed;
+    if (first) {
+      job.outputPath = first.file;
+      this.prints.set(job.id, first.print);
+      if (placed.length > 1) {
+        job.note = `Saved as ${placed.length} files, as its pieces couldn’t be joined into one.`;
+      } else {
+        this.placed.delete(job.id);
+      }
+      job.fileSize = await sizeOf(first.file);
+      job.aspect = await this.aspectOf(first.file);
       this.setStatus(job, 'completed');
     } else {
       this.setStatus(job, 'canceled');
@@ -1082,24 +1262,27 @@ export class DownloadManager extends EventEmitter<{
     await this.cleanupTemp(job.id);
   }
 
-  /** The biggest file a live job recorded, or null: one still being written
-   *  as it was stopped, or one yt-dlp had just finished. An empty one, made
-   *  before anything had come in, is nothing recorded. */
-  private async biggestRecorded(id: string): Promise<string | null> {
-    let biggest: { file: string; size: number } | null = null;
-    for (const dir of [this.tempDirFor(id), this.doneDirFor(id)]) {
-      const names = existsSync(dir) ? await fs.readdir(dir) : [];
-      for (const name of names) {
-        if (name.endsWith('.ytdl')) continue;
-        const file = path.join(dir, name);
-        const info = await fs.lstat(file);
-        if (!info.isFile() || info.size === 0) continue;
-        if (!biggest || info.size > biggest.size) {
-          biggest = { file, size: info.size };
-        }
-      }
+  /** The pieces joined into one file in `dir`, where that can be done; null
+   *  without FFmpeg. */
+  private async join(pieces: string[], dir: string, ext: string) {
+    let bin: Binaries;
+    try {
+      bin = this.deps.getBinaries();
+    } catch {
+      // Download Video is off, or yt-dlp is gone.
+      return null;
     }
-    return biggest?.file ?? null;
+    if (!bin.ffmpegDir) return null;
+    return joinPieces(
+      {
+        ffmpeg: path.join(bin.ffmpegDir, exeName('ffmpeg')),
+        ffprobe: path.join(bin.ffmpegDir, exeName('ffprobe')),
+      },
+      pieces,
+      dir,
+      ext,
+      this.quitting.signal,
+    );
   }
 
   /**
@@ -1188,10 +1371,14 @@ export class DownloadManager extends EventEmitter<{
     this.store.write(
       this.list().map((job) => {
         const print = this.prints.get(job.id);
+        const made = this.made.get(job.id);
+        const placed = this.placed.get(job.id);
         return {
           ...job,
           progress: undefined,
           ...(print !== undefined && { print }),
+          ...(made && { made }),
+          ...(placed && { placed }),
           ...(this.stopped.has(job.id) && { stopped: true }),
         };
       }),
@@ -1199,43 +1386,51 @@ export class DownloadManager extends EventEmitter<{
   }
 }
 
-/** What yt-dlp says of a file it doesn't download again, as one by that name
- *  is there. It may be the person's own, and yt-dlp still writes its details
- *  into it, so its times don't tell. In the job's own temp folder, it is only
- *  a part this job had finished before. */
-const ALREADY_THERE = 'has already been downloaded';
-
-/** What yt-dlp leaves as it is when asked for sound alone. */
-const SOUND = /\.(aiff|alac|flac|m4a|mka|mp3|ogg|opus|wav|wma)$/i;
-
-/**
- * Whether a job's finished file is in the save folder already, for yt-dlp to
- * use as it is. Asked for sound alone, it takes the sound out of a video it
- * finds there and deletes the video, which may be the person's: a video is
- * never used so.
- */
-function usableThere(job: Job, name: string): boolean {
-  if (job.quality === 'audio' && !SOUND.test(name)) return false;
-  try {
-    return statSync(path.join(job.outputDir, name)).isFile();
-  } catch {
-    return false;
-  }
+/** A finished file is in a new place: where it was copied there, the copy is
+ *  what was saved from now on. Known by the first being as it was saved, and
+ *  the copy as large. Of one edited since, the copy is known only by where it
+ *  is: rules leave it, and so does the Trash. */
+function followedPrint(
+  was: SavedPrint,
+  from: string,
+  to: string,
+): SavedPrint | null {
+  const first = lookSaved(from);
+  if (!first || !stillSaved(was, first)) return was;
+  const now = lookSaved(to);
+  const same = unchanged(was, first) && now?.file && now.size === was.size;
+  return same ? now : null;
 }
 
-/** What a file saved since `startedAt` is; null for one that was there
- *  already, untouched, which yt-dlp names as if it had saved it: that may
- *  be the person's own. Told by when it was last put or changed
- *  there, as it may be given its site's older time. */
-function savedSince(file: string, startedAt: number): SavedPrint | null {
+/** Which video a saved lookup is of, in its site's own words; null if that
+ *  can't be told. */
+async function videoOf(infoPath: string): Promise<unknown[] | null> {
   try {
-    const info = lstatSync(file);
-    return info.ctimeMs >= startedAt - TIME_SLACK_MS
-      ? savedPrintOf(info)
-      : null;
+    const info = JSON.parse(await fs.readFile(infoPath, 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    const { extractor_key: site, id, webpage_url: url, duration } = info;
+    if (typeof id !== 'string' || typeof url !== 'string') return null;
+    return [site ?? null, id, url, duration ?? null];
   } catch {
     return null;
   }
+}
+
+/** Whether an error says there is nothing more of a stream to be had: not
+ *  one that may pass, nor one the person can do something about. */
+const isOver = ({ category, action, retryable }: JobError) =>
+  !retryable && action === 'none' && category !== 'engine_missing';
+
+/** A recording that couldn't be put in the save folder, and is still there
+ *  to be. */
+function keptError(error: unknown): JobError {
+  const said = saveError(error);
+  return {
+    ...said,
+    message: `${said.message} What was recorded is kept: try again to save it.`,
+  };
 }
 
 /** A finished file's size in bytes, or undefined if it can't be read. */
