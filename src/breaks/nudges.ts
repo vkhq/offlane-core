@@ -35,6 +35,7 @@ import {
 import { writeTextAtomic } from '../files';
 import type { NoteWindow } from '../launcher/notify';
 import { openKept } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 /** The settings and the stretch so far, as a face is given them. */
 export interface BreaksState {
@@ -157,6 +158,11 @@ export class BreakNudges {
     this.settings = next;
     this.run();
     return this.state();
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.writing);
   }
 
   /** Looks at the clock now, and nudges if one is due and nothing holds it

@@ -62,6 +62,7 @@ import type { ClipboardFeature } from './clipboard/feature';
 import type { ProjectStore } from '../../projects/store';
 import type { RecipeStore } from '../../recipes/store';
 import { HELD_CHANGE, isAsideOf, openKept } from '../../storage/kept';
+import { lastWrite } from '../../storage/lastWrites';
 import type { Snippets } from './snippets';
 
 /** The scheduler's job that makes the next automatic backup. */
@@ -150,6 +151,8 @@ const EVERY_LABELS: Record<BackupEvery, string> = {
 export class Backups {
   /** One automatic backup at a time. */
   private making: Promise<void> | null = null;
+  /** Writes of how often they are made, one at a time. */
+  private writing: Promise<void> = Promise.resolve();
   /** Whether a failed one was said already. */
   private toldFailed = false;
   /** Set when the automatic backups' file is a newer Offlane's: they are
@@ -643,7 +646,20 @@ export class Backups {
     }
   }
 
-  private async keepState(state: Automatic): Promise<void> {
+  private keepState(state: Automatic): Promise<void> {
+    const write = this.writing.then(() => this.writeState(state));
+    // The next write waits for this one whether or not it worked.
+    this.writing = write.catch(() => {});
+    return write;
+  }
+
+  /** Resolves once how often they are made is written, as the core quits. A
+   *  backup being made isn't waited for: it is made anew next time. */
+  written(): Promise<void> {
+    return lastWrite(() => this.writing);
+  }
+
+  private async writeState(state: Automatic): Promise<void> {
     if (this.held) return;
     if (state.every === 'off') {
       // Off, nothing of the password is left, wrapped or not: a copy set
@@ -915,6 +931,7 @@ export class Backups {
    *  with everything else it kept. */
   async reset(): Promise<void> {
     await this.making?.catch(() => undefined);
+    await this.written();
     await rm(this.deps.dir, { recursive: true, force: true });
     await this.keepJob();
   }

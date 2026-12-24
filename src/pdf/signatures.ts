@@ -47,6 +47,7 @@ import {
   type SignatureList,
 } from '../../shared/pdf/signatures';
 import { judgeSealed, noteNewer, sealedNewer, setAside } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 /** Wraps the key, as the launcher's database does, and says whether it can
  *  be used at all. In the app, safeStorage's async calls. */
@@ -388,6 +389,11 @@ export class SignatureStore {
       );
       throw new SignatureError(FAILED[doing]);
     });
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.queue);
   }
 
   /** Now, but always after the newest, so that the list keeps the order

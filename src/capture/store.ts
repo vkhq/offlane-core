@@ -63,6 +63,7 @@ import {
 } from '../../shared/capture/types';
 import { readOwnFile, writeTextAtomic } from '../files';
 import { isAsideOf, openKept } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 /** The list, in the capture folder. */
 export const CAPTURE_LIST = 'captures.json';
@@ -581,6 +582,11 @@ export class CaptureStore {
     this.state = empty();
     await this.writing;
     await rm(this.dir, { recursive: true, force: true });
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.writing);
   }
 
   /** Writes the list as it is now, after any write before it. */

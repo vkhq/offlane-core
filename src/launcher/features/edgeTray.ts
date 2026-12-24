@@ -50,6 +50,7 @@ import { FileFinder, type FinderStat } from '../fileFinder';
 import { checkPaths } from '../intake';
 import type { FoundFile } from '../providers/files';
 import type { Views } from '../views';
+import { lastWrite } from '../../storage/lastWrites';
 
 /** What the disk says of a file. */
 export type TrayStat = FinderStat;
@@ -125,6 +126,11 @@ export class EdgeTray {
     const done = this.turn.then(work);
     this.turn = done.catch(() => {});
     return done;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.turn);
   }
 
   /** A file as the disk has it now; null if nothing is there. */

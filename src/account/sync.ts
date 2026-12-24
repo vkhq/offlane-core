@@ -41,6 +41,7 @@ import {
 import type { RandomBytes } from './pkce';
 import type { SessionTimers } from './session';
 import { isAsideOf, judgeText, noteNewer, setAside } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 export const SYNC_FILE = 'sync.json';
 
@@ -418,6 +419,11 @@ export class AccountSync {
   stop(): void {
     this.stopped = true;
     this.clearTimer();
+  }
+
+  /** Waits for writes to the file alone, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.queue);
   }
 
   /** Waits until nothing begun is still under way. For tests. */

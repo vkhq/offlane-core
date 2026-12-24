@@ -92,6 +92,8 @@ export type AccountService = {
   wake(): void;
   /** Stops every timer, as the core quits. Nothing is forgotten. */
   stop(): void;
+  /** Waits for writes to the account's files alone, as the core quits. */
+  written(): Promise<void>;
   /** Waits until nothing begun in the background is still under way. For
    *  tests. */
   settled(): Promise<void>;
@@ -145,6 +147,7 @@ function offService(
     erase: () => removeKept(dir),
     wake: () => {},
     stop: () => {},
+    written: async () => {},
     settled: async () => {},
   };
 }
@@ -361,6 +364,11 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       pending.cancel();
       session.stop();
       sync.stop();
+    },
+
+    async written() {
+      await session.written();
+      await sync.written();
     },
 
     async settled() {

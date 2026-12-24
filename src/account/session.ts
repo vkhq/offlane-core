@@ -33,6 +33,7 @@ import {
   type SessionTokens,
 } from './firebaseRest';
 import { judgeText, noteNewer, setAside } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 /** The account, as every face is told of it. */
 export type AccountState =
@@ -383,8 +384,14 @@ export class AccountSession {
     this.clearTimer();
   }
 
+  /** Waits for writes to the files alone, as the core quits: a refresh
+   *  waits on the network, and is asked for again next time. */
+  written(): Promise<void> {
+    return lastWrite(() => this.queue);
+  }
+
   /** Waits until nothing begun is still under way: no refresh, and no
-   *  write to the files. For quitting cleanly, and for tests. */
+   *  write to the files. For tests. */
   async settled(): Promise<void> {
     for (;;) {
       const { lastRefresh, queue } = this;

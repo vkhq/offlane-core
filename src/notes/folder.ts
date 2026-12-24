@@ -44,6 +44,7 @@ import {
 } from '../../shared/notes/notes';
 import { writeTextAtomic } from '../files';
 import { openKept } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 /** Why the Notes Folder couldn't do what it was asked, in words for the
  *  person. None holds a path. */
@@ -207,6 +208,11 @@ export class NotesFolder {
     const run = this.queue.then(work);
     this.queue = run.catch(() => {});
     return run;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.queue);
   }
 
   /** The choice kept. One that can't be read is none: the folder is off,

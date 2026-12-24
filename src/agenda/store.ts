@@ -8,6 +8,7 @@
 import { checkCalendarChoice } from '../../shared/agenda/checks';
 import { writeTextAtomic } from '../files';
 import { openKept } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 /** The calendars chosen, by id; null for every one, as it starts. */
 export type CalendarChoice = string[] | null;
@@ -51,6 +52,11 @@ export class AgendaStore {
       return opened.state === 'read' ? choiceOf(opened.value) : null;
     });
     return this.loaded;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.writing);
   }
 
   async setChoice(choice: CalendarChoice): Promise<CalendarChoice> {

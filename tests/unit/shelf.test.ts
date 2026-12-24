@@ -1172,6 +1172,21 @@ describe('where the shelf is kept', () => {
     assert.equal(await file.read(), null);
   });
 
+  test('one still being kept as it is erased doesn’t come back', async () => {
+    const { database, file, dir } = setUp();
+    await file.write(sampleShelf());
+    const writes = [file.write(sampleShelf()), file.write(sampleShelf())];
+    const over = Promise.allSettled(writes);
+    await database.erase();
+    // Neither is said to be kept: the apps in it would be closed for it.
+    assert.deepEqual(
+      (await over).map(({ status }) => status),
+      ['rejected', 'rejected'],
+    );
+    assert.equal(existsSync(path.join(dir, SHELF_FILE)), false);
+    assert.equal(await file.read(), null);
+  });
+
   test('one that can’t be read with the key there is now is deleted', async () => {
     const { file, dir } = setUp();
     await file.write(sampleShelf());

@@ -38,6 +38,7 @@ import type { AgendaAccess, AgendaEvent } from '../../shared/agenda/types';
 import { writeTextAtomic } from '../files';
 import type { NoteWindow } from '../launcher/notify';
 import { openKept } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 import type { Agenda } from './agenda';
 
 /** How often the week is looked at while the notification is on. */
@@ -187,6 +188,11 @@ export class EventAlerts {
     // The next write waits for this one whether or not it worked.
     this.writing = write.catch(() => {});
     return write;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.writing);
   }
 
   /** Looks at the week now, and tells of any event about to start. */

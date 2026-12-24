@@ -16,6 +16,7 @@ import {
   sealedNewer,
   setAside,
 } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 import type { LauncherDatabase } from './database';
 import { SHELF_FILE } from './db';
 
@@ -26,6 +27,7 @@ const UNREADABLE =
   'The shelved session couldn’t be decrypted, as the launcher’s key couldn’t be read';
 const UNKEPT =
   'The session couldn’t be shelved, as the launcher’s key couldn’t be read';
+const ERASED = 'The session couldn’t be shelved, as the launcher was reset';
 
 export interface ShelfFileDeps {
   /** The launcher's folder, where the database is. */
@@ -37,12 +39,17 @@ export class ShelfFile {
   /** Set when the file is a newer Offlane's: it is left as it is, and
    *  nothing is written over it until Offlane is updated. */
   private held = false;
+  /** Writes in the order they were made, one at a time. */
+  private writing: Promise<void> = Promise.resolve();
+  /** Bumped by each erase, so what was asked for before it isn't kept. */
+  private erased = 0;
 
   constructor(private readonly deps: ShelfFileDeps) {
     // Resetting the launcher deletes the file with the rest, so there is
     // nothing of a newer Offlane's left to keep as it was.
     deps.database.onErase(() => {
       this.held = false;
+      this.erased += 1;
     });
   }
 
@@ -93,7 +100,21 @@ export class ShelfFile {
 
   /** Keeps a shelf in place of any before, making the database if there
    *  is none yet, for its key. */
-  async write(shelf: Shelf): Promise<void> {
+  write(shelf: Shelf): Promise<void> {
+    const { erased } = this;
+    const write = this.writing.then(() => this.writeNow(shelf, erased));
+    // The next write waits for this one whether or not it worked.
+    this.writing = write.catch(() => {});
+    return write;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.writing);
+  }
+
+  private async writeNow(shelf: Shelf, erased: number): Promise<void> {
+    if (erased !== this.erased) throw new Error(ERASED);
     // Apps closed to be shelved must be kept, so none are while they can't.
     if (this.held) throw new Error(HELD_CHANGE);
     const db = await this.deps.database.open(USER, { create: true });
@@ -103,6 +124,11 @@ export class ShelfFile {
       const half = `${this.file}.tmp`;
       await writeFile(half, sealed, { mode: 0o600 });
       await rename(half, this.file);
+      // Erased even as it was moved into place: it goes with the rest.
+      if (erased !== this.erased) {
+        await this.remove();
+        throw new Error(ERASED);
+      }
     } finally {
       this.deps.database.release(USER);
     }

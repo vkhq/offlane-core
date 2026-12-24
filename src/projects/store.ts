@@ -37,6 +37,7 @@ import {
   sealedNewer,
   setAside,
 } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 import type { LauncherDatabase } from '../launcher/database';
 import { PROJECTS_FILE } from '../launcher/db';
 
@@ -157,6 +158,11 @@ export class ProjectStore {
     const done = this.turn.then(work);
     this.turn = done.catch(() => {});
     return done;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.turn);
   }
 
   /** What the file holds; nothing where there is none. Throws only when

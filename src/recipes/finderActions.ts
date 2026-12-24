@@ -28,6 +28,7 @@ import {
   readQuickAction,
 } from '../../shared/recipes/quickAction';
 import { isRecipeId } from '../../shared/recipes/types';
+import { lastWrite } from '../storage/lastWrites';
 
 /** How many names are tried for a new Quick Action before giving up. */
 const MAX_TRIES = 50;
@@ -66,6 +67,11 @@ export class FinderActions {
     const done = this.turn.then(work);
     this.turn = done.catch(() => {});
     return done;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.turn);
   }
 
   /** The recipes shown in Finder now, by id. */

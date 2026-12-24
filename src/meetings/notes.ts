@@ -74,6 +74,7 @@ import { HelperError } from '../helper/run';
 import type { NotesFolder } from '../notes/folder';
 import type { RecordingsLibrary } from '../recordings/library';
 import { openKept } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 
 /** The model engines, as the core's engines offer them. */
 export interface NotesEngines {
@@ -199,6 +200,11 @@ export class MeetingNotesMaker {
     this.writing = write.catch(() => {});
     await write;
     this.settings = next;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.writing);
   }
 
   /** The engine notes would be written by now; null for none. */

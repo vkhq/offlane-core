@@ -56,6 +56,7 @@ import {
   sealedNewer,
   setAside,
 } from '../storage/kept';
+import { lastWrite } from '../storage/lastWrites';
 import { type LauncherDb, RECORDING_WORDS_DIR } from '../launcher/db';
 import type { WatchFolder } from '../launcher/screenshots/watch';
 
@@ -425,6 +426,11 @@ export class SaidIndex {
     });
     this.chain = run.catch(() => {});
     return run;
+  }
+
+  /** Resolves once every change asked for is written, as the core quits. */
+  written(): Promise<void> {
+    return lastWrite(() => this.chain);
   }
 
   // ---- Opening
