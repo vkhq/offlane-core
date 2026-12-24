@@ -115,10 +115,33 @@ export async function moveNew(
 }
 
 /**
+ * Gives `file` the time it is now. A result can be made well before it gets
+ * its name, and a link keeps the older time: the queue, which deletes what
+ * a run that fails had saved only if it changed since its name was claimed,
+ * would take it for the person's and leave it.
+ */
+async function giveTimeNow(file: string): Promise<void> {
+  let handle;
+  try {
+    handle = await open(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const now = new Date();
+    if ((await handle.stat()).isFile()) await handle.utimes(now, now);
+  } catch {
+    // Left as it was made: a result is still a result.
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/**
  * Moves a tool's result as moveNew does. It is given the permissions a new
- * file gets first, so every result has the same.
+ * file gets first, so every result has the same, and the time it is saved.
  */
 export async function placeFile(from: string, to: string) {
+  await giveTimeNow(from);
   await giveNewFileMode(from);
   await moveNew(from, to);
 }

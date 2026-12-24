@@ -11,6 +11,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -37,6 +38,7 @@ import {
   type SavedRecord,
   stillSaved,
 } from '../../src/storage/savedFiles';
+import { placeFile } from '../../src/tools/output';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import { bundledTools } from '../../src/tools/registry';
 import { localOwner } from '../../shared/core/owner';
@@ -243,6 +245,45 @@ describe('what a run that fails had made', () => {
     await failed;
     assert.equal(readFileSync(made[0], 'utf8'), 'their own');
     assert.ok(!existsSync(made[1]));
+  });
+});
+
+describe('what a run made well before it was named', () => {
+  test('is deleted too when the run then fails', async () => {
+    const out = folder();
+    const work = folder();
+    const queue = new ToolQueue({
+      handlers: new Map([
+        [
+          'rotate',
+          {
+            options: defineOptions({}),
+            run: async ({ outputPath }) => {
+              const made = path.join(work, 'page.png');
+              writeFileSync(made, 'made');
+              // As one made while many others still were.
+              utimesSync(made, 1_000, 1_000);
+              const file = outputPath('-1', 'png');
+              await placeFile(made, file);
+              assert.ok(existsSync(file));
+              throw new Error('It couldn’t go on.');
+            },
+          } satisfies ToolHandler,
+        ],
+      ]),
+      getFfmpeg: () => null,
+      getOutputDir: () => out,
+    });
+    const input = path.join(folder(), 'a.png');
+    writeFileSync(input, 'a');
+    const failed = new Promise<string | undefined>((resolve) =>
+      queue.on('job-updated', ({ status, error }) => {
+        if (status === 'failed') resolve(error);
+      }),
+    );
+    queue.run('rotate', { files: [input], links: [], values: {} });
+    assert.equal(await failed, 'It couldn’t go on.');
+    assert.deepEqual(readdirSync(out), []);
   });
 });
 
