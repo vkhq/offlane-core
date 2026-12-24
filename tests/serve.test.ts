@@ -19,7 +19,15 @@ import {
   statSync,
   type Dirent,
 } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import { connect as dial, type Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,8 +38,10 @@ import sharp from 'sharp';
 import {
   apiSchema,
   type ApiSchema,
+  BYTES_WORDS,
   conversation,
   messageProblems,
+  type Schema,
   SCHEMA_FILE,
   validate,
   writeApiSchema,
@@ -1477,6 +1487,82 @@ describe('the API schema', { timeout: 60_000 }, () => {
         `${name} needs more than ${scope}`,
       );
     }
+  });
+
+  test('no method takes bytes in its params, which JSON can’t carry', async () => {
+    // Bytes reach a method as base64. Where its check gives bytes, what is
+    // sent is said in WIRE_PARAMS.
+    const holdsBytes = (value: unknown, seen: Set<string>): boolean => {
+      if (Array.isArray(value)) {
+        return value.some((each) => holdsBytes(each, seen));
+      }
+      if (typeof value !== 'object' || value === null) return false;
+      const { $ref, description } = value as Schema;
+      if (description === BYTES_WORDS) return true;
+      if ($ref && !seen.has($ref)) {
+        seen.add($ref);
+        const def = schema.$defs[$ref.replace('#/$defs/', '')];
+        if (holdsBytes(def, seen)) return true;
+      }
+      return Object.values(value).some((each) => holdsBytes(each, seen));
+    };
+    // It is found where there is some.
+    assert.ok(
+      holdsBytes(
+        { properties: { png: { description: BYTES_WORDS } } },
+        new Set(),
+      ),
+    );
+    for (const [name, { params }] of Object.entries(schema.methods)) {
+      assert.ok(!holdsBytes(params, new Set()), `${name} takes raw bytes`);
+    }
+
+    // Params checked elsewhere say nothing of their type, so the checks for
+    // bytes themselves are counted. Each file here either takes base64 too,
+    // or looks at what never came from a client.
+    const known: Record<string, number> = {
+      // From a client, as base64 too.
+      'shared/pdf/signatures.ts': 1,
+      'src/methods/pad.ts': 1,
+      'src/methods/recordings.ts': 2,
+      // From the clipboard, the native parts and the PDF worker.
+      'src/launcher/features/windowList.ts': 1,
+      'src/native/keychain.ts': 1,
+      'src/pdf/messages.ts': 2,
+      'src/tweaks/finderKeys.ts': 1,
+    };
+    const check =
+      /instanceof\s+(?:Uint8Array|Uint8ClampedArray|ArrayBuffer|DataView|Buffer)\b|\b(?:isBuffer|isView|isUint8Array|isArrayBuffer|isAnyArrayBuffer)\(/g;
+    const found: Record<string, number> = {};
+    for (const folder of ['shared', 'src']) {
+      const names = await readdir(path.join(root, folder), {
+        recursive: true,
+      });
+      for (const name of names) {
+        if (!name.endsWith('.ts')) continue;
+        const file = path.posix.join(folder, name);
+        const text = await readFile(path.join(root, file), 'utf8');
+        const count = text.match(check)?.length ?? 0;
+        if (count > 0) found[file] = count;
+      }
+    }
+    assert.deepEqual(
+      found,
+      known,
+      'A check for bytes was added or removed. JSON carries none: what a client sends must be taken as base64 too.',
+    );
+  });
+
+  test('says which text is base64, and how large a signature may be', () => {
+    const { SignaturesAddParams, RecordingsAppendParams } = schema.$defs;
+    const png =
+      SignaturesAddParams.properties?.signature.properties?.png.description;
+    assert.match(png ?? '', /^Bytes as standard base64, padded\. A PNG/);
+    assert.ok(png?.includes(`at most ${MAX_SENT_BYTES} bytes`));
+    assert.match(
+      RecordingsAppendParams.properties?.data.description ?? '',
+      /^Bytes as standard base64/,
+    );
   });
 
   test('gives every topic its scope and payload, and the hello exchange', () => {

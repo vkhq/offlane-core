@@ -30,6 +30,7 @@ import {
 } from '../shared/core/principal';
 import { grantableScopes, scopes } from '../shared/core/scopes';
 import { LAGGED_TOPIC, topicNames, topicRules } from '../shared/core/topics';
+import { MAX_SENT_BYTES, MAX_SENT_TEXT } from '../shared/pdf/signatures';
 import {
   LAUNCHER_IN_APP,
   LAUNCHER_SECRET_ACCOUNT,
@@ -43,6 +44,9 @@ import {
 import { LAUNCHER_ID } from '../src/native/peer';
 import { DEV_SECRET_FILE } from '../src/serve';
 import { DEV_SECRET_ENV, PROTOCOL } from '../src/transport/handshake';
+
+/** Said where a type holds bytes, which no JSON message carries. */
+export const BYTES_WORDS = 'Bytes never go in a JSON message.';
 
 /** Where the schema goes, under dist/. */
 export const SCHEMA_FILE = 'core-api.schema.json';
@@ -221,6 +225,25 @@ export const COUNTS: Readonly<{
   params: { 'launcher.native.search': ['seq'] },
 };
 
+/** Said of text that is bytes. */
+const BASE64_WORDS = 'Bytes as standard base64, padded.';
+
+/**
+ * Text in a method's params that is bytes, by the path to it, with what is
+ * said of it: TypeScript's type says only that it is text. As with COUNTS,
+ * one that is no longer there stops the schema being written.
+ */
+export const BASE64: Readonly<Record<string, readonly [string, string]>> = {
+  'meetings.append': ['data', BASE64_WORDS],
+  'pad.picturePart': ['data', BASE64_WORDS],
+  'recordings.append': ['data', BASE64_WORDS],
+  'shortcuts.write': ['data', BASE64_WORDS],
+  'signatures.add': [
+    'signature.png',
+    `${BASE64_WORDS} A PNG of at most ${MAX_SENT_BYTES} bytes, ${MAX_SENT_TEXT} characters as base64.`,
+  ],
+};
+
 /** A whole number, 0 or more. */
 const COUNT: Schema = { type: 'integer', minimum: 0 };
 
@@ -284,6 +307,19 @@ export const WIRE_PARAMS: Readonly<Record<string, string>> = {
     id: string;
     source: 'microphone' | 'system';
     at: number;
+    data: string;
+  }`,
+  // A part of a picture, as base64.
+  'pad.picturePart': '{ upload: string; data: string }',
+  // A signature's picture is a PNG, as padded base64.
+  'signatures.add': `{
+    signature: { label: string; kind: SignatureKind; png: string; keep: boolean };
+  }`,
+  // A piece of a file, as base64, and where in the file it starts.
+  'shortcuts.write': `{
+    task: string;
+    file: number;
+    offset: number;
     data: string;
   }`,
   // The first track, with its picture, is what nothing says.
@@ -808,7 +844,7 @@ export class Converter {
       symbolName &&
       /^(Uint8Array|Buffer|ArrayBuffer|Uint8ClampedArray)$/.test(symbolName)
     ) {
-      return { not: {}, description: 'Bytes never go in a JSON message.' };
+      return { not: {}, description: BYTES_WORDS };
     }
     if (symbolName === 'Map' || symbolName === 'Set') return { type: 'object' };
 
@@ -947,6 +983,7 @@ const wireSource = () =>
     "import type { GrantDraft } from '../shared/core/grants';",
     "import type { FileRef } from './methods/tools';",
     "import type { PlayRef } from './methods/media';",
+    "import type { SignatureKind } from '../shared/pdf/signatures';",
     ...Object.entries(WIRE_PARAMS).map(
       ([name, text]) => `export type ${wireTypeName(name)} = ${text};`,
     ),
@@ -1135,12 +1172,20 @@ export function apiSchema(root: string): ApiSchema {
   for (const [name, fields] of Object.entries(COUNTS.types)) {
     countsIn(schema.$defs[name], fields, name);
   }
+  const referred = (given: Schema | undefined) =>
+    given?.$ref ? schema.$defs[given.$ref.replace(/^#\/\$defs\//, '')] : given;
   for (const [name, fields] of Object.entries(COUNTS.params)) {
-    const params = methods[name]?.params;
-    const object = params?.$ref
-      ? schema.$defs[params.$ref.replace(/^#\/\$defs\//, '')]
-      : params;
-    countsIn(object, fields, `${name}'s params`);
+    countsIn(referred(methods[name]?.params), fields, `${name}'s params`);
+  }
+  for (const [name, [at, description]] of Object.entries(BASE64)) {
+    const fields = at.split('.');
+    const last = fields.pop()!;
+    let object = referred(methods[name]?.params);
+    for (const field of fields) object = referred(object?.properties?.[field]);
+    if (object?.properties?.[last]?.type !== 'string') {
+      throw new Error(`${name}'s params have no text ${at} to call base64.`);
+    }
+    object.properties[last] = { type: 'string', description };
   }
   return schema;
 }
