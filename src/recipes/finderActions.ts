@@ -11,7 +11,6 @@
 import {
   lstat,
   mkdir,
-  open,
   readdir,
   rmdir,
   unlink,
@@ -28,6 +27,7 @@ import {
   readQuickAction,
 } from '../../shared/recipes/quickAction';
 import { isRecipeId } from '../../shared/recipes/types';
+import { readOwnFile } from '../files';
 import { lastWrite } from '../storage/lastWrites';
 
 /** How many names are tried for a new Quick Action before giving up. */
@@ -225,17 +225,9 @@ export class FinderActions {
 }
 
 /** A file's text if it is a plain file no larger than an Info.plist of
- *  Offlane's would be; null for anything else. */
+ *  Offlane's would be; null for anything else. What is judged is the very
+ *  file opened, so nothing can take its place before it is read. */
 async function readSmall(file: string): Promise<string | null> {
-  const info = await lstat(file);
-  if (!info.isFile() || info.size > MAX_INFO_BYTES * 4) return null;
-  const handle = await open(file, 'r');
-  try {
-    const buffer = Buffer.alloc(MAX_INFO_BYTES * 4 + 1);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    if (bytesRead > MAX_INFO_BYTES * 4) return null;
-    return buffer.subarray(0, bytesRead).toString('utf8');
-  } finally {
-    await handle.close().catch(() => {});
-  }
+  const bytes = await readOwnFile(file, { max: MAX_INFO_BYTES * 4 });
+  return bytes?.toString('utf8') ?? null;
 }

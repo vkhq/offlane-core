@@ -2,6 +2,7 @@
 // Recipes in Finder's right-click menu: the Quick Actions Offlane writes,
 // and only those, in a temporary stand-in for ~/Library/Services.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -28,6 +29,7 @@ import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
 import {
+  MAX_INFO_BYTES,
   QUICK_ACTION_FILES,
   quickActionCommand,
   quickActionFiles,
@@ -241,6 +243,36 @@ describe('Finder’s right-click menu', () => {
     await actions.removeAll();
     assert.ok(existsSync(path.join(elsewhere, QUICK_ACTION_FILES[0])));
     assert.ok(existsSync(path.join(dir, 'Linked.workflow')));
+  });
+
+  test('only its own plain files are read, however they are put there', async () => {
+    const { dir, actions } = setUp();
+    await actions.set({ id: A, name: 'Clip' }, true);
+    const file = path.join(dir, 'Clip.workflow', QUICK_ACTION_FILES[0]);
+    const good = readFileSync(file);
+    const elsewhere = path.join(newDir(), 'Info.plist');
+    writeFileSync(elsewhere, good);
+    const others: [name: string, put: () => void][] = [
+      ['a link to a good file', () => symlinkSync(elsewhere, file)],
+      [
+        'a file too large',
+        () => writeFileSync(file, Buffer.alloc(MAX_INFO_BYTES * 4 + 1, 32)),
+      ],
+      ['a folder', () => mkdirSync(file)],
+      // With no one writing to it, an open that waits would never end.
+      ['a named pipe', () => execFileSync('mkfifo', [file])],
+    ];
+    for (const [name, put] of others) {
+      rmSync(file, { recursive: true });
+      put();
+      assert.deepEqual(await actions.shown(), [], name);
+      await actions.removeAll();
+      assert.ok(readdirSync(path.dirname(file)).includes('Info.plist'), name);
+    }
+    rmSync(file);
+    writeFileSync(file, good);
+    assert.deepEqual(await actions.shown(), [A]);
+    assert.deepEqual(readFileSync(elsewhere), good);
   });
 
   test('follows the recipes kept: renamed, then deleted', async () => {
