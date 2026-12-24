@@ -2641,6 +2641,11 @@ export function composeCore(options: ComposeOptions): Core {
         console.error(`[quit] ${name} failed:`, error);
       }
     };
+    const writeSettings = () => {
+      step('settings', () => settings.flush());
+      step('tool settings', () => toolSettings.flush());
+      step('Home layout', () => homeLayout.flush());
+    };
     step('calls', () => registry.close());
     // Tweaks stop first, the last started first, so nothing they changed
     // is left changed by a core that won't be there to put it back; then
@@ -2721,6 +2726,10 @@ export function composeCore(options: ComposeOptions): Core {
     const shellsStopped = stopShellReads().catch((error: unknown) =>
       console.error('[quit] shells failed:', error),
     );
+    // What the person set is written now, and again at the end for what
+    // changes meanwhile: the waits below may together outlast SHUTDOWN_MS,
+    // when the process ends whatever is left to do.
+    writeSettings();
     // Downloads stop before the process does: yt-dlp and ffmpeg run in
     // their own process group, so they would otherwise keep writing after
     // it's gone. Their .part files stay, and the jobs resume next time.
@@ -2768,9 +2777,7 @@ export function composeCore(options: ComposeOptions): Core {
     // The account's waits end; the session stays kept for the next start.
     step('account', () => account.stop());
     step('launcher store', () => launcherLife?.flush());
-    step('settings', () => settings.flush());
-    step('tool settings', () => toolSettings.flush());
-    step('Home layout', () => homeLayout.flush());
+    writeSettings();
     step('recordings library', () => recordingsLibrary.flush());
     step('sessions', () => sessions.close());
     // Grants are written as they change; only the wait for ones that run

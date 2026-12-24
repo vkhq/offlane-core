@@ -14,6 +14,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { localOwner } from '../../../shared/core/owner';
+import type { Settings } from '../../../shared/types';
 import type { CallContext } from '../../../src/api/method';
 import {
   composeCore,
@@ -30,6 +31,9 @@ import { watchBundle } from '../../../src/lifecycle/bundle';
 import { AGENT_LABEL, RESTART_EXIT_CODE } from '../../../src/lifecycle/login';
 import type * as MainModule from '../../../src/main';
 import { RulesFile } from '../../../src/rules/file';
+import { HomeLayoutStore } from '../../../src/storage/home-layout';
+import { SettingsStore } from '../../../src/storage/settings';
+import { ToolSettings } from '../../../src/storage/tool-settings';
 import { REAL_ENTRY, startIndexChild } from '../../fakes/indexChild';
 
 let main: typeof MainModule;
@@ -338,4 +342,34 @@ describe('the folder rules changed just before the core ends', () => {
     await resetting;
     assert.deepEqual((await run.next()).rules, []);
   });
+});
+
+test('what the person set is written before the waits as the core quits, and after', async (t) => {
+  const run = await running();
+  const stores = [SettingsStore, ToolSettings, HomeLayoutStore];
+  const flushes = stores.map((store) =>
+    t.mock.method(store.prototype as { flush(): void }, 'flush'),
+  );
+  const counts = () => flushes.map(({ mock }) => mock.callCount());
+  const { manager, settings } = run.core.local;
+  const file = path.join(run.dir, 'userData', 'settings.json');
+  const kept = () =>
+    (JSON.parse(readFileSync(file, 'utf8')) as Settings).maxConcurrent;
+  const shutdown = manager.shutdown.bind(manager);
+  let first: number[] = [];
+  let early = 0;
+  t.mock.method(manager, 'shutdown', async () => {
+    first = counts();
+    early = kept();
+    // Changed as the downloads stop: the second write has it.
+    settings.update({ maxConcurrent: 5 });
+    await shutdown();
+  });
+  settings.update({ maxConcurrent: 4 });
+  await run.call('core.quit');
+  await run.ended;
+  assert.deepEqual(first, [1, 1, 1]);
+  assert.equal(early, 4);
+  assert.ok(counts().every((count) => count >= 2));
+  assert.equal(kept(), 5);
 });
