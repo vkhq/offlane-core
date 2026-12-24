@@ -55,6 +55,10 @@ interface Setup {
   lastEnds?: boolean;
   move?: MoveNew;
   noFfmpeg?: boolean;
+  /** What yt-dlp names it; NAME if not given. */
+  name?: string;
+  /** How many run at once. */
+  maxConcurrent?: number;
 }
 
 /** One recording's place: its yt-dlp, folders and managers. */
@@ -72,7 +76,7 @@ function placeFor(setup: Setup) {
   writeFileSync(
     ytdlp,
     `#!/bin/sh
-name='${NAME}'
+name='${setup.name ?? NAME}'
 ran=$(wc -l < '${count}')
 for arg in "$@"; do
   if [ "$arg" = -J ]; then
@@ -113,7 +117,10 @@ case ' ${(setup.finishes ?? []).join(' ')} ' in
 esac
 echo '${MARK.progress}{"fmt":"1","p":{"status":"downloading","downloaded_bytes":1}}'
 ${setup.lastEnds ? `if [ "$ran" = ${over} ]; then done_; fi` : ''}
-for i in $(seq 200); do sleep 0.05; done
+for i in $(seq 200); do
+  if [ -e '${dir}/fail' ]; then exit 1; fi
+  sleep 0.05
+done
 exit 1
 `,
   );
@@ -129,14 +136,20 @@ exit 1
           pathDirs: [],
         }) as never,
       getSettings: () =>
-        ({ downloadDir: out, maxConcurrent: 4, perSiteLimit: 4 }) as Settings,
+        ({
+          downloadDir: out,
+          maxConcurrent: setup.maxConcurrent ?? 4,
+          perSiteLimit: 4,
+        }) as Settings,
       workDir,
       ...(move && { move }),
     });
   };
   /** How many runs have begun to record. */
   const ran = () => readFileSync(count, 'utf8').length;
-  return { out, workDir, manager, ran };
+  /** Ends the run under way as yt-dlp's own failure would. */
+  const failNow = () => writeFileSync(path.join(dir, 'fail'), '');
+  return { out, workDir, manager, ran, failNow };
 }
 
 const jobWhen = (
@@ -184,12 +197,17 @@ const pause = async (manager: DownloadManager, id: string) => {
 };
 
 /** Starts a recording, and pauses and resumes it until run `runs` has its
- *  piece. */
-const record = async (place: Place, manager: DownloadManager, runs: number) => {
+ *  piece. Its first is run `first` of the place. */
+const record = async (
+  place: Place,
+  manager: DownloadManager,
+  runs: number,
+  first = 1,
+) => {
   const [{ id }] = manager.enqueue([
     { url: 'https://example.com/live', quality: 'best', subtitles: false },
   ]);
-  await recorded(place, manager, id, 1);
+  await recorded(place, manager, id, first);
   for (let n = 2; n <= runs; n += 1) {
     await pause(manager, id);
     manager.resume(id);
@@ -209,6 +227,17 @@ const jobAgain = (manager: DownloadManager, id: string) =>
       resolve(job);
     };
     manager.on('job-updated', listener);
+  });
+
+/** Resolves as a job leaves the list, with what `look` says right then. */
+const removed = <T>(manager: DownloadManager, id: string, look: () => T) =>
+  new Promise<T>((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error('never went')), 20_000);
+    manager.on('job-removed', (gone) => {
+      if (gone !== id) return;
+      clearTimeout(late);
+      resolve(look());
+    });
   });
 
 const stop = (manager: DownloadManager, id: string) => {
@@ -590,28 +619,74 @@ describe('a recording paused and resumed', { skip: noFfmpeg ?? false }, () => {
         pictures(path.join(place.out, NAME)),
         pictures(one) + pictures(two),
       );
+      await settled();
+      // Cancelling leaves it on the list, as finished; the others don't.
+      assert.equal(
+        manager.get(id)?.status,
+        what === 'is cancelled' ? 'completed' : undefined,
+      );
       await cleaned(place, manager);
     });
   }
 
-  test('is saved when it is taken off the list while paused', async () => {
-    const place = placeFor({ pieces: [one, two] });
+  const states: [
+    string,
+    (place: Place, manager: DownloadManager, id: string) => Promise<unknown>,
+  ][] = [
+    ['records', async () => {}],
+    ['is paused', (_, manager, id) => pause(manager, id)],
+    [
+      'waits for its turn',
+      async (place, manager, id) => {
+        await pause(manager, id);
+        await record(place, manager, 1, 3);
+        manager.resume(id);
+        assert.equal(manager.get(id)?.status, 'queued');
+      },
+    ],
+    [
+      'has failed',
+      async (place, manager, id) => {
+        place.failNow();
+        await jobWhen(manager, id, (job) => job.status === 'failed');
+        await settled();
+      },
+    ],
+  ];
+  for (const [state, reach] of states) {
+    test(`taken off the list while it ${state} goes once it is saved`, async () => {
+      const place = placeFor({ pieces: [one, two, three], maxConcurrent: 1 });
+      const manager = place.manager();
+      const id = await record(place, manager, 2);
+      await reach(place, manager, id);
+      const gone = removed(manager, id, () => readdirSync(place.out));
+      manager.remove(id);
+      // Pressed again, it is still saved once.
+      manager.remove(id);
+      assert.ok(manager.get(id), 'it stays until it is saved');
+      assert.deepEqual(await gone, [NAME]);
+      assert.equal(manager.get(id), undefined);
+      const saved = path.join(place.out, NAME);
+      assert.equal(pictures(saved), pictures(one) + pictures(two));
+      await settled();
+      assert.ok(!existsSync(path.join(place.workDir, 'jobs', id)));
+      await manager.shutdown();
+      const later = place.manager();
+      assert.equal(later.get(id), undefined);
+      await later.shutdown();
+    });
+  }
+
+  test('taken off the list with nothing recorded just goes', async () => {
+    const empty = path.join(folder(), 'empty');
+    writeFileSync(empty, '');
+    const place = placeFor({ pieces: [empty] });
     const manager = place.manager();
-    const id = await record(place, manager, 2);
+    const id = await record(place, manager, 1);
     await pause(manager, id);
+    const gone = removed(manager, id, () => readdirSync(place.out));
     manager.remove(id);
-    assert.equal(manager.get(id), undefined);
-    const by = Date.now() + 20_000;
-    while (existsSync(path.join(place.workDir, 'jobs', id))) {
-      assert.ok(Date.now() < by, 'it was never saved');
-      await settled(10);
-    }
-    assert.deepEqual(readdirSync(place.out), [NAME]);
-    assert.equal(
-      pictures(path.join(place.out, NAME)),
-      pictures(one) + pictures(two),
-    );
-    assert.deepEqual(manager.list(), []);
+    assert.deepEqual(await gone, []);
     await cleaned(place, manager);
   });
 
@@ -658,15 +733,27 @@ describe('a recording paused and resumed', { skip: noFfmpeg ?? false }, () => {
     await cleaned(place, manager);
   });
 
-  test('taken off the list right before a quit is saved in pieces', async () => {
-    const place = placeFor({ pieces: [one, two] });
-    const manager = place.manager();
-    const id = await record(place, manager, 2);
-    manager.remove(id);
-    await manager.shutdown();
-    assert.deepEqual(readdirSync(place.out).sort(), [numbered(2), NAME]);
-    assert.ok(!existsSync(path.join(place.workDir, 'jobs', id)));
-  });
+  for (const paused of [false, true]) {
+    test(`taken off the list right before a quit${paused ? ', while paused,' : ''} is saved at the next start, and goes`, async () => {
+      const place = placeFor({ pieces: [one, two] });
+      const manager = place.manager();
+      const id = await record(place, manager, 2);
+      if (paused) await pause(manager, id);
+      manager.remove(id);
+      await manager.shutdown();
+      assert.deepEqual(readdirSync(place.out), []);
+      const later = place.manager();
+      assert.ok(!('leaving' in later.list()[0]));
+      const gone = removed(later, id, () => readdirSync(place.out));
+      later.start();
+      assert.deepEqual(await gone, [NAME]);
+      assert.equal(
+        pictures(path.join(place.out, NAME)),
+        pictures(one) + pictures(two),
+      );
+      await cleaned(place, later);
+    });
+  }
 
   test('loses no picture when a piece ends in the middle of a packet', async () => {
     const place = placeFor({ pieces: [one, two] });

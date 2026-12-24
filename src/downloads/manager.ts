@@ -85,14 +85,16 @@ type Placed = {
 };
 
 /** A job as jobs.json keeps it: with what its file was as it was saved, what
- *  that was made from, every file of a recording saved as several, and
- *  whether it is a live recording the person stopped that isn't in the save
- *  folder yet. None is ever told to a page. */
+ *  that was made from, every file of a recording saved as several, whether
+ *  it is a live recording the person stopped that isn't in the save folder
+ *  yet, and whether it leaves the list once it is. None is ever told to a
+ *  page. */
 type KeptJob = Job & {
   print?: SavedPrint | null;
   made?: Made;
   placed?: Placed[];
   stopped?: boolean;
+  leaving?: boolean;
 };
 
 /** What the last session noted a download was made as, or nothing if it
@@ -195,6 +197,9 @@ export class DownloadManager extends EventEmitter<{
   /** Live recordings the person stopped that aren't in the save folder yet:
    *  a new run of one only moves it, and never records over it. */
   private stopped = new Set<string>();
+  /** Live recordings taken off the list, which stay on it until what they
+   *  recorded is in the save folder. */
+  private leaving = new Set<string>();
   private lastEmit = new Map<string, number>();
   /** Jobs running as their save folder moved: where it was and is now, so
    *  what yt-dlp still saves where it was is put where it is. */
@@ -211,12 +216,13 @@ export class DownloadManager extends EventEmitter<{
       shape: 'list',
     });
     for (const kept of this.store.read([])) {
-      const { print, made, placed, stopped, ...job } = kept;
+      const { print, made, placed, stopped, leaving, ...job } = kept;
       const madeAs = readMade(made);
       if (madeAs) this.made.set(job.id, madeAs);
       const files = readPlaced(placed);
       if (files.length > 0) this.placed.set(job.id, files);
       if (stopped === true) this.stopped.add(job.id);
+      if (leaving === true) this.leaving.add(job.id);
       if (print !== undefined) this.prints.set(job.id, readSavedPrint(print));
       // Jobs running at quit go back in the queue; their .part files are
       // still in the temp folder, so yt-dlp resumes them.
@@ -232,6 +238,11 @@ export class DownloadManager extends EventEmitter<{
     // isn't kept across launches), so the files left from the last session
     // are only taking up space.
     void this.clearProbeCache();
+    // Ended right before Offlane did, with only the list left to leave.
+    for (const id of this.leaving) {
+      const job = this.jobs.get(id);
+      if (job) this.leave(job);
+    }
     this.pump();
     void this.fillAspects();
   }
@@ -268,8 +279,8 @@ export class DownloadManager extends EventEmitter<{
       .readdir(path.join(this.deps.workDir, 'jobs'))
       .catch(() => []);
     for (const id of dirs) {
-      // One taken off the list may still be saving what it recorded. It
-      // clears up after itself.
+      // One taken off the list may still be stopping. It clears up after
+      // itself.
       if (this.running.has(id)) continue;
       const job = this.jobs.get(id);
       if (!job || job.status === 'completed' || job.status === 'canceled') {
@@ -280,7 +291,8 @@ export class DownloadManager extends EventEmitter<{
     }
   }
 
-  /** Takes every finished, failed or cancelled download off the list. */
+  /** Takes every finished, failed or cancelled download off the list, a
+   *  recording that isn't saved yet once it is (see remove). */
   clearFinished(): void {
     for (const job of this.list()) {
       if (['completed', 'failed', 'canceled'].includes(job.status)) {
@@ -504,13 +516,14 @@ export class DownloadManager extends EventEmitter<{
     void this.discard(job);
   }
 
-  /** Whether a job that isn't running may have a recording in its folder that
-   *  isn't in the save folder yet. */
+  /** Whether a job may have a recording in its folder that isn't in the save
+   *  folder yet. */
   private mayHoldRecording(job: Job): boolean {
     return (
       job.status !== 'completed' &&
       job.status !== 'canceled' &&
-      (job.isLive === true || this.stopped.has(job.id))
+      (job.isLive === true || this.stopped.has(job.id)) &&
+      (existsSync(this.tempDirFor(job.id)) || this.placed.has(job.id))
     );
   }
 
@@ -602,15 +615,24 @@ export class DownloadManager extends EventEmitter<{
   }
 
   /** Removes the job from the list. Never deletes a finished download, nor
-   *  what a live one recorded: that is saved first, and one that can't be is
-   *  put back on the list, to say so. */
+   *  what a live one recorded: that is saved first, and the job stays on the
+   *  list until it is, or to say that it couldn't be. */
   remove(id: string): void {
     const job = this.jobs.get(id);
+    if (job && this.mayHoldRecording(job)) {
+      this.leaving.add(id);
+      this.persist();
+      this.cancel(id);
+      return;
+    }
     if (this.running.has(id)) this.cancel(id);
-    else if (job && this.mayHoldRecording(job)) {
-      this.stopped.add(id);
-      this.launch(job);
-    } else void this.cleanupTemp(id);
+    else void this.cleanupTemp(id);
+    this.forget(id);
+  }
+
+  /** Takes a job off the list, and lets go of all that is known of it. */
+  private forget(id: string): void {
+    this.leaving.delete(id);
     this.jobs.delete(id);
     this.jobInfo.delete(id);
     this.prints.delete(id);
@@ -741,10 +763,26 @@ export class DownloadManager extends EventEmitter<{
             (job.status === 'paused' || job.status === 'queued')
           ) {
             this.cancel(job.id);
+          } else if (this.leaving.has(job.id)) {
+            this.leave(job);
           }
         }
         this.pump();
       });
+  }
+
+  /** Ends taking a recording off the list, now that its run is over: it goes
+   *  once it is saved, and stays when it couldn't be, or when Offlane quit
+   *  first: then it is saved at the next start, and goes. */
+  private leave(job: Job): void {
+    if (job.status === 'failed') {
+      this.leaving.delete(job.id);
+      this.persist();
+      return;
+    }
+    if (job.status !== 'completed' && job.status !== 'canceled') return;
+    void this.cleanupTemp(job.id);
+    this.forget(job.id);
   }
 
   private async execute(job: Job, running: Running): Promise<void> {
@@ -823,7 +861,8 @@ export class DownloadManager extends EventEmitter<{
               outputDir: job.outputDir,
             })),
           );
-          this.remove(job.id);
+          await this.cleanupTemp(job.id);
+          this.forget(job.id);
           return;
         }
         const result = outcome.result;
@@ -969,6 +1008,8 @@ export class DownloadManager extends EventEmitter<{
     // resumed, which may be over.
     const nothingMore =
       recorded > 0 && (await recordedPieces(tempDir)).length === recorded;
+    // Stopped as that was looked at.
+    if (running.reason) return this.afterStop(job, running.reason);
     if (
       !lookedUp &&
       (/HTTP Error 403/i.test(error.raw) || (nothingMore && isOver(error)))
@@ -1220,9 +1261,8 @@ export class DownloadManager extends EventEmitter<{
         this.setStatus(job, 'processing');
         const { ext } = splitExtension(name);
         const joined = await this.join(pieces, joinDir, ext);
-        // Quitting: joined at the next start. One off the list won't have
-        // one, so its pieces are saved as they are.
-        if (this.shuttingDown && !joined?.file && this.jobs.has(job.id)) {
+        // Quitting: joined at the next start.
+        if (this.shuttingDown && !joined?.file) {
           job.status = 'queued';
           this.persist();
           return;
@@ -1271,10 +1311,6 @@ export class DownloadManager extends EventEmitter<{
         }
       }
     } catch (error) {
-      // One taken off the list goes back on it, or nobody would know of what
-      // is still in its folder.
-      this.jobs.set(job.id, job);
-      if (placed.length > 0) this.placed.set(job.id, placed);
       return this.fail(job, keptError(error));
     } finally {
       await fs.rm(joinDir, { recursive: true, force: true }).catch(() => {});
@@ -1417,6 +1453,7 @@ export class DownloadManager extends EventEmitter<{
           ...(made && { made }),
           ...(placed && { placed }),
           ...(this.stopped.has(job.id) && { stopped: true }),
+          ...(this.leaving.has(job.id) && { leaving: true }),
         };
       }),
     );
