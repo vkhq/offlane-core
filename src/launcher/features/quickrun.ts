@@ -239,6 +239,9 @@ interface Batch {
   folders: string[];
   /** Folders its jobs owned whole: Undo takes them with its files. */
   owned: string[];
+  /** What each of those was as its job ended: another folder put there
+   *  since isn't taken. */
+  ownedMade: Map<string, Fingerprint | null>;
   /** Every one has ended. */
   ended: boolean;
   endedAt?: number;
@@ -433,6 +436,7 @@ export class QuickRuns {
       saved: [],
       folders: [],
       owned: [],
+      ownedMade: new Map(),
       ended: false,
       seen: false,
       carded: true,
@@ -859,6 +863,7 @@ export class QuickRuns {
       saved: [],
       folders: [],
       owned: [],
+      ownedMade: new Map(),
       ended: false,
       seen: false,
       carded: true,
@@ -1031,9 +1036,11 @@ export class QuickRuns {
     };
     batch.saved.push(...outputs.map(() => place));
     batch.folders.push(...(this.deps.queue.foldersOf?.(job.id) ?? []));
-    batch.owned.push(...(this.deps.queue.ownedFoldersOf?.(job.id) ?? []));
+    const owned = this.deps.queue.ownedFoldersOf?.(job.id) ?? [];
+    batch.owned.push(...owned);
     // What each is as it ends, so Undo can tell it is still the run's own.
     this.lookAt(batch, outputs, batch.made);
+    if (owned.length > 0) this.lookAt(batch, owned, batch.ownedMade);
     this.leave(batch, job.id);
   }
 
@@ -1183,7 +1190,7 @@ export class QuickRuns {
     // once they have left it empty: never one that something else is in,
     // nor any it didn't make.
     if (moved > 0) {
-      await this.trashOwned(batch.owned);
+      await this.trashOwned(batch);
       await this.trashEmptied(batch.folders);
     }
     // What is left is what is still there and wasn't moved: a file the
@@ -1239,13 +1246,17 @@ export class QuickRuns {
     };
   }
 
-  /** Moves to the Trash those of `folders`, each owned whole by a run,
-   *  that are still real folders: never a link put in one's place. */
-  private async trashOwned(folders: readonly string[]): Promise<void> {
-    const { realFolder, trash } = this.deps;
-    if (!realFolder || !trash) return;
-    for (const folder of new Set(folders)) {
+  /** Moves to the Trash the folders a run owned whole that are still the
+   *  very ones it made: never a link, nor another folder, put in one's
+   *  place. */
+  private async trashOwned({ owned, ownedMade }: Batch): Promise<void> {
+    const { look, realFolder, trash } = this.deps;
+    if (!look || !realFolder || !trash) return;
+    for (const folder of new Set(owned)) {
       try {
+        const was = ownedMade.get(folder);
+        const now = await look(folder);
+        if (!was || !now || !stillMade(was, now)) continue;
         if (await realFolder(folder)) await trash(folder);
       } catch (error) {
         console.warn('[launcher] Couldn’t move a folder to the Trash:', error);

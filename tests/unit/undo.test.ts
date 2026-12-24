@@ -326,7 +326,10 @@ describe('Undo', () => {
     const trashed: string[] = [];
     const folders = new Set(['/out/Report_files']);
     const setup = runs({
-      look: async (file) => files.get(file) ?? null,
+      look: async (file) =>
+        folders.has(file)
+          ? print({ ino: 7, file: false })
+          : (files.get(file) ?? null),
       trash: async (file) => {
         trashed.push(file);
         files.delete(file);
@@ -340,6 +343,35 @@ describe('Undo', () => {
     setup.end('0', { status: 'done' });
     assert.equal(await setup.quick.undoLatest(), 'Moved 1 file to the Trash');
     assert.deepEqual(trashed, ['/out/a-muted.mov', '/out/Report_files']);
+  });
+
+  test('another folder put in the place of one owned whole stays', async () => {
+    const trashed: string[] = [];
+    let folder: Fingerprint | null = print({ ino: 7, file: false });
+    const setup = runs({
+      look: async (file) =>
+        file === '/out/Report_files' ? folder : print({ ino: 0 }),
+      trash: async (file) => void trashed.push(file),
+      realFolder: async () => true,
+    });
+    const undone = async (id: string) => {
+      setup.quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+      setup.owned.set(id, ['/out/Report_files']);
+      setup.end(id, { status: 'done' });
+      // Its looks are in before anything takes the folder's place.
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    await undone('0');
+    folder = print({ ino: 8, file: false });
+    await setup.quick.undoLatest();
+    assert.deepEqual(trashed, ['/out/a-muted.mov']);
+
+    // Nor is one that couldn't be looked at as the run ended.
+    folder = null;
+    await undone('1');
+    folder = print({ ino: 9, file: false });
+    await setup.quick.undoLatest();
+    assert.deepEqual(trashed, ['/out/a-muted.mov', '/out/a-muted.mov']);
   });
 
   test('one owned whole stays when none of the run’s files could go, or it is a link', async () => {
