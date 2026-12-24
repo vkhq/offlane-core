@@ -318,6 +318,9 @@ interface Running extends Waiting {
 /** A rule as it is held while the core runs. */
 interface Live {
   kept: KeptRule;
+  /** How many erases there had been as it was held: with one since, nothing
+   *  more is noted of it. */
+  erased: number;
   /** `seen`, each with what it last was where its key alone doesn't say
    *  who it is; null where it does, or where that isn't known. */
   seen: Map<string, LastSeen | null>;
@@ -490,6 +493,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   private hold(kept: KeptRule, seen = seenOf(kept)): Live {
     const live: Live = {
       kept,
+      erased: this.erased,
       seen,
       state: 'off',
       ...(kept.stopped && { note: kept.stopped }),
@@ -580,6 +584,12 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     this.state = emptyState();
     this.problem = null;
     this.emit(CHANGED);
+  }
+
+  /** Whether all was erased since a rule was held, as work for it that was
+   *  under way then may still end. */
+  private wasErased(live: Live): boolean {
+    return live.erased !== this.erased;
   }
 
   /** The Mac woke: every folder is looked at again. */
@@ -956,7 +966,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       recipe = await this.deps.recipes.runnable(rule.recipeId);
     } catch (error) {
       // The recipes may be closed already: that says nothing of the file.
-      if (this.stopped) return;
+      if (this.stopped || this.wasErased(live)) return;
       live.pending.delete(item.key);
       live.seen.set(item.key, last);
       this.record(live, taken, file, {
@@ -966,7 +976,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       return;
     }
     // Stopped meanwhile: the file is taken at the next start.
-    if (this.stopped) return;
+    if (this.stopped || this.wasErased(live)) return;
     if (!item.byHand) {
       const judged = judge(rule.match, recipe.accepts, entry, now);
       if (!judged.take) {
@@ -1048,7 +1058,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const prints = await Promise.all(
       run.results.map(async (file) => {
         const now = await this.lookFile(file);
-        if (now) this.remember(now.mark);
+        if (now && !this.wasErased(live)) this.remember(now.mark);
         return [file, now?.print ?? null] as [string, Fingerprint | null];
       }),
     );
@@ -1056,6 +1066,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     // meanwhile: what was taken is what is there now, before it is dealt
     // with, or what it was as the run started if it has gone.
     const filePrint = (await this.lookFile(item.file))?.print ?? item.print;
+    // Erased meanwhile: with no rule there now, its file is left alone.
+    if (this.wasErased(live)) return;
     if (run.state === 'cancelled') {
       this.record(live, item, item.file, {
         outcome: 'cancelled',
@@ -1137,7 +1149,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       );
       this.tookAway(live, now);
       const moved = await this.lookFile(movedTo);
-      if (moved) this.remember(moved.mark);
+      if (moved && !this.wasErased(live)) this.remember(moved.mark);
       return { original: 'moved', movedTo, movedPrint: moved?.print ?? null };
     } catch (error) {
       return {
@@ -1159,8 +1171,10 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
    *  its folder already. */
   private async rememberSaved(files: readonly string[]): Promise<void> {
     if (files.length === 0 || this.live.size === 0) return;
+    const { erased } = this;
     for (const file of files) {
       const now = await this.lookFile(file);
+      if (erased !== this.erased) return;
       if (now) this.remember(now.mark);
     }
     this.keep();
@@ -1182,6 +1196,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     file: string,
     action: Partial<KeptAction> & Pick<KeptAction, 'outcome'>,
   ): void {
+    // Erased meanwhile: the file's name would come back in the log.
+    if (this.wasErased(live)) return;
     const { kept } = live;
     this.state.log.push({
       id: newId(),

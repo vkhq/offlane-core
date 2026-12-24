@@ -1678,6 +1678,42 @@ describe('what is written, and when', () => {
     assert.deepEqual((await next.rules.list()).rules, []);
   });
 
+  test('erased as a run ends or begins, nothing of it is noted', async () => {
+    // As its file is dealt with, and before that.
+    for (const late of [false, true]) {
+      const t = setUp();
+      t.runner.state.hold = true;
+      await t.rules.start();
+      await t.saveRule({ original: 'trash' });
+      await t.arrive('clip.mov');
+      const { trash } = t.deps;
+      t.deps.trash = async (file) => {
+        if (late) t.rules.erase();
+        await trash!(file);
+      };
+      t.runner.state.held.shift()!();
+      if (!late) t.rules.erase();
+      const { writes } = t.kept;
+      await t.pass(2_000);
+      await t.rules.written();
+      assert.equal(t.kept.writes, writes);
+      assert.equal(t.trashed.length, late ? 1 : 0);
+    }
+    // As its recipe is looked up.
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    t.deps.recipes.runnable = async () => {
+      t.rules.erase();
+      throw new Error('Gone');
+    };
+    const { writes } = t.kept;
+    await t.arrive('clip.mov');
+    await t.pass(2_000);
+    await t.rules.written();
+    assert.equal(t.kept.writes, writes);
+  });
+
   test('erased, a write still waiting its turn is let go of', async () => {
     const slow = slowFile();
     const t = setUp({ file: slow.file });
