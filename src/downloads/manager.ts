@@ -53,7 +53,7 @@ import {
   recordedPieces,
   recordedSubtitles,
 } from './pieces';
-import { type MoveNew, placeUnder } from './place';
+import { type MoveNew, placeUnder, shownName } from './place';
 
 /** Saved info JSON holds signed media URLs that expire within hours. */
 const probeMaxAge = 30 * 60 * 1000;
@@ -1152,9 +1152,9 @@ export class DownloadManager extends EventEmitter<{
     let file = merged
       ? await this.whereFollowed(
           job.id,
-          await placeUnder(finished, dir, name, this.deps.move),
+          await placeUnder(finished, dir, shownName(name), this.deps.move),
         )
-      : path.join(dir, name);
+      : path.join(dir, shownName(name));
     const print = merged ? lookSaved(file) : null;
     if (running.reason === 'cancel' && !job.isLive) {
       // Only what was put there just now.
@@ -1172,7 +1172,7 @@ export class DownloadManager extends EventEmitter<{
       if (other === name) continue;
       const wanted = other.startsWith(stem)
         ? `${newStem}${other.slice(stem.length)}`
-        : other;
+        : shownName(other);
       try {
         const size = (await sizeOf(path.join(doneDir, other))) ?? 0;
         const placed = await placeUnder(
@@ -1254,7 +1254,8 @@ export class DownloadManager extends EventEmitter<{
       if (placed[0]?.whole) pieces = [];
       // One name for all, however many files it takes.
       const name =
-        placed[0]?.name ?? (pieces[0] ? finishedName(pieces[0]) : '');
+        placed[0]?.name ??
+        (pieces[0] ? shownName(finishedName(pieces[0])) : '');
       let whole = false;
       // Once some are saved on their own, so are the rest.
       if (pieces.length > 1 && placed.length === 0) {

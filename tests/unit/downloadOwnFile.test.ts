@@ -27,6 +27,7 @@ import { after, describe, test } from 'node:test';
 
 import type { DownloadRequest, Job, Settings } from '../../shared/types';
 import { DownloadManager } from '../../src/downloads/manager';
+import { shownName } from '../../src/downloads/place';
 import { MARK } from '../../src/engine/args';
 import { clip, ffprobe, noFfmpeg, probe } from '../fixtures/media';
 
@@ -59,6 +60,8 @@ interface Setup {
   settings?: Partial<Settings>;
   /** The site's name for the video. */
   id?: string;
+  /** What yt-dlp names it; NAME if not given. */
+  name?: string;
 }
 
 /** A manager, and how often its yt-dlp has made a file. */
@@ -71,7 +74,7 @@ function managerAt(setup: Setup) {
   writeFileSync(
     ytdlp,
     `#!/bin/sh
-name='${NAME}'
+name='${setup.name ?? NAME}'
 for arg in "$@"; do
   if [ "$arg" = -J ]; then
     echo '{"id":"${id}","title":"Film","extractor_key":"Test","webpage_url":"https://example.com/${id}","is_live":${setup.live === true},"formats":[]}'
@@ -279,6 +282,63 @@ exit 0`,
     assert.equal(job.outputPath, path.join(out, 'Film [a].f1.mp4'));
     assert.equal(readdirSync(out).length, 3);
     await manager.shutdown();
+  });
+});
+
+describe('a name that starts with a dot', () => {
+  test('is saved without it, and so are its subtitles', async () => {
+    const out = folder();
+    const theirs = path.join(out, 'm3u8 list [a].mp4');
+    writeFileSync(theirs, 'their own film');
+    const { manager } = managerAt({
+      out,
+      name: '..m3u8 list [a].mp4',
+      make: `printf film > "$temp/$name.part"
+printf words > "$home/..m3u8 list [a].en.vtt"`,
+    });
+    const job = await download(manager);
+    assert.equal(job.outputPath, path.join(out, 'm3u8 list [a] (2).mp4'));
+    assert.deepEqual(readdirSync(out).sort(), [
+      'm3u8 list [a] (2).en.vtt',
+      'm3u8 list [a] (2).mp4',
+      'm3u8 list [a].mp4',
+    ]);
+    // It is still known as the same when asked for again.
+    const again = await download(manager);
+    assert.equal(again.outputPath, job.outputPath);
+    await manager.shutdown();
+  });
+
+  test('is lost by streams that weren’t merged too', async () => {
+    const out = folder();
+    const { manager } = managerAt({
+      out,
+      name: '.film [a].mp4',
+      make: `printf 'the picture' > "$home/.film [a].f1.mp4"
+printf sound > "$home/.film [a].f2.m4a"
+echo "${MARK.file}\\"$file\\""
+exit 0`,
+    });
+    await download(manager);
+    assert.deepEqual(readdirSync(out).sort(), [
+      'film [a].f1.mp4',
+      'film [a].f2.m4a',
+    ]);
+    await manager.shutdown();
+  });
+
+  test('is Untitled where only dots were left of its title', () => {
+    for (const [name, shown] of [
+      ['Film [a].mp4', 'Film [a].mp4'],
+      ['.m3u8 list [a].mp4', 'm3u8 list [a].mp4'],
+      ['. .hidden [a].mp4', 'hidden [a].mp4'],
+      ['.[Live] show [a].mp4', '[Live] show [a].mp4'],
+      ['... [a].mp4', 'Untitled [a].mp4'],
+      ['... [a].f1.mp4', 'Untitled [a].f1.mp4'],
+      ['...', 'Untitled'],
+    ]) {
+      assert.equal(shownName(name), shown);
+    }
   });
 });
 

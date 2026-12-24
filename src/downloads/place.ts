@@ -12,6 +12,22 @@ import { moveNew } from '../tools/output';
 /** Moves a file to a path only if nothing is there, else throws EEXIST. */
 export type MoveNew = (from: string, to: string) => Promise<void>;
 
+/** What a name is made of once nothing of the video's own is left. */
+const NO_NAME = 'Untitled';
+
+/**
+ * A name yt-dlp made, without the dots it starts with: a link to a stream's
+ * list is titled after it, ".m3u8" and all, and a file so named is hidden.
+ * One whose title was nothing but dots has only the video's id left, in its
+ * brackets, and is called Untitled.
+ */
+export function shownName(name: string): string {
+  if (!name.startsWith('.')) return name;
+  const left = name.replace(/^[.\s]+/, '');
+  if (!left) return NO_NAME;
+  return /^\[[^\]]*\](\.\w+)*$/.test(left) ? `${NO_NAME} ${left}` : left;
+}
+
 /** How many names are tried before giving up. */
 const MOST_NAMES = 1000;
 

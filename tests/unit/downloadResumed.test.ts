@@ -690,6 +690,25 @@ describe('a recording paused and resumed', { skip: noFfmpeg ?? false }, () => {
     await cleaned(place, manager);
   });
 
+  test('has no hidden name, joined or in pieces', async () => {
+    const pieces = [
+      { of: [one, two], names: ['m3u8 live [a].mp4'] },
+      {
+        of: [one, wide],
+        names: ['m3u8 live [a] (2).mp4', 'm3u8 live [a].mp4'],
+      },
+    ];
+    for (const { of, names } of pieces) {
+      const place = placeFor({ pieces: of, name: '.m3u8 live [a].mp4' });
+      const manager = place.manager();
+      const id = await record(place, manager, 2);
+      const job = await stop(manager, id);
+      assert.equal(job.status, 'completed');
+      assert.deepEqual(readdirSync(place.out).sort(), names);
+      await cleaned(place, manager);
+    }
+  });
+
   test('taken off the list with some pieces saved goes on from those', async () => {
     let moves = 0;
     const place = placeFor({
