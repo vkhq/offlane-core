@@ -202,6 +202,49 @@ describe('what tools saved', () => {
   });
 });
 
+describe('what a run that fails had made', () => {
+  test('is deleted, but not an older file put under its name meanwhile', async () => {
+    const out = folder();
+    const mine = path.join(folder(), 'mine.png');
+    writeFileSync(mine, 'their own');
+    utimesSync(mine, 1_000, 1_000);
+    const made: string[] = [];
+    const queue = new ToolQueue({
+      handlers: new Map([
+        [
+          'rotate',
+          {
+            options: defineOptions({}),
+            run: async ({ outputPath }) => {
+              for (const suffix of ['-1', '-2']) {
+                const file = outputPath(suffix, 'png');
+                writeFileSync(file, 'made');
+                made.push(file);
+              }
+              // Moved over the first, which keeps its time.
+              renameSync(mine, made[0]);
+              throw new Error('It couldn’t go on.');
+            },
+          } satisfies ToolHandler,
+        ],
+      ]),
+      getFfmpeg: () => null,
+      getOutputDir: () => out,
+    });
+    const input = path.join(folder(), 'a.png');
+    writeFileSync(input, 'a');
+    const failed = new Promise<void>((resolve) =>
+      queue.on('job-updated', ({ status }) => {
+        if (status === 'failed') resolve();
+      }),
+    );
+    queue.run('rotate', { files: [input], links: [], values: {} });
+    await failed;
+    assert.equal(readFileSync(made[0], 'utf8'), 'their own');
+    assert.ok(!existsSync(made[1]));
+  });
+});
+
 describe('records from before files were noted', () => {
   const since = Date.now();
   /** A record with only its paths, asked for a minute before its files. */

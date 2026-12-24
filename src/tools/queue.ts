@@ -400,12 +400,45 @@ const stillIn = (item: Partial<UnderWay>): item is UnderWay =>
 const clockSlackMs = 2000;
 
 /**
+ * Deletes a file a run claimed, half made or not wanted any more. Only a
+ * file, never a link, and only one changed since it was claimed: a file put
+ * there later with an older time, as a copy keeps, is the person's.
+ */
+function removeClaimedFile(item: Partial<UnderWay>) {
+  if (!stillIn(item)) return;
+  try {
+    const stat = lstatSync(item.path);
+    if (stat.isFile() && stat.mtimeMs >= item.since - clockSlackMs) {
+      rmSync(item.path, { force: true });
+    }
+  } catch {
+    // Gone already.
+  }
+}
+
+/**
+ * Deletes a folder a run claimed whole, with all it holds. Only a real
+ * folder, not a link, and one made since it was claimed, so one put there
+ * later, which keeps its older time, is the person's.
+ */
+function removeClaimedFolder(item: Partial<UnderWay>) {
+  if (!stillIn(item)) return;
+  try {
+    const stat = lstatSync(item.path);
+    const made = stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs;
+    if (stat.isDirectory() && made >= item.since - clockSlackMs) {
+      rmSync(item.path, { recursive: true, force: true });
+    }
+  } catch {
+    // Gone already.
+  }
+}
+
+/**
  * Deletes what runs under way had made when the core was stopped without
  * deleting it (killed, or the Mac lost power), as `file` lists it, then
- * the list. Only a file, never a link, and only one changed since it was
- * claimed: a file put there later with an older time, as a copy keeps, is
- * the person's. A folder goes only once nothing is left in it. What
- * `ours` names is a run's under way in this process, and stays.
+ * the list. A folder made for files goes only once nothing is left in it.
+ * What `ours` names is a run's under way in this process, and stays.
  */
 export function clearUnderWay(
   file: string,
@@ -430,32 +463,10 @@ export function clearUnderWay(
   const files = items.filter((item) => !item?.folder && !item?.whole);
   const folders = items.filter((item) => item?.folder);
   const wholes = items.filter((item) => item?.whole);
-  for (const item of files) {
-    if (!stillIn(item) || ours(item.path)) continue;
-    try {
-      const stat = lstatSync(item.path);
-      if (stat.isFile() && stat.mtimeMs >= item.since - clockSlackMs) {
-        rmSync(item.path, { force: true });
-      }
-    } catch {
-      // Gone already.
-    }
-  }
-  // A folder the run made and owned whole goes with all it holds: only a
-  // real folder, not a link, and one made since it was claimed, so one put
-  // there later, which keeps its older time, is the person's.
-  for (const item of wholes) {
-    if (!stillIn(item) || ours(item.path)) continue;
-    try {
-      const stat = lstatSync(item.path);
-      const made = stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs;
-      if (stat.isDirectory() && made >= item.since - clockSlackMs) {
-        rmSync(item.path, { recursive: true, force: true });
-      }
-    } catch {
-      // Gone already.
-    }
-  }
+  const notOurs = ({ path: at }: Partial<UnderWay>) =>
+    typeof at !== 'string' || !ours(at);
+  for (const item of files.filter(notOurs)) removeClaimedFile(item);
+  for (const item of wholes.filter(notOurs)) removeClaimedFolder(item);
   for (const item of folders) {
     if (stillIn(item) && !ours(item.path)) {
       removeMadeFolder(item.path);
@@ -1782,13 +1793,17 @@ export class ToolQueue extends EventEmitter<{
         }),
       });
     } catch (error) {
-      for (const output of entry.outputs) rmSync(output, { force: true });
+      // By its claim, not its name alone: another file may have taken the
+      // name of one it had finished.
+      const claims = (made: readonly string[]) =>
+        made.flatMap((one) => entry.claimed?.get(one) ?? []);
+      for (const item of claims(entry.outputs)) removeClaimedFile(item);
       entry.outputs = [];
       entry.prints = undefined;
       for (const folder of entry.folders) removeMadeFolder(folder);
       entry.folders = [];
       // What it claimed whole is its own, with all it holds.
-      for (const folder of entry.owned ?? []) removeOwnedFolder(folder);
+      for (const item of claims(entry.owned ?? [])) removeClaimedFolder(item);
       entry.owned = [];
       entry.settled = true;
       this.noteUnderWay();
@@ -1834,16 +1849,6 @@ function removeMadeFolder(dir: string) {
     }
   } catch {
     // Left as it is: it is only an empty folder.
-  }
-}
-
-/** Deletes a folder a job claimed whole, with all it holds: only a real
- *  folder, never a link put in its place. */
-function removeOwnedFolder(dir: string) {
-  try {
-    if (isFolder(dir)) rmSync(dir, { recursive: true, force: true });
-  } catch {
-    // Left as it is; the next start finds it no longer listed.
   }
 }
 
