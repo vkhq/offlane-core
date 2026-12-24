@@ -203,6 +203,9 @@ async function setUp(original: 'keep' | 'move', kept?: RulesState) {
     writeFileSync(input, 'video');
     const id = core.runner.start(recipe, { paths: [input] });
     await core.runner.ended(id);
+    // The rules note it by itself as it is now, before it is changed: else
+    // they would note the file as the test had left it.
+    await core.rules.idle();
     const [result] = core.runner.get(id)!.results;
     assert.ok(existsSync(result));
     return result;
