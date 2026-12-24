@@ -149,6 +149,7 @@ function fakeService() {
     start: () => void calls.push('start'),
     screenJoined: () => void calls.push('screenJoined'),
     stop: () => void calls.push('stop'),
+    lastWrites: () => ({}),
     store: {
       flush: () => void calls.push('flush'),
       jobs: () => jobs,

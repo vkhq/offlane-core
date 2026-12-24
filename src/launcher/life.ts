@@ -21,6 +21,7 @@ import {
 } from '../../shared/engineDownloads';
 import { ENGINES } from '../../shared/engines';
 import type { ToolkitStatus } from '../../shared/toolkits';
+import type { LastWrites } from '../storage/lastWrites';
 import type { LauncherService } from './index';
 
 /** Whether clipboard history is recording, paused, or neither. */
@@ -126,7 +127,7 @@ export function downloadLines({
 export interface LauncherLifeDeps {
   service: Pick<
     LauncherService,
-    'start' | 'screenJoined' | 'stop' | 'store' | 'menu'
+    'start' | 'screenJoined' | 'stop' | 'lastWrites' | 'store' | 'menu'
   > & {
     /** Whether clipboard history is recording, paused, or neither. */
     clipboardState(): ClipboardState;
@@ -186,6 +187,17 @@ export class LauncherLife {
     } finally {
       service.store.flush();
     }
+  }
+
+  /** What the service may still be writing once stopped. */
+  lastWrites(): LastWrites {
+    return this.#deps.service.lastWrites();
+  }
+
+  /** Writes what the launcher learnt since it stopped, as what ended with
+   *  the core may have changed it. */
+  flush(): void {
+    this.#deps.service.store.flush();
   }
 
   /** What the launcher is doing on its own now. */

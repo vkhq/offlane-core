@@ -237,6 +237,7 @@ import { Player } from './player';
 import { fitPicture, previewFile } from './preview';
 import { StorageInventory } from './storage/inventory';
 import { NEWER_NOTE, newerFiles } from './storage/kept';
+import { finishWrites } from './storage/lastWrites';
 import { recordAmong, SavedFiles } from './storage/savedFiles';
 import { SessionStore } from './storage/sessions';
 import { defaultSettings, SettingsStore } from './storage/settings';
@@ -461,6 +462,9 @@ export const SHUTDOWN_MS = 8000;
 /** How long shutdown waits for cancelled runs to delete what they had half
  *  made, leaving time for what is kept to be written within SHUTDOWN_MS. */
 export const TOOLS_STOP_MS = 4000;
+
+/** How long shutdown waits for what is kept to be written. */
+export const WRITES_STOP_MS = 2000;
 
 /** How long shutdown waits for the tweaks to stop. */
 export const TWEAKS_STOP_MS = 1000;
@@ -1812,10 +1816,11 @@ export function composeCore(options: ComposeOptions): Core {
   // only when a face asks, and never in the tests' hidden mode. Calendar
   // access is asked for only as the person asks for it.
   const agendaHelper = helperAgenda(runHelper);
+  const agendaStore = new AgendaStore(path.join(userData, 'agenda.json'));
   const agenda = new Agenda({
     helper: () =>
       !isPackaged && env.OFFLANE_HIDDEN === '1' ? null : agendaHelper,
-    store: new AgendaStore(path.join(userData, 'agenda.json')),
+    store: agendaStore,
     locale: () => electron.app.locale(),
     log: (message) => console.error(`[agenda] ${message}`),
   });
@@ -2737,11 +2742,32 @@ export function composeCore(options: ComposeOptions): Core {
     clearTimeout(late);
     await shellsStopped;
     await meetingStopped;
+    // Files written beside their place and then moved into it are finished,
+    // or the process could end in between and lose the last change. After the
+    // tools, as what they ended is among it; never for long, whatever hangs.
+    const unwritten = await finishWrites(
+      {
+        ...launcherLife?.lastWrites(),
+        captures: () => captureStore.written(),
+        signatures: () => signatures.written(),
+        'the agenda': () => agendaStore.written(),
+        'event alerts': () => eventAlerts.written(),
+        'break nudges': () => breaks.written(),
+        'meeting notes': () => meetingNotes.written(),
+        'the notes folder': () => notesFolder.written(),
+        'the account': () => account.written(),
+      },
+      WRITES_STOP_MS,
+    );
+    if (unwritten.length > 0) {
+      console.error(`[quit] Not written in time: ${unwritten.join(', ')}.`);
+    }
     // Usage events still waiting are sent, for two seconds at most; what
     // doesn't go stays in its file for the next start.
     await usage.shutdown().catch(() => {});
     // The account's waits end; the session stays kept for the next start.
     step('account', () => account.stop());
+    step('launcher store', () => launcherLife?.flush());
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
     step('Home layout', () => homeLayout.flush());

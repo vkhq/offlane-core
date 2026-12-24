@@ -69,6 +69,7 @@ import {
 import { type PlacingDisk, placeNew } from '../files';
 import { deleteThrough, type FolderTold, tellChanged } from '../folder/joining';
 import { LIMIT_REACHED } from '../recipes/runner';
+import { lastWrite } from '../storage/lastWrites';
 import { type SavedPrint, savedPrintOf } from '../storage/savedFiles';
 import type { SavePlace } from '../tools/outputFolder';
 import {
@@ -226,6 +227,8 @@ export interface RulesRunner {
     start: { paths: readonly string[]; recipeId?: string },
   ): string;
   on(event: 'run-updated', listener: (run: RecipeRunView) => void): unknown;
+  /** Resolves once a run has ended. */
+  ended?(id: string): Promise<void>;
 }
 
 export interface FolderRulesDeps {
@@ -371,12 +374,19 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   private readonly unshown = new Set<string>();
   private placed = new Set<string>();
   private loaded: Promise<void> | null = null;
+  /** Whether that read is over. Until then nothing is written: what is held
+   *  is empty, and would take the place of the rules there are. */
+  private known = false;
   /** Why the kept rules couldn't be read, while they can't. */
   private problem: string | null = null;
   /** Not started, or stopped: rules are kept and read, but no folder is
    *  watched and nothing runs by itself. */
   private stopped = true;
+  /** Bumped by each stop, so a start still reading the rules is let go of. */
+  private stops = 0;
   private writing: Promise<void> = Promise.resolve();
+  /** Bumped by each erase, so a write still waiting its turn is let go of. */
+  private erased = 0;
   private dirty: (() => void) | null = null;
   /** Which rule each run is for. */
   private readonly byRun = new Map<string, Live>();
@@ -444,8 +454,9 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   /** Reads the rules kept, and starts those that are on: what arrived in
    *  their folders while the core was stopped is taken now. */
   async start(): Promise<void> {
+    const { stops } = this;
     await this.ready();
-    if (!this.stopped) return;
+    if (!this.stopped || stops !== this.stops) return;
     this.stopped = false;
     this.lookAgain();
   }
@@ -457,8 +468,11 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   }
 
   private async load(): Promise<void> {
+    const { erased } = this;
     try {
-      this.state = await this.deps.file.read();
+      const state = await this.deps.file.read();
+      // Erased while it was read: it goes with the rest.
+      this.state = erased === this.erased ? state : emptyState();
       this.problem = null;
     } catch (error) {
       // Nothing is written over rules that may be readable later.
@@ -468,6 +482,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     }
     this.placed = new Set(this.state.placed);
     for (const kept of this.state.rules) this.hold(kept);
+    this.known = true;
     this.emit(CHANGED);
   }
 
@@ -522,18 +537,40 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   /**
    * Stops: no folder is watched, nothing more is started, and what changed
    * is written. Runs under way end in the runner, and are logged if this
-   * core is still here then.
+   * core is still here then: `written()` waits for them.
    */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.stops += 1;
     for (const live of this.live.values()) this.sleep(live);
     await this.flush();
+  }
+
+  /**
+   * Resolves once the runs under way as it stopped have ended and all they
+   * did is written. What there is to write already goes first, so that one
+   * slow to end holds back nothing but itself. Called once the tools have
+   * stopped, which ends those runs.
+   */
+  async written(): Promise<void> {
+    await this.writeLeft();
+    const { runs } = this.deps;
+    await Promise.all([...this.byRun.keys()].map((id) => runs.ended?.(id)));
+    while (this.work.size > 0) await Promise.all(this.work);
+    await this.writeLeft();
+  }
+
+  /** Writes what still waits to be, or waits for the write under way. */
+  private async writeLeft(): Promise<void> {
+    if (this.dirty) await this.flush();
+    await lastWrite(() => this.writing);
   }
 
   /** Lets go of everything, writing nothing: the database, and this file
    *  with it, was erased. */
   erase(): void {
     for (const live of this.live.values()) this.sleep(live);
+    this.erased += 1;
     this.dirty?.();
     this.dirty = null;
     this.live.clear();
@@ -918,6 +955,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     try {
       recipe = await this.deps.recipes.runnable(rule.recipeId);
     } catch (error) {
+      // The recipes may be closed already: that says nothing of the file.
+      if (this.stopped) return;
       live.pending.delete(item.key);
       live.seen.set(item.key, last);
       this.record(live, taken, file, {
@@ -926,6 +965,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       });
       return;
     }
+    // Stopped meanwhile: the file is taken at the next start.
+    if (this.stopped) return;
     if (!item.byHand) {
       const judged = judge(rule.match, recipe.accepts, entry, now);
       if (!judged.take) {
@@ -987,6 +1028,10 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       this.keep();
       return this.track(this.pump(live));
     }
+    // Cut short as the core stops, with nothing made: it isn't logged or
+    // remembered, so the file is taken at the next start.
+    const finished = run.state === 'done' && run.failed.length === 0;
+    if (this.stopped && !finished && run.results.length === 0) return;
     if (!item.gone) {
       live.seen.set(item.key, item.last);
     } else if (await this.cameBack(live, item)) {
@@ -1198,7 +1243,13 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
 
   // ---- Keeping
 
-  /** Writes the rules soon: changes come in bursts. */
+  /** Writes the rules now, without waiting for it: a change the person made
+   *  themselves. */
+  private keepNow(): void {
+    this.track(this.flush());
+  }
+
+  /** Writes the rules soon: changes from handling files come in bursts. */
   private keep(): void {
     if (this.dirty || this.problem) return;
     this.dirty = this.after(() => {
@@ -1211,9 +1262,13 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   async flush(): Promise<void> {
     this.dirty?.();
     this.dirty = null;
-    if (this.problem) return;
+    if (!this.known || this.problem) return;
     const state = this.snapshot();
-    const write = this.writing.then(() => this.deps.file.write(state));
+    const { erased } = this;
+    const write = this.writing.then(() =>
+      // Erased while it waited its turn: it goes with the rest.
+      erased === this.erased ? this.deps.file.write(state) : undefined,
+    );
     this.writing = write.catch((error) =>
       console.error('[rules] The folder rules couldn’t be kept:', error),
     );
@@ -1451,7 +1506,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     }
     // The person's own change shows at once.
     this.unshown.delete(rule.id);
-    this.keep();
+    this.keepNow();
     this.emit(CHANGED);
     tellChanged(this.folder, 'rule', [rule.id]);
     return { ok: true, rule: structuredClone(rule) };
@@ -1549,7 +1604,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     this.live.delete(id);
     this.unshown.delete(id);
     // Its runs under way are still logged as they end, with Undo.
-    this.keep();
+    this.keepNow();
     this.emit(CHANGED);
   }
 
@@ -1571,7 +1626,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
         this.wake(live);
       }
     }
-    this.keep();
+    this.keepNow();
     this.emit(CHANGED);
   }
 

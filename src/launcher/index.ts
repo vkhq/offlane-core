@@ -156,6 +156,7 @@ import type { FilePreview } from '../../shared/types';
 import type { DownloadManager } from '../downloads/manager';
 import type { ExternalTools } from '../engine/external';
 import type { OfflaneFolderInUse } from '../folder/inUse';
+import type { LastWrites } from '../storage/lastWrites';
 import type { SavedFiles } from '../storage/savedFiles';
 import type { SessionStore } from '../storage/sessions';
 import type { ToolSettings } from '../storage/tool-settings';
@@ -1311,6 +1312,9 @@ export interface LauncherService {
    *  waits, the clipboard watcher and the database it writes to, the app
    *  index's watchers, and scripts. What it keeps stays as it is. */
   stop(): void;
+  /** What it may still be writing once stopped, for the core's shutdown to
+   *  wait for before the process ends. */
+  lastWrites(): LastWrites;
   /** What this Mac can do, or what is downloaded, has changed. */
   macChanged(): void;
   /** A note for the page, now or when it next shows. */
@@ -4090,11 +4094,12 @@ export function createLauncherService(
   // Shelve Everything and Restore: every app put away with its windows and
   // tabs, kept sealed beside the database, and opened again. Offlane's own
   // is never shelved; in the tests' hidden mode nothing is.
+  const shelfFile = new ShelfFile({ dir: launcherDir, database });
   const shelf = new ShelfFeature({
     native: deps.native,
     trusted: (ask) => face.trusted(ask),
     views,
-    file: new ShelfFile({ dir: launcherDir, database }),
+    file: shelfFile,
     // An app that can't be opened fails the effect, with why.
     openApp: async (where) => {
       await fx.now({ kind: 'open', path: where });
@@ -6649,8 +6654,11 @@ export function createLauncherService(
       scheduler.stop();
       // Nothing paused or slowed by Offlane stays so once it has gone.
       holds.letGoNow();
-      // No folder is watched, and what the rules saw is written.
-      void folderRules.stop();
+      // No folder is watched, and what the rules saw is written: waited for
+      // through lastWrites.
+      folderRules
+        .stop()
+        .catch((error) => console.error('[rules] couldn’t stop:', error));
       recordingWords.stop();
       system.stop();
       // An area being picked is let go of, and its picture deleted.
@@ -6713,6 +6721,17 @@ export function createLauncherService(
           console.error('[launcher] stopping the clipboard failed:', error),
         );
     },
+    lastWrites: () => ({
+      'folder rules': () => folderRules.written(),
+      projects: () => projects.written(),
+      'the tray': () => edgeTray.written(),
+      'the shelf': () => shelfFile.written(),
+      'automatic backups': () => backups.written(),
+      'recording search': () => recordingWords.written(),
+      ...(finderActions && {
+        'Finder’s menu': () => finderActions.written(),
+      }),
+    }),
     macChanged: () => holding.redim(),
     say,
     fileAccess: (choice) =>

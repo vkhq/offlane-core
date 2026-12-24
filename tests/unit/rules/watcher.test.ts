@@ -66,6 +66,8 @@ function fakeRunner(save: () => string) {
     started: [] as string[],
     fail: null as null | ((file: string) => string | null),
     hold: false,
+    /** Whether runs end well with nothing made. */
+    empty: false,
     held: [] as (() => void)[],
     /** The time each result and arriving file is given, for two runs to
      *  leave the very same file. */
@@ -98,7 +100,7 @@ function fakeRunner(save: () => string) {
           step: 1,
           steps: 1,
           files: 1,
-          results: why ? [] : [out],
+          results: why || state.empty ? [] : [out],
           failed: why
             ? [{ file: path.basename(file), step: 1, error: why }]
             : [],
@@ -1461,6 +1463,236 @@ describe('across a restart, a wake and the day’s limit', () => {
       t.watched.every(({ on }) => !on),
       true,
     );
+  });
+});
+
+describe('what is written, and when', () => {
+  /** A file whose writes wait to be let go, one at a time. */
+  function slowFile() {
+    const written: RulesState[] = [];
+    const waiting: (() => void)[] = [];
+    return {
+      written,
+      waiting,
+      file: {
+        read: async () => emptyState(),
+        write: async (state: RulesState) => {
+          await new Promise<void>((resolve) => waiting.push(resolve));
+          written.push(structuredClone(state));
+        },
+      },
+    };
+  }
+
+  test('a person’s own change at once, with no wait', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const rule = await t.saveRule();
+    assert.equal(t.kept.state.rules[0].rule.on, true);
+    await t.saveRule({ id: rule.id, match: { name: 'clip' } });
+    assert.deepEqual(t.kept.state.rules[0].rule.match, { name: 'clip' });
+    await t.saveRule({ id: rule.id, on: false });
+    assert.equal(t.kept.state.rules[0].rule.on, false);
+    await t.rules.pause(true);
+    await t.settle();
+    assert.equal(t.kept.state.paused, true);
+    await t.rules.remove(rule.id);
+    await t.settle();
+    assert.deepEqual(t.kept.state.rules, []);
+  });
+
+  test('what handling files changes, together, a second later', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    const { writes } = t.kept;
+    t.runner.state.hold = true;
+    await t.arrive('clip.mov');
+    await t.pass(1_000);
+    const before = t.kept.writes;
+    assert.ok(before > writes);
+    t.runner.state.held.shift()!();
+    await t.settle();
+    assert.equal(t.kept.writes, before);
+    await t.pass(1_000);
+    assert.equal(t.kept.writes, before + 1);
+    assert.equal(t.kept.state.log.length, 1);
+  });
+
+  test('stopped, it is written once the write under way and the last are', async () => {
+    const slow = slowFile();
+    const t = setUp({ file: slow.file });
+    await t.rules.start();
+    assert.ok((await t.rules.save(t.make())).ok);
+    const stopping = t.rules.stop();
+    let over = false;
+    const written = t.rules.written().then(() => (over = true));
+    for (let write = 0; write < 2; write += 1) {
+      while (slow.waiting.length === 0) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(over, false);
+      slow.waiting.shift()!();
+    }
+    await stopping;
+    await written;
+    assert.equal(slow.written.at(-1)?.rules.length, 1);
+  });
+
+  test('what a run that ends as the core stops did is written', async () => {
+    const t = setUp();
+    t.runner.state.hold = true;
+    await t.rules.start();
+    await t.saveRule({ original: { moveTo: t.done } });
+    await t.arrive('clip.mov');
+    await t.rules.stop();
+    // It ends after the rules have stopped, as its results are saved.
+    t.runner.state.held.shift()!();
+    await t.rules.written();
+    assert.ok(existsSync(path.join(t.done, 'clip.mov')));
+    const [action] = t.kept.state.log;
+    assert.equal(action.outcome, 'done');
+    assert.equal(action.original, 'moved');
+    assert.equal(t.kept.state.rules[0].seen.length, 1);
+  });
+
+  test('a run still going as it stops is waited for', async () => {
+    const ending: (() => void)[] = [];
+    const t = setUp();
+    const runs = Object.assign(t.runner, {
+      ended: () => new Promise<void>((resolve) => ending.push(resolve)),
+    });
+    runs.state.hold = true;
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('clip.mov');
+    await t.rules.stop();
+    let over = false;
+    const written = t.rules.written().then(() => (over = true));
+    await t.settle();
+    assert.equal(over, false);
+    runs.state.held.shift()!();
+    ending.shift()!();
+    await written;
+    assert.equal(t.kept.state.log[0].outcome, 'done');
+  });
+
+  test('a run cut short as the core stops is taken at the next start', async () => {
+    const t = setUp();
+    t.runner.state.hold = true;
+    t.runner.state.fail = () => 'Cancelled';
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('clip.mov');
+    await t.rules.stop();
+    t.runner.state.held.shift()!();
+    await t.rules.written();
+    assert.deepEqual(t.kept.state.log, []);
+    assert.deepEqual(t.kept.state.rules[0].seen, []);
+    assert.equal(t.kept.state.rules[0].failures, 0);
+  });
+
+  test('a run that ended well as the core stops is over, whatever it made', async () => {
+    const t = setUp();
+    Object.assign(t.runner.state, { hold: true, empty: true });
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('clip.mov');
+    await t.rules.stop();
+    t.runner.state.held.shift()!();
+    await t.rules.written();
+    assert.equal(t.kept.state.log[0].outcome, 'done');
+    assert.equal(t.kept.state.rules[0].seen.length, 1);
+  });
+
+  test('a file being started on as the core stops isn’t run, or failed', async () => {
+    for (const closed of [false, true]) {
+      let answer: (() => void) | null = null;
+      const t = setUp();
+      const { runnable } = t.deps.recipes;
+      await t.rules.start();
+      await t.saveRule();
+      t.deps.recipes.runnable = async (id) => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        if (closed) throw new Error('Closed');
+        return runnable(id);
+      };
+      writeFileSync(path.join(t.downloads, 'clip.mov'), 'video');
+      t.rules.lookAgain();
+      await t.settle();
+      void t.pass(6_000).catch(() => {});
+      while (!answer) await new Promise((resolve) => setImmediate(resolve));
+      await t.rules.stop();
+      (answer as () => void)();
+      await t.rules.written();
+      assert.deepEqual(t.runner.state.started, []);
+      assert.deepEqual(t.kept.state.log, []);
+      assert.deepEqual(t.kept.state.rules[0].seen, []);
+    }
+  });
+
+  test('stopped before they are read, the rules there are stay', async () => {
+    const slow = async (begin: boolean) => {
+      const t = setUp();
+      await t.rules.start();
+      await t.saveRule();
+      const { state } = t.kept;
+      let answer = () => {};
+      const read = new Promise<void>((resolve) => (answer = resolve));
+      let writes = 0;
+      const next = setUp({
+        file: {
+          read: () => read.then(() => state),
+          write: async () => {
+            writes += 1;
+          },
+        },
+      });
+      const starting = begin ? next.rules.start() : Promise.resolve();
+      await next.rules.stop();
+      answer();
+      await starting;
+      await next.rules.written();
+      assert.equal(writes, 0);
+      // The start that was still reading them watches nothing either.
+      assert.deepEqual(next.watched, []);
+    };
+    await slow(false);
+    await slow(true);
+  });
+
+  test('erased as they are read, none come back', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    const { state } = t.kept;
+    let answer = () => {};
+    const read = new Promise<void>((resolve) => (answer = resolve));
+    const next = setUp({
+      file: { read: () => read.then(() => state), write: async () => {} },
+    });
+    const starting = next.rules.start();
+    next.rules.erase();
+    answer();
+    await starting;
+    assert.deepEqual((await next.rules.list()).rules, []);
+  });
+
+  test('erased, a write still waiting its turn is let go of', async () => {
+    const slow = slowFile();
+    const t = setUp({ file: slow.file });
+    await t.rules.start();
+    await t.rules.save(t.make());
+    await t.rules.pause(true);
+    while (slow.waiting.length === 0) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    t.rules.erase();
+    slow.waiting.shift()!();
+    await t.rules.written();
+    // The first was under way, which the file itself lets go of.
+    assert.equal(slow.written.length, 1);
+    assert.equal(slow.waiting.length, 0);
   });
 });
 
