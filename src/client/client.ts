@@ -30,6 +30,7 @@ import {
   type Response,
   WireError,
 } from '../../shared/core/wire';
+import { PICTURE_TOO_LARGE } from '../../shared/pdf/signatures';
 import {
   encodeMessage,
   type Incoming,
@@ -200,7 +201,27 @@ const CALL_WORDS: Readonly<Record<Exclude<CallFailure, 'core'>, CoreError>> = {
   },
 };
 
-/** A call that didn't succeed, with the core's error when it gave one. */
+/**
+ * What is said of a call too large for one message, for a method that says
+ * so in words of its own. It is never sent: the core closes a connection
+ * that a longer message comes on, and could only say less.
+ */
+const TOO_LARGE_WORDS: ReadonlyMap<string, string> = new Map([
+  ['signatures.add', PICTURE_TOO_LARGE],
+]);
+
+/** Why a call couldn't be written, as the error its caller is given. */
+function unwritten(method: string, error: WireError): CoreCallError {
+  const message =
+    error.fault === 'too-large' ? TOO_LARGE_WORDS.get(method) : undefined;
+  return new CoreCallError(
+    'invalid',
+    message ? { code: ErrorCode.invalid, message } : undefined,
+  );
+}
+
+/** A call that didn't succeed, with the core's error when it gave one, or
+ *  other words than the usual ones for why. */
 export class CoreCallError extends Error {
   readonly reason: CallFailure;
   readonly code: number;
@@ -208,12 +229,10 @@ export class CoreCallError extends Error {
 
   constructor(reason: CallFailure, error?: CoreError) {
     const said =
-      reason === 'core'
-        ? (error ?? {
-            code: ErrorCode.failed,
-            message: 'Something went wrong.',
-          })
-        : CALL_WORDS[reason];
+      error ??
+      (reason === 'core'
+        ? { code: ErrorCode.failed, message: 'Something went wrong.' }
+        : CALL_WORDS[reason]);
     super(said.message);
     this.name = 'CoreCallError';
     this.reason = reason;
@@ -774,9 +793,9 @@ export class CoreClient {
       return Promise.reject(
         error instanceof CoreCallError
           ? error
-          : new CoreCallError(
-              error instanceof WireError ? 'invalid' : 'restarted',
-            ),
+          : error instanceof WireError
+            ? unwritten(method, error)
+            : new CoreCallError('restarted'),
       );
     }
     return new Promise((resolve, reject) => {

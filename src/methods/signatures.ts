@@ -51,6 +51,8 @@ export function signatureMethods(
       params: field('id'),
       run: (_ctx, id): Promise<string> => store.picture(id),
     }),
+    // Its picture is a PNG as base64 text, as a client sends only JSON; the
+    // bytes themselves are taken from a caller in this process.
     defineMethod({
       name: 'signatures.add',
       scope: 'signatures',

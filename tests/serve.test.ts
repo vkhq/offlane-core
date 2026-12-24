@@ -25,6 +25,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import sharp from 'sharp';
+
 import {
   apiSchema,
   type ApiSchema,
@@ -40,6 +42,12 @@ import { type Principal, scopesFor } from '../shared/core/principal';
 import { type Scope, scopes as allScopes } from '../shared/core/scopes';
 import { CAPTURE_TOPIC } from '../shared/capture/types';
 import { LAGGED_TOPIC, topicNames } from '../shared/core/topics';
+import {
+  MAX_SENT_BYTES,
+  type NewSignature,
+  type SignatureInfo,
+  type SignatureList,
+} from '../shared/pdf/signatures';
 import type { CallContext } from '../src/api/method';
 import {
   type ClientHello,
@@ -105,7 +113,20 @@ const unused = () => {
   throw new Error('Not part of this test.');
 };
 
-const fakeElectron = (dir: string): CoreElectron => ({
+const noKeychain: CoreElectron['keychain'] = {
+  available: async () => false,
+  encrypt: unused,
+  decrypt: unused,
+};
+
+/** A Keychain that works, by reversing the bytes. */
+const workingKeychain: CoreElectron['keychain'] = {
+  available: async () => true,
+  encrypt: async (text) => Buffer.from(text).reverse(),
+  decrypt: async (data) => Buffer.from(data).reverse().toString(),
+};
+
+const fakeElectron = (dir: string, keychain = noKeychain): CoreElectron => ({
   app: {
     version: () => '0.0.0',
     home: dir,
@@ -119,7 +140,7 @@ const fakeElectron = (dir: string): CoreElectron => ({
     appForLink: unused,
     quit: () => {},
   },
-  keychain: { available: async () => false, encrypt: unused, decrypt: unused },
+  keychain,
   fork: unused,
   shell: { trashItem: unused },
   notifier: {} as CoreElectron['notifier'],
@@ -183,6 +204,8 @@ async function serve(
     /** Seals the app's real secret, in place of the fixed one these tests
      *  otherwise give. */
     keychain?: Sealer;
+    /** Wraps the keys of what the core seals; none works unless given. */
+    dataKeychain?: CoreElectron['keychain'];
     appSecretWaitMs?: number;
     /** Told where things will be, before anything is served. */
     starting?: (where: { userData: string; dir: string }) => void;
@@ -196,7 +219,7 @@ async function serve(
     dataRoot: path.join(dir, 'userData'),
     isPackaged: packaged,
     target: 'darwin-arm64',
-    electron: fakeElectron(dir),
+    electron: fakeElectron(dir, options.dataKeychain),
     tools,
     launcher: false,
     // As the core's own process counts them: no page of the app lives here.
@@ -1184,6 +1207,142 @@ describe('the app’s secret at the core’s start', { timeout: 60_000 }, () => 
     const served = await serve({ packaged: false, keychain });
     assert.equal(existsSync(secretFile(served.userData)), false);
     assert.equal(keychain.sealed + keychain.opened, 0);
+  });
+});
+
+// --- Saved signatures ---------------------------------------------------------
+
+describe('saved signatures over the socket', { timeout: 60_000 }, () => {
+  const drawn = () =>
+    sharp({
+      create: {
+        width: 300,
+        height: 100,
+        channels: 4,
+        background: { r: 10, g: 20, b: 120, alpha: 0.5 },
+      },
+    })
+      .png()
+      .toBuffer();
+  const newOne = (png: string, keep = true): { signature: NewSignature } => ({
+    signature: { label: 'Jo Bloggs', kind: 'typed', png, keep },
+  });
+
+  test('one is added, listed, shown and removed, kept or not', async () => {
+    const served = await serve({ dataKeychain: workingKeychain });
+    const app = await appClient(served.serving.file);
+    const sent = (await drawn()).toString('base64');
+    const folder = path.join(served.userData, 'signatures');
+    for (const keep of [true, false]) {
+      const added = await call<SignatureInfo>(
+        app,
+        'signatures.add',
+        newOne(sent, keep),
+      );
+      assert.equal(added.kept, keep);
+      assert.equal(added.label, 'Jo Bloggs');
+      assert.deepEqual([added.width, added.height], [300, 100]);
+      assert.equal(
+        existsSync(path.join(folder, `${added.id}.sig`)),
+        keep,
+        'only one kept is on disk',
+      );
+      const list = await call<SignatureList>(app, 'signatures.list');
+      assert.deepEqual(list, { items: [added], keeps: true, note: null });
+      const shown = await call<string>(app, 'signatures.picture', {
+        id: added.id,
+      });
+      const start = 'data:image/png;base64,';
+      assert.ok(shown.startsWith(start));
+      const picture = await sharp(
+        Buffer.from(shown.slice(start.length), 'base64'),
+      ).metadata();
+      assert.deepEqual(
+        [picture.format, picture.width, picture.height],
+        ['png', 300, 100],
+      );
+      const left = await call<SignatureList>(app, 'signatures.remove', {
+        id: added.id,
+      });
+      assert.deepEqual(left.items, []);
+      assert.equal(existsSync(path.join(folder, `${added.id}.sig`)), false);
+    }
+    // Nothing of a signature is logged.
+    const logged = served.lines.join('\n');
+    assert.ok(!logged.includes('Jo Bloggs'));
+    assert.ok(!logged.includes(sent.slice(0, 24)));
+  });
+
+  test('one that re-encoding makes larger is refused, or can be shown', async () => {
+    const { serving } = await serve({ dataKeychain: workingKeychain });
+    const app = await appClient(serving.file);
+    // Noise of two colours is sent as a bit a pixel, and made again as more.
+    const outcomes = new Set<string>();
+    for (const side of [1500, 1800, 2000]) {
+      const pixels = randomBytes(side * side).map((byte) =>
+        byte & 1 ? 255 : 0,
+      );
+      const png = await sharp(pixels, {
+        raw: { width: side, height: side, channels: 1 },
+      })
+        .png({ palette: true, colours: 2, dither: 0, compressionLevel: 9 })
+        .toBuffer();
+      assert.ok(png.length < MAX_SENT_BYTES);
+      try {
+        const { id } = await call<SignatureInfo>(
+          app,
+          'signatures.add',
+          newOne(png.toString('base64')),
+        );
+        const shown = await call<string>(app, 'signatures.picture', { id });
+        assert.ok(shown.startsWith('data:image/png;base64,'));
+        outcomes.add('shown');
+      } catch (error) {
+        assert.match((error as Error).message, /too detailed to keep/);
+        outcomes.add('refused');
+      }
+    }
+    assert.deepEqual([...outcomes].sort(), ['refused', 'shown']);
+  });
+
+  test('what can’t be kept is refused in words, and the connection carries on', async () => {
+    const { serving } = await serve({ dataKeychain: workingKeychain });
+    const app = await appClient(serving.file);
+    const good = (await drawn()).toString('base64');
+    const jpeg = await sharp(await drawn())
+      .flatten()
+      .jpeg()
+      .toBuffer();
+    const zeros = (bytes: number) => Buffer.alloc(bytes).toString('base64');
+    const tooLarge = 'This picture is too large to keep.';
+    const notPng =
+      'A signature must be a PNG picture, at most 4,096 pixels across.';
+    for (const [what, png, message] of [
+      ['a JPEG', jpeg.toString('base64'), notPng],
+      ['the most that is sent, not a PNG', zeros(MAX_SENT_BYTES), notPng],
+      ['a byte too large', zeros(MAX_SENT_BYTES + 1), tooLarge],
+      ['too large for one message', zeros(2 * 1024 * 1024), tooLarge],
+      [
+        'broken base64',
+        `${good.slice(0, -5)}!`,
+        'This signature can’t be kept.',
+      ],
+      [
+        'a data: URL',
+        `data:image/png;base64,${good}`,
+        'This signature can’t be kept.',
+      ],
+    ] as const) {
+      await assert.rejects(
+        call(app, 'signatures.add', newOne(png)),
+        (error: unknown) =>
+          error instanceof CoreCallError && error.message === message,
+        what,
+      );
+      assert.equal(app.state, 'connected', what);
+    }
+    const list = await call<SignatureList>(app, 'signatures.list');
+    assert.deepEqual(list.items, []);
   });
 });
 

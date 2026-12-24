@@ -36,6 +36,7 @@ import {
   checkEntry,
   checkNewSignature,
   isSignatureId,
+  MAX_ADDED_BYTES,
   MAX_SIGNATURE_BYTES,
   MAX_SIGNATURE_SIDE,
   MAX_SIGNATURES,
@@ -166,7 +167,7 @@ export class SignatureStore {
     return this.inTurn('save', async () => {
       const loaded = await this.load();
       if (this.count(loaded) >= MAX_SIGNATURES) throw new SignatureError(FULL);
-      const made = await this.reencode(sent);
+      const made = await this.reencode(sent, MAX_ADDED_BYTES);
       const entry: SignatureEntry = {
         id: randomBytes(16).toString('hex'),
         label,
@@ -320,7 +321,7 @@ export class SignatureStore {
       const loaded = await this.folderLoaded();
       if (loaded.entries.some((entry) => entry.id === id)) return;
       if (this.count(loaded) >= MAX_SIGNATURES) throw new SignatureError(FULL);
-      const made = await this.reencode(png);
+      const made = await this.reencode(png, MAX_SIGNATURE_BYTES);
       if (made.width !== item.width || made.height !== item.height) {
         throw new SignatureError(
           'This picture couldn’t be read. It may be damaged.',
@@ -660,8 +661,9 @@ export class SignatureStore {
     return path.join(this.deps.dir, name);
   }
 
-  /** The picture re-encoded, and checked again after. */
-  private async reencode(sent: Uint8Array) {
+  /** The picture re-encoded, and checked again after, when it may take at
+   *  most `most` bytes. */
+  private async reencode(sent: Uint8Array, most: number) {
     let made: Awaited<ReturnType<Reencode>>;
     try {
       made = await this.deps.reencode(sent);
@@ -676,9 +678,9 @@ export class SignatureStore {
         'This picture couldn’t be read. It may be damaged.',
       );
     }
-    if (made.png.length > MAX_SIGNATURE_BYTES) {
+    if (made.png.length > most) {
       throw new SignatureError(
-        'This signature is too detailed to keep: it would take over 1 MB. Try a smaller or simpler one.',
+        'This signature is too detailed to keep. Try a smaller or simpler one.',
       );
     }
     return made;

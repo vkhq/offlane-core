@@ -26,11 +26,14 @@ import {
 import {
   checkLabel,
   checkNewSignature,
+  MAX_SENT_BYTES,
+  MAX_SENT_TEXT,
   MAX_SIGNATURES,
   parseIndex,
   pictureOnly,
   pngFacts,
 } from '../../../shared/pdf/signatures';
+import { FRAME_LIMITS, FrameKind } from '../../../shared/core/wire';
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'signatures-')));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -186,7 +189,9 @@ describe('signature checks', () => {
       { ...good, keep: 'yes' },
       { ...good, label: 3 },
       { ...good, png: Array.from(png) },
-      { ...good, png: png.toString('base64') },
+      // What JSON makes of bytes.
+      { ...good, png: JSON.parse(JSON.stringify(png)) },
+      { ...good, png: JSON.parse(JSON.stringify(new Uint8Array(png))) },
     ]) {
       assert.equal(
         checkNewSignature(bad).ok,
@@ -202,6 +207,87 @@ describe('signature checks', () => {
       ok: false,
       message: 'This picture is too large to keep.',
     });
+  });
+
+  test('a picture sent as base64 is taken as its bytes are, and no less strictly', async () => {
+    // Of each length past a whole group, so with every padding.
+    for (const more of ['', 'x', 'xx']) {
+      const png = withText(await signaturePng(), `Comment\0${more}`);
+      const sent = { label: 'Me', kind: 'drawn', keep: true };
+      const asText = checkNewSignature({
+        ...sent,
+        png: png.toString('base64'),
+      });
+      const asBytes = checkNewSignature({ ...sent, png });
+      assert.equal(asText.ok, true);
+      assert.deepEqual(asText, asBytes);
+    }
+    const said = (png: unknown) => {
+      const checked = checkNewSignature({
+        label: 'Me',
+        kind: 'drawn',
+        keep: true,
+        png,
+      });
+      return checked.ok ? null : checked.message;
+    };
+    const text = withText(await signaturePng(), 'Comment\0').toString('base64');
+    for (const broken of [
+      `${text}\n`,
+      ` ${text}`,
+      `${text}A`,
+      `${text}====`,
+      text.slice(0, -1),
+      `!${text.slice(1)}`,
+      `-_${text.slice(2)}`,
+      `data:image/png;base64,${text}`,
+      'QQ',
+      'Q===',
+      '====',
+      'QQ==QQ==',
+      // Bits left over that no bytes would have written.
+      'QR==',
+      'QUJ=',
+    ]) {
+      assert.equal(
+        said(broken),
+        'This signature can’t be kept.',
+        broken.slice(-30),
+      );
+    }
+    for (const other of ['', 'QQ==', Buffer.from('<svg/>').toString('base64')])
+      assert.match(said(other) ?? '', /must be a PNG picture/);
+    const tooLarge = 'This picture is too large to keep.';
+    assert.match(
+      said(Buffer.alloc(MAX_SENT_BYTES).toString('base64')) ?? '',
+      /must be a PNG picture/,
+    );
+    assert.equal(
+      said(Buffer.alloc(MAX_SENT_BYTES + 1).toString('base64')),
+      tooLarge,
+    );
+    // Told by its length alone, before it is read at all.
+    assert.equal(said('!'.repeat(MAX_SENT_TEXT + 1)), tooLarge);
+  });
+
+  test('the largest picture fits in one message, whatever its label', () => {
+    // The longest label taken, of characters JSON writes longest.
+    const label = '\u0000'.repeat(1000);
+    assert.notEqual(checkLabel(label, 'picture'), null);
+    const message = JSON.stringify({
+      jsonrpc: '2.0',
+      id: Number.MAX_SAFE_INTEGER,
+      method: 'signatures.add',
+      params: {
+        signature: {
+          label,
+          kind: 'picture',
+          png: 'A'.repeat(MAX_SENT_TEXT),
+          keep: false,
+        },
+      },
+    });
+    assert.ok(Buffer.byteLength(message) < FRAME_LIMITS[FrameKind.json]);
   });
 
   test('an index read from disk keeps only what is sound', () => {
@@ -409,20 +495,20 @@ describe('keeping signatures', () => {
       store.add({
         label: 'x',
         kind: 'picture',
-        png: new Uint8Array(4 * 1024 * 1024 + 1),
+        png: new Uint8Array(MAX_SENT_BYTES + 1),
         keep: true,
       }),
       /too large to keep/,
     );
-    // Sound, but more than a signature may take once re-encoded: noise
-    // doesn't compress.
-    const noise = randomBytes(1100 * 1000);
+    // Sound, but more than a signature may take once re-encoded: noise of
+    // two colours is sent as a bit a pixel, and made again as whole bytes.
+    const noise = randomBytes(2400 * 2400).map((byte) => (byte & 1 ? 255 : 0));
     const noisy = await sharp(noise, {
-      raw: { width: 1100, height: 1000, channels: 1 },
+      raw: { width: 2400, height: 2400, channels: 1 },
     })
-      .png({ compressionLevel: 9 })
+      .png({ palette: true, colours: 2, dither: 0, compressionLevel: 9 })
       .toBuffer();
-    assert.ok(noisy.length < 4 * 1024 * 1024);
+    assert.ok(noisy.length < MAX_SENT_BYTES);
     await assert.rejects(
       store.add({ label: 'x', kind: 'picture', png: noisy, keep: true }),
       /too detailed to keep/,

@@ -53,15 +53,21 @@ export interface SignatureList {
   folderNote?: string;
 }
 
-/** What the page sends to keep a new signature. */
+/** What is sent to keep a new signature. */
 export interface NewSignature {
   label: string;
   kind: SignatureKind;
-  /** The picture, as a PNG the page made. It is never kept as it came. */
-  png: Uint8Array;
+  /** The picture, as a PNG the page made, of at most MAX_SENT_BYTES. Over
+   *  the socket, where a client sends only JSON, it is standard base64 text,
+   *  padded; in the same process it may also be its bytes. It is never kept
+   *  as it came. */
+  png: string | Uint8Array;
   /** "Keep on this Mac": otherwise it lasts until Offlane quits. */
   keep: boolean;
 }
+
+/** A new signature whose shape was checked, its picture as bytes. */
+export type CheckedSignature = Omit<NewSignature, 'png'> & { png: Uint8Array };
 
 /** What the main window's preload exposes as `window.signatures`. */
 export interface SignaturesApi {
@@ -75,9 +81,18 @@ export interface SignaturesApi {
 export const MAX_SIGNATURES = 12;
 /** The most a kept picture may take, once re-encoded. */
 export const MAX_SIGNATURE_BYTES = 1024 * 1024;
-/** The most a page may send: more than is kept, as re-encoding makes most
- *  pictures smaller, but never so much that reading it is a burden. */
-export const MAX_SENT_BYTES = 4 * 1024 * 1024;
+/** The most a page may send. As base64, which is a third longer, it fits in
+ *  one message to the core (1 MiB) with room for the longest label taken,
+ *  so no picture that is allowed can break the connection. */
+export const MAX_SENT_BYTES = 760 * 1024;
+/** The most a new one may take once re-encoded, which can make it larger:
+ *  shown, it comes back as base64 in one message too. One kept before, or
+ *  taken in from the Offlane folder, may take MAX_SIGNATURE_BYTES. */
+export const MAX_ADDED_BYTES = MAX_SENT_BYTES;
+/** The longest base64 text a picture of MAX_SENT_BYTES is written as. */
+export const MAX_SENT_TEXT = Math.ceil(MAX_SENT_BYTES / 3) * 4;
+/** Said of a picture larger than that. */
+export const PICTURE_TOO_LARGE = 'This picture is too large to keep.';
 /** The widest or tallest a picture may be, in pixels: a signature drawn at
  *  twice the size of the widest sheet, with room to spare. */
 export const MAX_SIGNATURE_SIDE = 4096;
@@ -182,24 +197,39 @@ export function pictureOnly(bytes: Uint8Array): Uint8Array | null {
   return out;
 }
 
+/** Base64 characters, whose last group is padded and leaves no stray bits,
+ *  so each text stands for its own bytes alone. */
+const BASE64 = /^[A-Za-z0-9+/]*(?:[AQgw]==|[AEIMQUYcgkosw048]=)?$/;
+
+/** The bytes padded base64 text holds, or null where it isn't that. */
+function bytesOf(text: string): Uint8Array | null {
+  if (text.length % 4 !== 0 || !BASE64.test(text)) return null;
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 /**
  * A new signature from what a page sent, or a sentence saying what is wrong
  * with it. Only the shape is checked here; main re-encodes the picture.
  */
 export function checkNewSignature(
   raw: unknown,
-): { ok: true; value: NewSignature } | { ok: false; message: string } {
+): { ok: true; value: CheckedSignature } | { ok: false; message: string } {
   const bad = { ok: false as const, message: 'This signature can’t be kept.' };
+  const tooLarge = { ok: false as const, message: PICTURE_TOO_LARGE };
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad;
   const { label, kind, png, keep } = raw as Record<string, unknown>;
   if (!isSignatureKind(kind) || typeof keep !== 'boolean') return bad;
   const checked = checkLabel(label, kind);
   if (checked === null) return bad;
-  if (!(png instanceof Uint8Array)) return bad;
-  if (png.length > MAX_SENT_BYTES) {
-    return { ok: false, message: 'This picture is too large to keep.' };
-  }
-  const picture = pictureOnly(png);
+  // Text past the limit is refused before any of it is decoded.
+  if (typeof png === 'string' && png.length > MAX_SENT_TEXT) return tooLarge;
+  const bytes = typeof png === 'string' ? bytesOf(png) : png;
+  if (!(bytes instanceof Uint8Array)) return bad;
+  if (bytes.length > MAX_SENT_BYTES) return tooLarge;
+  const picture = pictureOnly(bytes);
   if (!picture) {
     return {
       ok: false,
