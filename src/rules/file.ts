@@ -241,6 +241,11 @@ export class RulesFile {
     return path.join(this.deps.dir, FOLDER_RULES_FILE);
   }
 
+  /** Where it is written before it is moved into place. */
+  private get half(): string {
+    return `${this.file}.tmp`;
+  }
+
   /**
    * What was kept, or an empty state if nothing was. What can't be read
    * with the key there is now is set aside; what a newer Offlane sealed is
@@ -249,6 +254,11 @@ export class RulesFile {
    * the file is kept for then.
    */
   async read(): Promise<RulesState> {
+    // Left by a core that ended half-way through a write: never read, as it
+    // may be cut short, and of no use once the core has started again.
+    await rm(this.half, { force: true }).catch((error) =>
+      console.warn('[rules] A half-written file remains:', error),
+    );
     let sealed: Buffer;
     try {
       sealed = await readFile(this.file);
@@ -293,14 +303,19 @@ export class RulesFile {
     try {
       if (!db) throw new Error(UNKEPT);
       const sealed = db.seal(JSON.stringify({ v: 1, ...state }));
-      const half = `${this.file}.tmp`;
-      await writeFile(half, sealed, { mode: 0o600 });
-      // Erased meanwhile: what was being written goes with the rest.
-      if (generation !== this.generation) {
-        await rm(half, { force: true });
-        return;
+      try {
+        await writeFile(this.half, sealed, { mode: 0o600 });
+        if (generation === this.generation) {
+          await rename(this.half, this.file);
+        }
+      } catch (error) {
+        await rm(this.half, { force: true }).catch(() => {});
+        // Erased meanwhile, the half file may have gone before its move.
+        if (generation === this.generation) throw error;
       }
-      await rename(half, this.file);
+      // Erased meanwhile, even as it was moved into place: what was being
+      // written goes with the rest.
+      if (generation !== this.generation) await this.remove();
     } finally {
       this.deps.database.release(USER);
     }
@@ -309,7 +324,7 @@ export class RulesFile {
   /** Deletes what was kept; none there is no matter. */
   async remove(): Promise<void> {
     if (this.held) return;
-    await rm(`${this.file}.tmp`, { force: true });
+    await rm(this.half, { force: true });
     await rm(this.file, { force: true });
   }
 

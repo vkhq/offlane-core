@@ -5,7 +5,9 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -224,6 +226,42 @@ describe('the file they are kept in', () => {
     await writing;
     assert.equal(existsSync(path.join(dir, FOLDER_RULES_FILE)), false);
     assert.equal(existsSync(path.join(dir, `${FOLDER_RULES_FILE}.tmp`)), false);
+  });
+
+  test('erased as it is moved into place, or before, it is gone', async () => {
+    // The erase comes at each moment of a write in turn, however long the
+    // disk takes over each part of it.
+    for (let turns = 0; turns < 40; turns += 1) {
+      const { dir, database, file } = setUp();
+      await file.write(state());
+      const writing = file.write(state()).catch(() => {});
+      for (let turn = 0; turn < turns; turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await database.erase();
+      await writing;
+      const left = readdirSync(dir).filter((name) =>
+        name.startsWith(FOLDER_RULES_FILE),
+      );
+      assert.deepEqual(left, [], `after ${turns} turns`);
+    }
+  });
+
+  test('a half-written one is cleared as it is read, and never read itself', async () => {
+    const { dir, file } = setUp();
+    const half = path.join(dir, `${FOLDER_RULES_FILE}.tmp`);
+    const other = setUp();
+    await other.file.write({ ...state(), paused: true });
+    // Whole and sealed, but never moved into place.
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(half, readFileSync(path.join(other.dir, FOLDER_RULES_FILE)));
+    assert.deepEqual(await file.read(), emptyState());
+    assert.equal(existsSync(half), false);
+
+    await file.write(state());
+    writeFileSync(half, 'cut sho');
+    assert.deepEqual(await file.read(), state());
+    assert.equal(existsSync(half), false);
   });
 
   test('one that isn’t sealed with this key is let go of', async () => {
