@@ -198,6 +198,19 @@ const record = async (place: Place, manager: DownloadManager, runs: number) => {
   return id;
 };
 
+/** The next time a job that has failed says it has failed again. */
+const jobAgain = (manager: DownloadManager, id: string) =>
+  new Promise<Job>((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error('never said')), 20_000);
+    const listener = (job: Job) => {
+      if (job.id !== id || job.status !== 'failed') return;
+      clearTimeout(late);
+      manager.off('job-updated', listener);
+      resolve(job);
+    };
+    manager.on('job-updated', listener);
+  });
+
 const stop = (manager: DownloadManager, id: string) => {
   manager.cancel(id);
   return jobWhen(manager, id, ended);
@@ -530,6 +543,97 @@ describe('a recording paused and resumed', { skip: noFfmpeg ?? false }, () => {
       pictures(path.join(place.out, NAME)),
       pictures(one) + pictures(two),
     );
+    await cleaned(place, manager);
+  });
+
+  const ways: [string, (manager: DownloadManager, id: string) => void][] = [
+    ['is cancelled', (manager, id) => manager.cancel(id)],
+    ['is taken off the list', (manager, id) => manager.remove(id)],
+    ['goes as the list is cleared', (manager) => manager.clearFinished()],
+  ];
+  for (const [what, act] of ways) {
+    test(`that couldn’t be saved is saved when it ${what}, or else stays`, async () => {
+      let full = true;
+      const place = placeFor({
+        pieces: [one, two],
+        move: (from, to) =>
+          full
+            ? Promise.reject(
+                Object.assign(new Error('full'), { code: 'ENOSPC' }),
+              )
+            : moveNew(from, to),
+      });
+      const manager = place.manager();
+      const id = await record(place, manager, 2);
+      assert.equal((await stop(manager, id)).status, 'failed');
+      await settled();
+
+      // Still no room: it is there, and says so.
+      const said = jobAgain(manager, id);
+      act(manager, id);
+      assert.match((await said).error!.message, /What was recorded is kept/);
+      assert.equal(manager.get(id)?.status, 'failed');
+      const dir = path.join(place.workDir, 'jobs', id);
+      same(path.join(dir, `${NAME}.part`), one);
+      same(path.join(dir, 'run-2', `${NAME}.part`), two);
+      await settled();
+
+      full = false;
+      act(manager, id);
+      const by = Date.now() + 20_000;
+      while (existsSync(dir)) {
+        assert.ok(Date.now() < by, 'it was never saved');
+        await settled(10);
+      }
+      assert.deepEqual(readdirSync(place.out), [NAME]);
+      assert.equal(
+        pictures(path.join(place.out, NAME)),
+        pictures(one) + pictures(two),
+      );
+      await cleaned(place, manager);
+    });
+  }
+
+  test('is saved when it is taken off the list while paused', async () => {
+    const place = placeFor({ pieces: [one, two] });
+    const manager = place.manager();
+    const id = await record(place, manager, 2);
+    await pause(manager, id);
+    manager.remove(id);
+    assert.equal(manager.get(id), undefined);
+    const by = Date.now() + 20_000;
+    while (existsSync(path.join(place.workDir, 'jobs', id))) {
+      assert.ok(Date.now() < by, 'it was never saved');
+      await settled(10);
+    }
+    assert.deepEqual(readdirSync(place.out), [NAME]);
+    assert.equal(
+      pictures(path.join(place.out, NAME)),
+      pictures(one) + pictures(two),
+    );
+    assert.deepEqual(manager.list(), []);
+    await cleaned(place, manager);
+  });
+
+  test('taken off the list with some pieces saved goes on from those', async () => {
+    let moves = 0;
+    const place = placeFor({
+      pieces: [one, wide, two],
+      move: (from, to) =>
+        (moves += 1) === 2 || moves === 3
+          ? Promise.reject(Object.assign(new Error('full'), { code: 'ENOSPC' }))
+          : moveNew(from, to),
+    });
+    const manager = place.manager();
+    const id = await record(place, manager, 3);
+    assert.equal((await stop(manager, id)).status, 'failed');
+    await settled();
+    const said = jobAgain(manager, id);
+    manager.remove(id);
+    assert.equal((await said).status, 'failed');
+    await settled();
+    manager.retry(id);
+    apart(place, await jobWhen(manager, id, ended), [one, wide, two]);
     await cleaned(place, manager);
   });
 

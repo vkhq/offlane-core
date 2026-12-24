@@ -490,9 +490,9 @@ export class DownloadManager extends EventEmitter<{
       running.controller.abort();
       return;
     }
-    // A live recording that is paused, or waiting for its turn, keeps what
-    // was recorded, as a running one does.
-    if (job.status !== 'failed' && (job.isLive || this.stopped.has(id))) {
+    // A live recording that is paused, waiting for its turn, or failed keeps
+    // what was recorded, as a running one does.
+    if (this.mayHoldRecording(job)) {
       this.stopped.add(id);
       // When Offlane is quitting, it is moved at the next start.
       if (this.shuttingDown) this.setStatus(job, 'queued');
@@ -502,6 +502,16 @@ export class DownloadManager extends EventEmitter<{
       return;
     }
     void this.discard(job);
+  }
+
+  /** Whether a job that isn't running may have a recording in its folder that
+   *  isn't in the save folder yet. */
+  private mayHoldRecording(job: Job): boolean {
+    return (
+      job.status !== 'completed' &&
+      job.status !== 'canceled' &&
+      (job.isLive === true || this.stopped.has(job.id))
+    );
   }
 
   /** Cancels a job that isn't running, deleting its partial files. */
@@ -591,10 +601,16 @@ export class DownloadManager extends EventEmitter<{
     this.persist();
   }
 
-  /** Removes the job from the list. Never deletes a finished download. */
+  /** Removes the job from the list. Never deletes a finished download, nor
+   *  what a live one recorded: that is saved first, and one that can't be is
+   *  put back on the list, to say so. */
   remove(id: string): void {
+    const job = this.jobs.get(id);
     if (this.running.has(id)) this.cancel(id);
-    else void this.cleanupTemp(id);
+    else if (job && this.mayHoldRecording(job)) {
+      this.stopped.add(id);
+      this.launch(job);
+    } else void this.cleanupTemp(id);
     this.jobs.delete(id);
     this.jobInfo.delete(id);
     this.prints.delete(id);
@@ -1255,6 +1271,10 @@ export class DownloadManager extends EventEmitter<{
         }
       }
     } catch (error) {
+      // One taken off the list goes back on it, or nobody would know of what
+      // is still in its folder.
+      this.jobs.set(job.id, job);
+      if (placed.length > 0) this.placed.set(job.id, placed);
       return this.fail(job, keptError(error));
     } finally {
       await fs.rm(joinDir, { recursive: true, force: true }).catch(() => {});
