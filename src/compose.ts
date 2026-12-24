@@ -237,7 +237,7 @@ import { Player } from './player';
 import { fitPicture, previewFile } from './preview';
 import { StorageInventory } from './storage/inventory';
 import { NEWER_NOTE, newerFiles } from './storage/kept';
-import { SavedFiles } from './storage/savedFiles';
+import { recordAmong, SavedFiles } from './storage/savedFiles';
 import { SessionStore } from './storage/sessions';
 import { defaultSettings, SettingsStore } from './storage/settings';
 import { ToolSettings } from './storage/tool-settings';
@@ -1433,6 +1433,18 @@ export function composeCore(options: ComposeOptions): Core {
       const job = manager.get(id);
       return job?.status === 'completed' ? job.outputPath : undefined;
     },
+    recordOf: (source, id) => {
+      if (source === 'tool') return tools.savedRecordOf(id);
+      const job = manager.get(id);
+      return job?.outputPath === undefined
+        ? undefined
+        : recordAmong(manager.savedRecords(), {
+            file: job.outputPath,
+            since: job.createdAt,
+            until: job.updatedAt,
+          });
+    },
+    saved,
     trash: (file) => electron.shell.trashItem(file),
     forget: (source, id) =>
       source === 'tool' ? tools.remove(id) : void manager.remove(id),

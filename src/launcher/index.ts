@@ -811,7 +811,7 @@ export interface LauncherServiceDeps {
   folderCommands?: FolderCommandsDeps;
   /** The files downloads, tools and recipes made that are still there, and
    *  which file is one of them. */
-  savedFiles: Pick<SavedFiles, 'there' | 'known'>;
+  savedFiles: Pick<SavedFiles, 'there' | 'known' | 'moveOne'>;
   /** Keeps a file's path by a token, for opening it in a tool. */
   sessions: SessionStore;
   /** A file's picture and length, for History. */
@@ -4627,6 +4627,7 @@ export function createLauncherService(
     catalog: deps.catalog,
     version: deps.version,
     trash: deps.trash,
+    trashSaved: (file) => deps.savedFiles.moveOne(file, deps.trash),
     externalTools: deps.externalTools,
     manager: deps.manager,
     getSaveFolder: deps.getSaveFolder,

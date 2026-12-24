@@ -64,6 +64,10 @@ function fakeDeps(overrides: Partial<ActionDeps> = {}) {
     },
     version: '1.0.0',
     trash: async (file: string) => void trashed.push(file),
+    trashSaved: async (file: string) => {
+      trashed.push(`saved ${file}`);
+      return { moved: 1, changed: 0, unknown: 0 };
+    },
     externalTools: { status: () => ({ ytdlp: { enabled: false } }) },
     manager: { list: () => [], pause: () => {}, resume: () => {} },
     getSaveFolder: () => '/Users/me/Offlane',
@@ -223,6 +227,41 @@ describe('each action lists what the old code did, in its order', () => {
     });
     assert.deepEqual(fake.trashed, ['/Users/me/Movies/clip.mov']);
     assert.deepEqual([...fake.batches.flat(), ...twice.effects], []);
+  });
+
+  test('Move to Trash on an output goes by what Offlane saved', async () => {
+    const trash = async (overrides: Partial<ActionDeps> = {}) => {
+      const fake = fakeDeps(overrides);
+      const ask = () =>
+        runItem({ itemId: OUTPUT, action: 'trash', query: '' }, fake.deps);
+      assert.deepEqual(await ask(), {
+        kind: 'done',
+        hide: false,
+        confirm: true,
+      });
+      return { fake, result: await ask() };
+    };
+    const gone = await trash();
+    assert.deepEqual(gone.fake.trashed, ['saved /Users/me/Offlane/clip.mp4']);
+    assert.equal((gone.result as { toast?: string }).toast, 'Moved to Trash');
+
+    const left = await trash({
+      trashSaved: async () => ({ moved: 0, changed: 1, unknown: 0 }),
+    });
+    assert.deepEqual(left.fake.trashed, []);
+    assert.deepEqual(left.result, {
+      kind: 'done',
+      hide: false,
+      toast:
+        'This file has changed since Offlane saved it, so it was left where it is.',
+      slow: true,
+      whole: true,
+    });
+
+    await assert.rejects(
+      trash({ trashSaved: async () => ({ moved: 0, changed: 0, unknown: 0 }) }),
+      /no longer where it was saved/,
+    );
   });
 
   test('a search on the web opens what was typed, encoded whole', async () => {

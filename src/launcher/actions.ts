@@ -161,6 +161,7 @@ import type { CaptureCommands } from '../capture/launcher';
 import type { RecordCommands } from '../capture/recordLauncher';
 import type { SearchRecordings } from './features/searchRecordings';
 import type { SaidMoment } from '../../shared/recordings/said';
+import { leftNote, RESULT_GONE, type Trashed } from '../../shared/results';
 import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
 import type { QuickAddView } from './features/quickAdd';
@@ -215,6 +216,9 @@ export interface ActionDeps {
   numbers?: () => NumberStyle;
   /** Moves a file to the Trash. */
   trash: (file: string) => Promise<void>;
+  /** Moves a file Offlane saved to the Trash, only while it is as it was
+   *  saved, and says what became of it. */
+  trashSaved: (file: string) => Promise<Trashed>;
   /** Downloads, for Pause and Resume All Downloads. */
   manager: DownloadManager;
   /** The folder downloads and tools save to, for Show Download Folder. */
@@ -1627,7 +1631,21 @@ async function runFile(
       if (!trashConfirm.ask(run.itemId)) {
         return { kind: 'done', hide: false, confirm: true };
       }
-      await deps.trash(found.path);
+      if (deps.outputs.has(run.itemId)) {
+        // Listed as Offlane's: another file may have its name since.
+        const said = await deps.trashSaved(found.path);
+        const note = leftNote(said);
+        if (note) {
+          return {
+            kind: 'done',
+            hide: false,
+            toast: note,
+            slow: true,
+            whole: true,
+          };
+        }
+        if (said.moved === 0) throw new Error(RESULT_GONE);
+      } else await deps.trash(found.path);
       deps.files.forget(found.path);
       deps.outputs.forget(run.itemId);
       // The panel stays open, so the file can be seen to go.

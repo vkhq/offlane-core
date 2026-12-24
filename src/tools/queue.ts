@@ -870,18 +870,8 @@ export class ToolQueue extends EventEmitter<{
 
   /** What finished jobs and recipes saved, as each file was then. */
   savedRecords(): SavedRecord[] {
-    const runs = [...this.entries.values()].flatMap(
-      ({ job, outputs, prints }): SavedRecord[] =>
-        job.status === 'done' && outputs.length > 0
-          ? [
-              {
-                files: outputs,
-                ...(prints && { prints }),
-                since: job.createdAt,
-                ...(job.outputSize !== undefined && { size: job.outputSize }),
-              },
-            ]
-          : [],
+    const runs = [...this.entries.keys()].flatMap(
+      (id) => this.savedRecordOf(id) ?? [],
     );
     const results = this.results.map(
       ({ saved, print, since }): SavedRecord => ({
@@ -891,6 +881,22 @@ export class ToolQueue extends EventEmitter<{
       }),
     );
     return [...runs, ...results];
+  }
+
+  /** What one finished job saved; undefined for one that saved nothing, or
+   *  isn't listed. */
+  savedRecordOf(id: string): SavedRecord | undefined {
+    const entry = this.entries.get(id);
+    if (entry?.job.status !== 'done' || entry.outputs.length === 0) {
+      return undefined;
+    }
+    const { job, outputs, prints } = entry;
+    return {
+      files: outputs,
+      ...(prints && { prints }),
+      since: job.createdAt,
+      ...(job.outputSize !== undefined && { size: job.outputSize }),
+    };
   }
 
   /** Whether a job ended done having saved nothing, as a file already as

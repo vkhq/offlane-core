@@ -4,6 +4,7 @@
 // recent results and above all not by Settings › Storage, which moves what
 // was saved to the Trash. On real files, in a folder made for the test.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
@@ -498,9 +499,67 @@ printf film > '${file}.mkv'`,
   });
 });
 
-describe('Settings › Storage', () => {
+describe('the core’s Trash', () => {
   const unused = () => {
     throw new Error('Not part of this test.');
+  };
+
+  /** The core on these folders, whose Trash notes what it is given, then
+   *  deletes it. */
+  const coreAt = ({
+    home,
+    out,
+    userData,
+    trashed,
+  }: {
+    home: string;
+    out: string;
+    userData: string;
+    trashed: string[];
+  }) => {
+    const electron: CoreElectron = {
+      app: {
+        version: () => '1.2.3',
+        home,
+        downloads: out,
+        logs: path.join(home, 'logs'),
+        appPath: home,
+        resourcesPath: home,
+        locale: () => 'en-GB',
+        preferredLanguages: () => ['en-GB'],
+        systemVersion: () => '15.4.1',
+        appForLink: unused,
+        quit: () => {},
+      },
+      keychain: {
+        available: async () => false,
+        encrypt: unused,
+        decrypt: unused,
+      },
+      fork: unused as unknown as CoreFork,
+      shell: {
+        trashItem: async (file: string) => {
+          trashed.push(file);
+          rmSync(file);
+        },
+      } as CoreElectron['shell'],
+      notifier: {} as CoreElectron['notifier'],
+      clipboard: {} as CoreElectron['clipboard'],
+      images: {} as CoreElectron['images'],
+      onWake: () => {},
+    };
+    return composeCore({
+      dataRoot: userData,
+      isPackaged: false,
+      target: 'darwin-arm64',
+      electron,
+      tools: bundledTools(),
+      launcher: false,
+      pageOpen: () => true,
+      tempDir: home,
+      feed: null,
+      env: {},
+    });
   };
 
   test('counts and moves to the Trash only what is surely as it was saved', async () => {
@@ -565,49 +624,7 @@ describe('Settings › Storage', () => {
     await replace(films[1], 'their own film');
 
     const trashed: string[] = [];
-    const electron: CoreElectron = {
-      app: {
-        version: () => '1.2.3',
-        home,
-        downloads: out,
-        logs: path.join(home, 'logs'),
-        appPath: home,
-        resourcesPath: home,
-        locale: () => 'en-GB',
-        preferredLanguages: () => ['en-GB'],
-        systemVersion: () => '15.4.1',
-        appForLink: unused,
-        quit: () => {},
-      },
-      keychain: {
-        available: async () => false,
-        encrypt: unused,
-        decrypt: unused,
-      },
-      fork: unused as unknown as CoreFork,
-      shell: {
-        trashItem: async (file: string) => {
-          trashed.push(file);
-          rmSync(file);
-        },
-      } as CoreElectron['shell'],
-      notifier: {} as CoreElectron['notifier'],
-      clipboard: {} as CoreElectron['clipboard'],
-      images: {} as CoreElectron['images'],
-      onWake: () => {},
-    };
-    const core = composeCore({
-      dataRoot: userData,
-      isPackaged: false,
-      target: 'darwin-arm64',
-      electron,
-      tools: bundledTools(),
-      launcher: false,
-      pageOpen: () => true,
-      tempDir: home,
-      feed: null,
-      env: {},
-    });
+    const core = coreAt({ home, out, userData, trashed });
     try {
       const app: CallContext = {
         principal: { kind: 'app' },
@@ -650,5 +667,87 @@ describe('Settings › Storage', () => {
       left.map(({ id }) => id),
       ['film-1'],
     );
+  });
+
+  test('Move to Trash on a result leaves another file under its name', async () => {
+    const home = folder();
+    const out = path.join(home, 'Downloads');
+    mkdirSync(out);
+    const userData = path.join(home, 'userData');
+    const runsFile = path.join(userData, 'tools', 'jobs.json');
+    const [kept, replaced] = await runOn(queueAt(runsFile, out), {
+      'kept.png': 'kept',
+      'replaced.png': 'replaced',
+    });
+    const runs = JSON.parse(readFileSync(runsFile, 'utf8')) as {
+      job: { id: string };
+      outputs: string[];
+    }[];
+    const runOf = (file: string) =>
+      runs.find(({ outputs }) => outputs[0] === file)!.job.id;
+    const films = ['Film.mp4', 'Other Film.mp4'].map((name) => ({
+      id: randomUUID(),
+      file: path.join(out, name),
+    }));
+    for (const { file } of films) writeFileSync(file, 'film');
+    mkdirSync(path.join(userData, 'downloads'), { recursive: true });
+    const jobsFile = path.join(userData, 'downloads', 'jobs.json');
+    // Both asked for and finished at one moment, as from one list.
+    const at = Date.now();
+    writeFileSync(
+      jobsFile,
+      JSON.stringify(
+        films.map(({ id, file }) => ({
+          id,
+          url: 'https://example.com/a',
+          status: 'completed',
+          quality: 'best',
+          subtitles: false,
+          outputDir: out,
+          createdAt: at,
+          updatedAt: at,
+          attempts: 1,
+          outputPath: file,
+          fileSize: 4,
+          aspect: 1,
+          print: lookSaved(file),
+        })),
+      ),
+    );
+    await replace(replaced, 'their own picture');
+    await replace(films[1].file, 'their own film');
+
+    const trashed: string[] = [];
+    const core = coreAt({ home, out, userData, trashed });
+    try {
+      const app: CallContext = {
+        principal: { kind: 'app' },
+        scopes: scopesFor({ kind: 'app' }, []),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const trash = async (source: string, id: string) => {
+        const outcome = await core.registry.call('results.trash', app, {
+          source,
+          id,
+        });
+        return 'result' in outcome ? outcome.result : outcome.error.message;
+      };
+      const changed =
+        'This file has changed since Offlane saved it, so it was left where it is.';
+      assert.equal(await trash('tool', runOf(kept)), true);
+      assert.equal(await trash('tool', runOf(replaced)), changed);
+      assert.equal(await trash('download', films[0].id), true);
+      assert.equal(await trash('download', films[1].id), changed);
+      assert.deepEqual(trashed, [kept, films[0].file]);
+      assert.equal(readFileSync(replaced, 'utf8'), 'their own picture');
+      assert.equal(readFileSync(films[1].file, 'utf8'), 'their own film');
+    } finally {
+      await core.shutdown();
+    }
+    // Nothing of any of them is left, so all are off their lists.
+    assert.deepEqual(JSON.parse(readFileSync(jobsFile, 'utf8')), []);
+    assert.deepEqual(JSON.parse(readFileSync(runsFile, 'utf8')), []);
   });
 });

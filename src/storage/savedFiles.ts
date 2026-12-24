@@ -20,6 +20,7 @@ import {
   stillMade,
   unchanged,
 } from '../../shared/launcher/undo';
+import type { Trashed } from '../../shared/results';
 
 /** What a file was as it was saved: as Undo knows one, and when it was
  *  made, in whole milliseconds, on a disk that keeps that. */
@@ -135,6 +136,22 @@ function fits(
   return total === size;
 }
 
+/**
+ * The record of one download among all of them: told by its file and its
+ * times, as a record has no id. Of two that are alike, one that noted what
+ * its file was.
+ */
+export const recordAmong = (
+  records: readonly SavedRecord[],
+  one: { file: string; since: number; until: number },
+): SavedRecord | undefined => {
+  const alike = records.filter(
+    ({ files, since, until }) =>
+      files[0] === one.file && since === one.since && until === one.until,
+  );
+  return alike.find(({ prints }) => prints?.[0]) ?? alike[0];
+};
+
 export class SavedFiles {
   constructor(
     /** Every finished run and download still listed. */
@@ -197,6 +214,73 @@ export class SavedFiles {
       moved.push(file);
     }
     return moved;
+  }
+
+  /**
+   * Moves those of `files` that are surely as they were saved to the Trash,
+   * as moveToTrash does, and says what became of each; one that is gone is
+   * passed over. `record` is the run or download that saved them. Its own
+   * note of a file decides; where it has none, as for a download that found
+   * its file there already, another's that is surely of that file does.
+   *
+   * `left` is whether any of the record's own files is still there: one
+   * edited since is, and so is one that can't be told, but not another file
+   * that has taken its name.
+   */
+  async moveOf(
+    record: SavedRecord,
+    files: readonly string[],
+    trash: (file: string) => Promise<void>,
+  ): Promise<Trashed & { left: boolean }> {
+    const prints = new Map<string, SavedPrint>();
+    record.files.forEach((file, at) => {
+      const was = record.prints?.[at];
+      if (was) prints.set(file, was);
+    });
+    if (record.files.some((file) => !prints.has(file))) {
+      const sure = this.sure();
+      for (const file of record.files) {
+        const was = prints.get(file) ?? sure.get(file);
+        if (was) prints.set(file, was);
+      }
+    }
+    const said: Trashed = { moved: 0, changed: 0, unknown: 0 };
+    for (const file of new Set(files)) {
+      const now = this.look(file);
+      if (!now) continue;
+      const was = prints.get(file);
+      if (!was) said.unknown += 1;
+      else if (!unchanged(was, now)) said.changed += 1;
+      else {
+        await trash(file);
+        said.moved += 1;
+      }
+    }
+    const left = record.files.some((file) => {
+      const now = this.look(file);
+      const was = prints.get(file);
+      return now !== null && (!was || stillSaved(was, now));
+    });
+    return { ...said, left };
+  }
+
+  /** As moveOf, for a file known only by where it was saved, whichever run
+   *  or download that was: a row of the launcher's recent results. */
+  async moveOne(
+    file: string,
+    trash: (file: string) => Promise<void>,
+  ): Promise<Trashed> {
+    const was =
+      this.sure().get(file) ??
+      this.records()
+        .flatMap(({ files, prints }) => prints?.[files.indexOf(file)] ?? [])
+        .at(-1);
+    const { moved, changed, unknown } = await this.moveOf(
+      { files: [file], ...(was && { prints: [was] }), since: 0 },
+      [file],
+      trash,
+    );
+    return { moved, changed, unknown };
   }
 
   /** Each file surely as it was saved, with what it is. */
