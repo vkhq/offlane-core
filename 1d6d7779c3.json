@@ -1,0 +1,19 @@
+{
+  "branch": "ci/1d6d7779c3",
+  "commit": "0095ef2c0b9bcaa03ea138dc9ea1ccab2370b78f",
+  "result": "failure",
+  "time": "2026-12-12T22:56:04Z",
+  "workflows": [
+    {
+      "name": "Checks",
+      "result": "success",
+      "url": "https://github.com/vkhq/offlane-core/actions/runs/49036709181"
+    },
+    {
+      "name": "Camera RAW reader",
+      "result": "failure",
+      "url": "https://github.com/vkhq/offlane-core/actions/runs/49036709274"
+    }
+  ],
+  "log": "written"
+}

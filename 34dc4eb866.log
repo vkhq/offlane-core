@@ -1,0 +1,202 @@
+a5084ba1d5a7ceb1dcf3812f5413847a9639535d
+== Checks: failure (https://github.com/vkhq/offlane-core/actions/runs/49819008628)
+checks	Unit tests	2026-12-16T14:30:23.7776372Z   ✔ only one main still keeps is run (1.792527ms)
+checks	Unit tests	2026-12-16T14:30:23.7776689Z   ✔ what can be done to each, by name (0.991784ms)
+checks	Unit tests	2026-12-16T14:30:23.7777291Z   ✔ each can have a hotkey and a link, and is listed in Keys and Names (0.391859ms)
+checks	Unit tests	2026-12-16T14:30:23.7777753Z   ✔ the four commands are listed under Window Layouts (0.182249ms)
+checks	Unit tests	2026-12-16T14:30:23.7778092Z ✔ as launcher rows (3.877436ms)
+checks	Unit tests	2026-12-16T14:30:23.7778331Z ▶ what the lock is
+checks	Unit tests	2026-12-16T14:30:23.7778573Z   ✔ is listed as a command (0.713896ms)
+checks	Unit tests	2026-12-16T14:30:23.7778933Z   ✔ lasts the longest the tap allows, which is two minutes (0.148349ms)
+checks	Unit tests	2026-12-16T14:30:23.7779367Z   ✔ its overlay is one a screen takes, and says when it ends (0.794335ms)
+checks	Unit tests	2026-12-16T14:30:23.7779753Z   ✔ says how long is left in plain words (0.125055ms)
+checks	Unit tests	2026-12-16T14:30:23.7780077Z ✔ what the lock is (2.722885ms)
+checks	Unit tests	2026-12-16T14:30:23.7780297Z ▶ locking
+checks	Unit tests	2026-12-16T14:30:23.7780646Z   ✔ locks every key through the tap, with the overlay over the screen (1.926658ms)
+checks	Unit tests	2026-12-16T14:30:23.7781146Z   ✔ always ends at the time limit: the keys come back and the overlay goes (0.381473ms)
+checks	Unit tests	2026-12-16T14:30:23.7781576Z   ✔ Unlock ends it at once, and its timer with it (0.400602ms)
+checks	Unit tests	2026-12-16T14:30:23.7781940Z   ✔ run again while locked changes nothing (0.215969ms)
+checks	Unit tests	2026-12-16T14:30:23.7782332Z   ✔ each lock has a new id, so the tap starts its time afresh (0.478097ms)
+checks	Unit tests	2026-12-16T14:30:23.7782762Z   ✔ an Unlock from an earlier lock doesn’t end a later one (0.447442ms)
+checks	Unit tests	2026-12-16T14:30:23.7783196Z   ✔ the launcher stopping gives the keys back (0.257841ms)
+checks	Unit tests	2026-12-16T14:30:23.7783579Z   ✔ other features’ rules are left as they were (0.532717ms)
+checks	Unit tests	2026-12-16T14:30:23.7783882Z ✔ locking (5.158355ms)
+checks	Unit tests	2026-12-16T14:30:23.7784105Z ▶ refusing to lock
+checks	Unit tests	2026-12-16T14:30:23.7784388Z   ✔ without a tap, nothing is locked or shown (0.550223ms)
+checks	Unit tests	2026-12-16T14:30:23.7784883Z   ✔ without Input Monitoring or Accessibility, macOS is asked and nothing is locked (0.374925ms)
+checks	Unit tests	2026-12-16T14:30:23.7785494Z   ✔ where the overlay can’t show, the keys aren’t locked: the mouse couldn’t unlock them (0.154248ms)
+checks	Unit tests	2026-12-16T14:30:23.7785982Z   ✔ a tap that won’t start leaves no overlay and no rule (0.214047ms)
+checks	Unit tests	2026-12-16T14:30:23.7786401Z   ✔ another feature holding the lock refuses this one whole (0.196431ms)
+checks	Unit tests	2026-12-16T14:30:23.7786924Z ✔ refusing to lock (1.747272ms)
+checks	Unit tests	2026-12-16T14:30:23.7787257Z [launcher] An app couldn’t be kept away: Error: no
+checks	Unit tests	2026-12-16T14:30:23.7787737Z     at Object.quitApp (/home/runner/work/offlane-core/offlane-core/tests/unit/workSessions.test.ts:464:37)
+checks	Unit tests	2026-12-16T14:30:23.7788386Z     at WorkSessions.started (/home/runner/work/offlane-core/offlane-core/src/launcher/features/workSessions.ts:315:22)
+checks	Unit tests	2026-12-16T14:30:23.7789013Z     at <anonymous> (/home/runner/work/offlane-core/offlane-core/src/launcher/features/workSessions.ts:270:16)
+checks	Unit tests	2026-12-16T14:30:23.7789606Z     at Object.start (/home/runner/work/offlane-core/offlane-core/tests/unit/workSessions.test.ts:517:47)
+checks	Unit tests	2026-12-16T14:30:23.7790382Z     at TestContext.<anonymous> (/home/runner/work/offlane-core/offlane-core/tests/unit/workSessions.test.ts:635:7)
+checks	Unit tests	2026-12-16T14:30:23.7790845Z     at Test.runInAsyncScope (node:async_hooks:226:14)
+checks	Unit tests	2026-12-16T14:30:23.7791169Z     at Test.run (node:internal/test_runner/test:1402:25)
+checks	Unit tests	2026-12-16T14:30:23.7791547Z     at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+checks	Unit tests	2026-12-16T14:30:23.7791926Z     at Test.postRun (node:internal/test_runner/test:1542:19)
+checks	Unit tests	2026-12-16T14:30:23.7792249Z     at Test.run (node:internal/test_runner/test:1467:12)
+checks	Unit tests	2026-12-16T14:30:23.7792546Z ▶ which app is kept away
+checks	Unit tests	2026-12-16T14:30:23.7792853Z   ✔ block these: the apps listed, and no other (0.885719ms)
+checks	Unit tests	2026-12-16T14:30:23.7793240Z   ✔ allow only these: every app not listed (0.156842ms)
+checks	Unit tests	2026-12-16T14:30:23.7793799Z   ✔ never Finder, the Mac’s own parts, Offlane, or an app with no bundle id (0.152906ms)
+checks	Unit tests	2026-12-16T14:30:23.7794280Z   ✔ only while the session runs, and not on a break (0.295346ms)
+checks	Unit tests	2026-12-16T14:30:23.7794638Z ✔ which app is kept away (2.603338ms)
+checks	Unit tests	2026-12-16T14:30:23.7794901Z ▶ breaks and the time left
+checks	Unit tests	2026-12-16T14:30:23.7795311Z   ✔ a break pushes the end out by its length (0.757891ms)
+checks	Unit tests	2026-12-16T14:30:23.7795783Z   ✔ the work kept stands still during a break (0.192554ms)
+checks	Unit tests	2026-12-16T14:30:23.7796239Z   ✔ ending a break early brings the end forward by what was left of it (0.300214ms)
+checks	Unit tests	2026-12-16T14:30:23.7796921Z   ✔ a break is refused on a break, once over, past the most, or of a length not offered (0.611544ms)
+checks	Unit tests	2026-12-16T14:30:23.7797511Z   ✔ what the menu bar counts down to (0.219464ms)
+checks	Unit tests	2026-12-16T14:30:23.7797957Z ✔ breaks and the time left (2.431765ms)
+checks	Unit tests	2026-12-16T14:30:23.7798330Z ▶ the history
+checks	Unit tests	2026-12-16T14:30:23.7798810Z   ✔ a finished session keeps the time worked and on breaks (0.388574ms)
+checks	Unit tests	2026-12-16T14:30:23.7799413Z   ✔ a break under way is counted up to the end (0.148159ms)
+checks	Unit tests	2026-12-16T14:30:23.7800092Z   ✔ totals for today, the last seven days and in all, by the Mac’s day (1.462292ms)
+checks	Unit tests	2026-12-16T14:30:23.7800679Z   ✔ pages, the newest first (1.232412ms)
+checks	Unit tests	2026-12-16T14:30:23.7801193Z   ✔ kept to its most, the oldest going first (3.030089ms)
+checks	Unit tests	2026-12-16T14:30:23.7801766Z   ✔ a length written as people read it (0.132035ms)
+checks	Unit tests	2026-12-16T14:30:23.7802256Z ✔ the history (6.706833ms)
+checks	Unit tests	2026-12-16T14:30:23.7802605Z ▶ what is kept, made safe
+checks	Unit tests	2026-12-16T14:30:23.7803111Z   ✔ sites in one form, and what isn’t a site refused (0.583482ms)
+checks	Unit tests	2026-12-16T14:30:23.7803852Z   ✔ lists keep the first of each name; bad lists, apps and sites are left out (0.287656ms)
+checks	Unit tests	2026-12-16T14:30:23.7804574Z   ✔ a running session that isn’t sound is dropped (0.299403ms)
+checks	Unit tests	2026-12-16T14:30:23.7805295Z   ✔ a past session that claims more time than it took is dropped (1.613745ms)
+checks	Unit tests	2026-12-16T14:30:23.7805980Z   ✔ saving a list replaces one of its name, whatever its case (0.162541ms)
+checks	Unit tests	2026-12-16T14:30:23.7806647Z ✔ what is kept, made safe (3.144828ms)
+checks	Unit tests	2026-12-16T14:30:23.7807231Z ▶ a session on fakes
+checks	Unit tests	2026-12-16T14:30:23.7807691Z   ✔ starting one schedules its end and watches apps (2.615015ms)
+checks	Unit tests	2026-12-16T14:30:23.7808579Z   ✔ starting is refused while one runs, without a goal, with a length out of range or a list not saved (0.565576ms)
+checks	Unit tests	2026-12-16T14:30:23.7809575Z   ✔ an app kept away is asked to quit, and reminded of the goal once a minute (1.194496ms)
+checks	Unit tests	2026-12-16T14:30:23.7810316Z   ✔ apps not kept away, Finder and Offlane are left alone (0.687566ms)
+checks	Unit tests	2026-12-16T14:30:23.7811009Z   ✔ what isn’t a process id or a bundle id is ignored (0.395525ms)
+checks	Unit tests	2026-12-16T14:30:23.7811662Z   ✔ an app that can’t be asked to quit isn’t counted (5.235268ms)
+checks	Unit tests	2026-12-16T14:30:23.7812305Z   ✔ the app in front as it starts is looked at too (0.870607ms)
+checks	Unit tests	2026-12-16T14:30:23.7813021Z   ✔ on a break nothing is kept away, and the session’s end moves (1.488479ms)
+checks	Unit tests	2026-12-16T14:30:23.7813732Z   ✔ a break ended early brings the end forward (1.092413ms)
+checks	Unit tests	2026-12-16T14:30:23.7814466Z   ✔ at its end it goes into the history, and apps are watched no more (1.020718ms)
+checks	Unit tests	2026-12-16T14:30:23.7815688Z   ✔ one that ended while Offlane wasn’t running is put in the history as it starts (0.235738ms)
+checks	Unit tests	2026-12-16T14:30:23.7816536Z   ✔ ending early asks once more, then keeps it as ended early (0.753964ms)
+checks	Unit tests	2026-12-16T14:30:23.7817387Z   ✔ a second ↵ too late asks again (0.461562ms)
+checks	Unit tests	2026-12-16T14:30:23.7818081Z   ✔ turning the launcher off stops the watch; the session goes on (0.572886ms)
+checks	Unit tests	2026-12-16T14:30:23.7818913Z   ✔ a reset, which forgets the session, stops the watch and its job (0.483474ms)
+checks	Unit tests	2026-12-16T14:30:23.7819628Z   ✔ a job left from a session gone does nothing (0.181489ms)
+checks	Unit tests	2026-12-16T14:30:23.7820359Z   ✔ in the tests’ hidden mode, or without the native part, no app is watched or quit (0.882854ms)
+checks	Unit tests	2026-12-16T14:30:23.7821194Z   ✔ clearing the history asks once more, then forgets it (0.20339ms)
+checks	Unit tests	2026-12-16T14:30:23.7822233Z   ✔ lists are saved, replaced and deleted; a session keeps its copy (0.997133ms)
+checks	Unit tests	2026-12-16T14:30:23.7823071Z   ✔ the history is paged, and a time that isn’t one is refused (0.28468ms)
+checks	Unit tests	2026-12-16T14:30:23.7823742Z   ✔ the start form checks what is typed (2.661991ms)
+checks	Unit tests	2026-12-16T14:30:23.7824426Z   ✔ the list form saves the apps ticked and refuses a bad site (0.637762ms)
+checks	Unit tests	2026-12-16T14:30:23.7825131Z   ✔ the view keeps the person’s words out of the markdown (0.786352ms)
+checks	Unit tests	2026-12-16T14:30:23.7825736Z ✔ a session on fakes (25.162647ms)
+checks	Unit tests	2026-12-16T14:30:23.7826076Z ▶ the commands
+checks	Unit tests	2026-12-16T14:30:23.7826501Z   ✔ each is listed, and passes as a command (1.409652ms)
+checks	Unit tests	2026-12-16T14:30:23.7827331Z   ✔ clearing the history is asked for twice, so has no hotkey (0.085756ms)
+checks	Unit tests	2026-12-16T14:30:23.7827894Z ✔ the commands (1.572753ms)
+checks	Unit tests	2026-12-16T14:30:23.7828326Z ▶ Work Sessions in the launcher’s file
+checks	Unit tests	2026-12-16T14:30:23.7828837Z   ✔ is kept across a restart, checked as it is read (44.65024ms)
+checks	Unit tests	2026-12-16T14:30:23.7829683Z   ✔ a backup carries the lists and history, never the session under way; a reset forgets it all (12.347795ms)
+checks	Unit tests	2026-12-16T14:30:23.7830457Z ✔ Work Sessions in the launcher’s file (57.872907ms)
+checks	Unit tests	2026-12-16T14:30:23.7830908Z ▶ which site is kept away
+checks	Unit tests	2026-12-16T14:30:23.7831423Z   ✔ a host takes in itself, "www." and every site under it (2.027484ms)
+checks	Unit tests	2026-12-16T14:30:23.7832030Z   ✔ never a site that only looks like it (0.34493ms)
+checks	Unit tests	2026-12-16T14:30:23.7832665Z   ✔ a wildcard takes in only the sites under it (0.249168ms)
+checks	Unit tests	2026-12-16T14:30:23.7833293Z   ✔ a path takes in that page and those below it, never one that starts the same (0.84592ms)
+checks	Unit tests	2026-12-16T14:30:23.7833940Z   ✔ only web pages: never the browser’s own, files or the page shown in place of one (2.703753ms)
+checks	Unit tests	2026-12-16T14:30:23.7834410Z   ✔ block these: the sites listed, and no other (0.545175ms)
+checks	Unit tests	2026-12-16T14:30:23.7834766Z   ✔ allow only these: every site not listed (0.240976ms)
+checks	Unit tests	2026-12-16T14:30:23.7835182Z   ✔ a list with no sites leaves every site alone, whatever its mode (0.180086ms)
+checks	Unit tests	2026-12-16T14:30:23.7835634Z   ✔ only while the session runs, and not on a break (0.515291ms)
+checks	Unit tests	2026-12-16T14:30:23.7836019Z   ✔ the address is read as the browser gave it (0.343968ms)
+checks	Unit tests	2026-12-16T14:30:23.7836442Z   ✔ an add-on is told the rules, and none while nothing is kept away (1.032655ms)
+checks	Unit tests	2026-12-16T14:30:23.7837045Z ✔ which site is kept away (11.367798ms)
+checks	Unit tests	2026-12-16T14:30:23.7837347Z ▶ the page shown in place of a site
+checks	Unit tests	2026-12-16T14:30:23.7837716Z   ✔ shows the goal, the time left and the site, and counts down (0.54849ms)
+checks	Unit tests	2026-12-16T14:30:23.7838143Z   ✔ says under a minute when that is all that is left (1.782843ms)
+checks	Unit tests	2026-12-16T14:30:23.7838548Z   ✔ the goal is escaped: nothing in it is read as markup (0.29796ms)
+checks	Unit tests	2026-12-16T14:30:23.7838974Z   ✔ the address holds no quote mark, backslash or line break (0.268897ms)
+checks	Unit tests	2026-12-16T14:30:23.7839587Z ✔ the page shown in place of a site (3.173827ms)
+checks	Unit tests	2026-12-16T14:30:23.7840086Z ▶ the script that replaces a tab
+checks	Unit tests	2026-12-16T14:30:23.7840752Z   ✔ Safari: its front document, only if it still shows the address read (0.287695ms)
+checks	Unit tests	2026-12-16T14:30:23.7841826Z   ✔ Chromium browsers: the active tab of the front window, on the same terms (0.182008ms)
+checks	Unit tests	2026-12-16T14:30:23.7842646Z   ✔ every browser that can be asked has one, naming only itself (0.574608ms)
+checks	Unit tests	2026-12-16T14:30:23.7843389Z   ✔ none for an app that isn’t a browser, or nothing in front (0.153296ms)
+checks	Unit tests	2026-12-16T14:30:23.7844103Z   ✔ its arguments reach the script runner as arguments (0.339281ms)
+checks	Unit tests	2026-12-16T14:30:23.7844719Z ✔ the script that replaces a tab (1.750025ms)
+checks	Unit tests	2026-12-16T14:30:23.7845161Z ▶ sites kept away on fakes
+checks	Unit tests	2026-12-16T14:30:23.7845705Z   ✔ a page the list keeps away is replaced, and counted (30.324174ms)
+checks	Unit tests	2026-12-16T14:30:23.7846311Z   ✔ a page the list allows is only read (1.569097ms)
+checks	Unit tests	2026-12-16T14:30:23.7847017Z   ✔ allow only these replaces every other site (1.214113ms)
+checks	Unit tests	2026-12-16T14:30:23.7847696Z   ✔ a tab the person moved away from meanwhile isn’t counted (1.058903ms)
+checks	Unit tests	2026-12-16T14:30:23.7857923Z   ✔ an app that isn’t a browser, or none in front, is never asked (1.535037ms)
+checks	Unit tests	2026-12-16T14:30:23.7858665Z   ✔ every Chromium browser is asked in its own words (1.030281ms)
+checks	Unit tests	2026-12-16T14:30:23.7859398Z   ✔ one look at a time: a browser slow to answer isn’t asked again meanwhile (7.850885ms)
+checks	Unit tests	2026-12-16T14:30:23.7860231Z   ✔ a browser that refuses is told of once a session, and asked again a minute on (2.28156ms)
+checks	Unit tests	2026-12-16T14:30:23.7861017Z   ✔ a browser that refuses to have its tab replaced is told of too (1.364686ms)
+checks	Unit tests	2026-12-16T14:30:23.7861748Z   ✔ a browser that fails is left for the next look, without a word (1.192511ms)
+checks	Unit tests	2026-12-16T14:30:23.7862411Z   ✔ a session whose list names no site never looks (0.811638ms)
+checks	Unit tests	2026-12-16T14:30:23.7863030Z   ✔ no look on a break; it starts again as the break ends (1.585932ms)
+checks	Unit tests	2026-12-16T14:30:23.7863668Z   ✔ looking stops as the session ends, early or on time (1.892305ms)
+checks	Unit tests	2026-12-16T14:30:23.7864330Z   ✔ a look under way when the session ends replaces nothing (0.88027ms)
+checks	Unit tests	2026-12-16T14:30:23.7865107Z   ✔ nothing is looked at with the launcher off, or in the tests’ hidden mode (1.297986ms)
+checks	Unit tests	2026-12-16T14:30:23.7865848Z [launcher] The browser add-on refused the rules: Error: gone
+checks	Unit tests	2026-12-16T14:30:23.7866632Z     at Object.bridge (/home/runner/work/offlane-core/offlane-core/tests/unit/workSites.test.ts:741:15)
+checks	Unit tests	2026-12-16T14:30:23.7867779Z     at Object.keepSitesAway (/home/runner/work/offlane-core/offlane-core/tests/unit/workSites.test.ts:432:28)
+checks	Unit tests	2026-12-16T14:30:23.7868737Z     at WorkSites.tellBridge (/home/runner/work/offlane-core/offlane-core/src/launcher/features/workSites.ts:140:26)
+checks	Unit tests	2026-12-16T14:30:23.7869727Z     at WorkSites.update (/home/runner/work/offlane-core/offlane-core/src/launcher/features/workSites.ts:101:10)
+checks	Unit tests	2026-12-16T14:30:23.7870631Z     at WorkSessions.sync (/home/runner/work/offlane-core/offlane-core/src/launcher/features/workSessions.ts:250:16)
+checks	Unit tests	2026-12-16T14:30:23.7871697Z     at WorkSessions.settle (/home/runner/work/offlane-core/offlane-core/src/launcher/features/workSessions.ts:206:10)
+checks	Unit tests	2026-12-16T14:30:23.7872635Z     at WorkSessions.begin (/home/runner/work/offlane-core/offlane-core/src/launcher/features/workSessions.ts:371:10)
+checks	Unit tests	2026-12-16T14:30:23.7873505Z     at Object.begin (/home/runner/work/offlane-core/offlane-core/tests/unit/workSites.test.ts:462:12)
+checks	Unit tests	2026-12-16T14:30:23.7874369Z     at TestContext.<anonymous> (/home/runner/work/offlane-core/offlane-core/tests/unit/workSites.test.ts:745:7)
+checks	Unit tests	2026-12-16T14:30:23.7875101Z     at Test.runInAsyncScope (node:async_hooks:226:14)
+checks	Unit tests	2026-12-16T14:30:23.7875796Z   ✔ a paired add-on is told first, and its browsers aren’t asked (1.339338ms)
+checks	Unit tests	2026-12-16T14:30:23.7876490Z   ✔ an add-on that throws leaves the browsers to the scripts (5.722171ms)
+checks	Unit tests	2026-12-16T14:30:23.7877165Z ✔ sites kept away on fakes (63.980789ms)
+checks	Unit tests	2026-12-16T14:30:23.7877746Z ✔ a request, a notification and both kinds of answer are read (1.673963ms)
+checks	Unit tests	2026-12-16T14:30:23.7878374Z ✔ anything but one JSON-RPC 2.0 object is refused (0.790578ms)
+checks	Unit tests	2026-12-16T14:30:23.7878880Z ✔ an id must be a safe integer (2.126761ms)
+checks	Unit tests	2026-12-16T14:30:23.7879601Z ✔ a method name is short dotted words of letters (0.429955ms)
+checks	Unit tests	2026-12-16T14:30:23.7880178Z ✔ params, when present, are an object or a list (0.241657ms)
+checks	Unit tests	2026-12-16T14:30:23.7880661Z ✔ unknown fields are refused (0.468291ms)
+checks	Unit tests	2026-12-16T14:30:23.7881158Z ✔ an answer has exactly one of result and error (0.177021ms)
+checks	Unit tests	2026-12-16T14:30:23.7881765Z ✔ an error has a whole-number code, a message and text data (0.352901ms)
+checks	Unit tests	2026-12-16T14:30:23.7882534Z ✔ the error codes are the JSON-RPC ones the core answers with (0.904155ms)
+checks	Unit tests	2026-12-16T14:30:23.7883347Z ✔ only a successful result holding binary: true announces bytes (0.37196ms)
+checks	Unit tests	2026-12-16T14:30:23.7884038Z ✔ nesting is counted outside strings only (0.227015ms)
+checks	Unit tests	2026-12-16T14:30:23.7884467Z ℹ tests 13450
+checks	Unit tests	2026-12-16T14:30:23.7884750Z ℹ suites 2398
+checks	Unit tests	2026-12-16T14:30:23.7885037Z ℹ pass 13421
+checks	Unit tests	2026-12-16T14:30:23.7885304Z ℹ fail 1
+checks	Unit tests	2026-12-16T14:30:23.7885700Z ℹ cancelled 0
+checks	Unit tests	2026-12-16T14:30:23.7885942Z ℹ skipped 28
+checks	Unit tests	2026-12-16T14:30:23.7886188Z ℹ todo 0
+checks	Unit tests	2026-12-16T14:30:23.7886467Z ℹ duration_ms 349382.00094
+checks	Unit tests	2026-12-16T14:30:23.7886703Z 
+checks	Unit tests	2026-12-16T14:30:23.7886967Z ✖ failing tests:
+checks	Unit tests	2026-12-16T14:30:23.7887135Z 
+checks	Unit tests	2026-12-16T14:30:23.7887328Z test at tests/unit/storage.test.ts:2:5980
+checks	Unit tests	2026-12-16T14:30:23.7888022Z ✖ the Offlane folder is sized by its parts in one walk, links counted as themselves (7.665541ms)
+checks	Unit tests	2026-12-16T14:30:23.7888673Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+checks	Unit tests	2026-12-16T14:30:23.7889123Z   + actual - expected
+checks	Unit tests	2026-12-16T14:30:23.7889380Z   
+checks	Unit tests	2026-12-16T14:30:23.7889585Z   + {
+checks	Unit tests	2026-12-16T14:30:23.7889806Z   +   files: 1,
+checks	Unit tests	2026-12-16T14:30:23.7890037Z   +   size: 9000
+checks	Unit tests	2026-12-16T14:30:23.7890259Z   + }
+checks	Unit tests	2026-12-16T14:30:23.7890496Z   - undefined
+checks	Unit tests	2026-12-16T14:30:23.7890756Z   
+checks	Unit tests	2026-12-16T14:30:23.7891385Z       at TestContext.<anonymous> (/home/runner/work/offlane-core/offlane-core/tests/unit/storage.test.ts:172:12)
+checks	Unit tests	2026-12-16T14:30:23.7892190Z       at async Test.run (node:internal/test_runner/test:1409:7)
+checks	Unit tests	2026-12-16T14:30:23.7892820Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+checks	Unit tests	2026-12-16T14:30:23.7893320Z     generatedMessage: true,
+checks	Unit tests	2026-12-16T14:30:23.7893657Z     code: 'ERR_ASSERTION',
+checks	Unit tests	2026-12-16T14:30:23.7893986Z     actual: { size: 9000, files: 1 },
+checks	Unit tests	2026-12-16T14:30:23.7894316Z     expected: undefined,
+checks	Unit tests	2026-12-16T14:30:23.7894614Z     operator: 'strictEqual',
+checks	Unit tests	2026-12-16T14:30:23.7894928Z     diff: 'simple'
+checks	Unit tests	2026-12-16T14:30:23.7895139Z   }
+checks	Unit tests	2026-12-16T14:30:23.7904146Z ##[error]Process completed with exit code 1.

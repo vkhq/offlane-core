@@ -1,0 +1,112 @@
+0095ef2c0b9bcaa03ea138dc9ea1ccab2370b78f
+== Camera RAW reader: failure (https://github.com/vkhq/offlane-core/actions/runs/49036709274)
+fuzz	Build the fuzzer	﻿2026-12-12T22:52:09.9338427Z ##[group]Run scripts/build-raw-mac.sh --fuzz
+fuzz	Build the fuzzer	2026-12-12T22:52:09.9338842Z ^[[36;1mscripts/build-raw-mac.sh --fuzz^[[0m
+fuzz	Build the fuzzer	2026-12-12T22:52:09.9373533Z shell: /usr/bin/bash -e {0}
+fuzz	Build the fuzzer	2026-12-12T22:52:09.9373805Z env:
+fuzz	Build the fuzzer	2026-12-12T22:52:09.9374019Z   LIBRAW_VERSION: 0.22.3
+fuzz	Build the fuzzer	2026-12-12T22:52:09.9374268Z   CC: clang
+fuzz	Build the fuzzer	2026-12-12T22:52:09.9374500Z   CXX: clang++
+fuzz	Build the fuzzer	2026-12-12T22:52:09.9374717Z ##[endgroup]
+fuzz	Build the fuzzer	2026-12-12T22:52:11.2402590Z CMake Warning at simd/CMakeLists.txt:5 (message):
+fuzz	Build the fuzzer	2026-12-12T22:52:11.2403258Z   SIMD extensions disabled: could not find NASM compiler.  Performance will
+fuzz	Build the fuzzer	2026-12-12T22:52:11.2403685Z   suffer.
+fuzz	Build the fuzzer	2026-12-12T22:52:11.2403971Z Call Stack (most recent call first):
+fuzz	Build the fuzzer	2026-12-12T22:52:11.2404302Z   simd/CMakeLists.txt:57 (simd_fail)
+fuzz	Build the fuzzer	2026-12-12T22:52:11.2404504Z 
+fuzz	Build the fuzzer	2026-12-12T22:52:11.2404513Z 
+fuzz	Build the fuzzer	2026-12-12T22:52:17.2389118Z [0/2] Re-checking globbed directories...
+fuzz	Build the fuzzer	2026-12-12T22:52:19.4445903Z [1/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/dng.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:19.7222147Z [2/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/canon_600.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:20.3147169Z [3/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/decoders_libraw_dcrdefs.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:22.0613196Z [4/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/decoders_libraw.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:22.6336935Z [5/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/fp_dng.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:22.6906976Z [6/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/generic.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:23.1676992Z [7/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/fuji_compressed.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:24.9027771Z [8/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/decoders_dcraw.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:25.7566987Z [9/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/kodak_decoders.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:26.7177109Z [10/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/olympus14.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:26.7179096Z [11/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/pana8.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:27.0901760Z [12/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/smal.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:27.4755587Z [13/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/load_mfbacks.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:28.2864887Z [14/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/unpack_thumb.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:28.4497115Z [15/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/sonycc.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:28.6387070Z [16/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/crx.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:28.6957130Z [17/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decoders/unpack.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:30.5421815Z [18/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/decompressors/losslessjpeg.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:30.7226753Z [19/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/demosaic/ahd_demosaic.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:32.2697093Z [20/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/integration/dngsdk_glue.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:32.3327014Z [21/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/demosaic/misc_demosaic.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:32.7721871Z [22/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/demosaic/aahd_demosaic.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:32.8476915Z [23/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/demosaic/dht_demosaic.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:33.5867199Z [24/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/integration/rawspeed_glue.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:34.6126995Z [25/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/libraw_c_api.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:34.8856954Z [26/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/libraw_datastream.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:34.9502819Z [27/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/adobepano.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:36.5097005Z [28/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/ciff.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:36.8216984Z [29/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/epson.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:37.6957118Z [30/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/cr3_parser.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:38.2787111Z [31/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/exif_gps.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:38.5036138Z [32/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/canon.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:38.8026919Z [33/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/demosaic/xtrans_demosaic.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:39.8034061Z [34/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/hasselblad_model.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:40.1217098Z [35/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/fuji.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:40.8396921Z [36/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/identify_tools.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:41.0597532Z [37/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/kodak.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:41.4386966Z [38/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/leica.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:42.6477181Z [39/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/minolta.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:42.9797002Z [40/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/makernotes.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:43.2567058Z [41/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/misc_parsers.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:43.3736744Z [42/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/mediumformat.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:44.8226685Z [43/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/demosaic/dcb_demosaic.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:45.1247068Z [44/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/p1.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:45.4822005Z [45/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/normalize_model.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:46.2182340Z [46/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/olympus.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:46.5475542Z [47/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/nikon.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:46.7492569Z [48/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/samsung.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:47.1776544Z [49/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/identify.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:47.3620829Z [50/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/pentax.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:48.0797271Z [51/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/postprocessing/dcraw_process.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:48.4767003Z [52/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/postprocessing/aspect_ratio.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:49.2912813Z [53/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/postprocessing/mem_image.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:50.0315762Z [54/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/sony.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:50.7287274Z [55/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/postprocessing/postprocessing_utils.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:50.7530716Z [56/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/postprocessing/postprocessing_utils_dcrdefs.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:50.9438662Z [57/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/postprocessing/postprocessing_aux.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:51.5757315Z [58/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/preprocessing/ext_preprocess.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:51.9754890Z [59/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/tables/colorconst.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:52.2366540Z [60/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/tables/cameralist.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:52.5292708Z [61/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/preprocessing/subtract_black.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:52.7937134Z [62/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/preprocessing/raw2image.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:53.2127133Z [63/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/tables/wblists.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:53.7187488Z [64/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/tables/colordata.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:54.0787829Z [65/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/curves.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:54.3917103Z [66/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/init_close_utils.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:54.4607198Z [67/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/decoder_info.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:55.6727748Z [68/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/read_utils.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:56.0137201Z [69/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/phaseone_processing.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:56.6137016Z [70/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/thumb_utils.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:56.6646918Z [71/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/open.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:57.1627021Z [72/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/utils_dcraw.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:57.2357816Z [73/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/x3f/x3f_parse_process.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:57.2660536Z [74/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/write/apply_profile.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:57.3097296Z [75/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/x3f/x3f_utils_patched.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:58.1197173Z [76/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/write/tiff_writer.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:58.1497667Z [77/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/utils/utils_libraw.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5061341Z [78/83] Building CXX object CMakeFiles/offlane-raw.dir/main.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5062397Z FAILED: [code=1] CMakeFiles/offlane-raw.dir/main.cpp.o 
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5067948Z /usr/bin/clang++ -DOFFLANE_RAW_FUZZ -I/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw -isystem /home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/jpeg/include -O3 -DNDEBUG -std=gnu++17 -Wall -Wextra -Werror -g -fno-omit-frame-pointer -fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=undefined -fno-sanitize=alignment,shift,signed-integer-overflow,float-cast-overflow,float-divide-by-zero,enum,bool -MD -MT CMakeFiles/offlane-raw.dir/main.cpp.o -MF CMakeFiles/offlane-raw.dir/main.cpp.o.d -o CMakeFiles/offlane-raw.dir/main.cpp.o -c /home/runner/work/offlane-core/offlane-core/native/raw/main.cpp
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5072899Z /home/runner/work/offlane-core/offlane-core/native/raw/main.cpp:50:23: error: unused variable 'kVersion' [-Werror,-Wunused-const-variable]
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5074214Z    50 | constexpr const char *kVersion = "offlane-raw 1 (LibRaw 0.22.3)";
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5074900Z       |                       ^~~~~~~~
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5076384Z /home/runner/work/offlane-core/offlane-core/native/raw/main.cpp:52:20: error: unused variable 'kMaxPixels' [-Werror,-Wunused-const-variable]
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5078117Z    52 | constexpr uint64_t kMaxPixels = 268402689;  // as the core's other decoders
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5078840Z       |                    ^~~~~~~~~~
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5080048Z /home/runner/work/offlane-core/offlane-core/native/raw/main.cpp:517:13: error: unused function 'tiffHead' [-Werror,-Wunused-function]
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5081377Z   517 | std::string tiffHead(uint32_t width, uint32_t height) {
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5081937Z       |             ^~~~~~~~
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5082365Z 3 errors generated.
+fuzz	Build the fuzzer	2026-12-12T22:52:58.5890441Z [79/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/write/file_write.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:59.3277081Z [80/83] Building CXX object CMakeFiles/raw.dir/home/runner/work/offlane-core/offlane-core/vendor/.cache/raw/LibRaw/src/metadata/tiff.cpp.o
+fuzz	Build the fuzzer	2026-12-12T22:52:59.3278352Z ninja: build stopped: subcommand failed.
+fuzz	Build the fuzzer	2026-12-12T22:52:59.3311863Z ##[error]Process completed with exit code 1.
