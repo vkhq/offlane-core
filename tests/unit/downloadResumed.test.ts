@@ -513,6 +513,47 @@ describe('a recording paused and resumed', { skip: noFfmpeg ?? false }, () => {
     await cleaned(place, later);
   });
 
+  test('taken off the list is still saved when unfinished downloads are cleared', async () => {
+    const place = placeFor({ pieces: [one, two] });
+    const manager = place.manager();
+    const id = await record(place, manager, 2);
+    manager.remove(id);
+    // Again and again, as it stops, joins the pieces and saves them.
+    const by = Date.now() + 20_000;
+    while (existsSync(path.join(place.workDir, 'jobs', id))) {
+      assert.ok(Date.now() < by, 'it never ended');
+      await manager.discardUnfinished();
+      await settled(5);
+    }
+    assert.deepEqual(readdirSync(place.out), [NAME]);
+    assert.equal(
+      pictures(path.join(place.out, NAME)),
+      pictures(one) + pictures(two),
+    );
+    await cleaned(place, manager);
+  });
+
+  test('keeps the subtitles it came with beside it', async () => {
+    const place = placeFor({ pieces: [one, two] });
+    const manager = place.manager();
+    const id = await record(place, manager, 2);
+    const dir = path.join(place.workDir, 'jobs', id);
+    writeFileSync(path.join(dir, 'run-2', 'done', 'Film [a].en.vtt'), 'words');
+    writeFileSync(path.join(place.out, NAME), 'theirs');
+    const job = await stop(manager, id);
+    assert.equal(job.outputPath, path.join(place.out, numbered(2)));
+    assert.deepEqual(readdirSync(place.out).sort(), [
+      'Film [a] (2).en.vtt',
+      numbered(2),
+      NAME,
+    ]);
+    assert.equal(
+      readFileSync(path.join(place.out, 'Film [a] (2).en.vtt'), 'utf8'),
+      'words',
+    );
+    await cleaned(place, manager);
+  });
+
   test('taken off the list right before a quit is saved in pieces', async () => {
     const place = placeFor({ pieces: [one, two] });
     const manager = place.manager();

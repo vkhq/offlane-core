@@ -51,6 +51,7 @@ import {
   joinPieces,
   nextRunDir,
   recordedPieces,
+  recordedSubtitles,
 } from './pieces';
 import { type MoveNew, placeUnder } from './place';
 
@@ -267,6 +268,9 @@ export class DownloadManager extends EventEmitter<{
       .readdir(path.join(this.deps.workDir, 'jobs'))
       .catch(() => []);
     for (const id of dirs) {
+      // One taken off the list may still be saving what it recorded. It
+      // clears up after itself.
+      if (this.running.has(id)) continue;
       const job = this.jobs.get(id);
       if (!job || job.status === 'completed' || job.status === 'canceled') {
         await fs
@@ -1236,6 +1240,19 @@ export class DownloadManager extends EventEmitter<{
         this.placed.set(job.id, placed);
         this.persist();
         this.store.flush();
+      }
+      // Beside the recording, under its name, so players find them.
+      if (placed[0]) {
+        const { file } = placed[0];
+        const { stem } = splitExtension(path.basename(file));
+        for (const words of await recordedSubtitles(tempDir)) {
+          await placeUnder(
+            words.file,
+            path.dirname(file),
+            `${stem}${words.ending}`,
+            this.deps.move,
+          );
+        }
       }
     } catch (error) {
       return this.fail(job, keptError(error));

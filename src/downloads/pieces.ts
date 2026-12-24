@@ -27,6 +27,9 @@ const LATER = /^run-(\d+)$/;
 const BESIDE =
   /\.(ytdl|vtt|srt|ttml|ass|ssa|lrc|json3?|srv\d|description|jpe?g|png|webp)$/i;
 
+/** Subtitles, after the video's name: their language, where they say it. */
+const SUBTITLES = /(\.[\w-]+)?\.(vtt|srt|ttml|ass|ssa|lrc)$/i;
+
 /** A bit of the stream still coming in, which yt-dlp then adds to its file. */
 const FRAGMENT = /\.part-Frag\d+(\.part)?$/;
 
@@ -124,6 +127,24 @@ export async function recordedPieces(jobDir: string): Promise<string[]> {
     pieces.push(...(await recordedByRun(dir)));
   }
   return pieces.map(({ file }) => file);
+}
+
+/** The subtitles that came with what a live job recorded, each with what
+ *  follows the video's name in its own (".en.vtt"). */
+export async function recordedSubtitles(
+  jobDir: string,
+): Promise<{ file: string; ending: string }[]> {
+  const found = [];
+  for (const dir of await runDirs(jobDir)) {
+    for (const within of [dir, path.join(dir, DONE)]) {
+      for (const entry of await entriesOf(within)) {
+        const ending = SUBTITLES.exec(entry.name)?.[0];
+        if (!ending || !entry.isFile()) continue;
+        found.push({ file: path.join(within, entry.name), ending });
+      }
+    }
+  }
+  return found;
 }
 
 /** The folder a live job's next run works in: one with nothing recorded in
