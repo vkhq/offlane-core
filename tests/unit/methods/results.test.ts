@@ -385,6 +385,20 @@ describe('Move to Trash takes only the file Offlane saved', () => {
     assert.deepEqual(one.forgotten, []);
   });
 
+  test('one a disk gives another number stays, and isn’t said to have changed', async () => {
+    let ino = 1;
+    const one = saved(['film.mp4'], {
+      look: (file) => {
+        const now = lookSaved(file);
+        return now && { ...now, ino };
+      },
+    });
+    ino = 2;
+    assert.equal(await one.trash(), UNKNOWN);
+    assert.ok(existsSync(one.files[0]));
+    assert.deepEqual(one.forgotten, []);
+  });
+
   test('a link in its place stays', async () => {
     const one = saved(['film.mp4']);
     const [file] = one.files;

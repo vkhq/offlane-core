@@ -94,6 +94,14 @@ const sameTime = (one: number, other: number) => {
   return apart <= 10;
 };
 
+/** Whether a file is as large and as old as one was. It may be that one
+ *  under another number, or a copy: never said to have changed. */
+const alike = (was: SavedPrint, now: SavedPrint) =>
+  was.file &&
+  now.file &&
+  was.size === now.size &&
+  sameTime(was.mtimeMs, now.mtimeMs);
+
 /**
  * Whether the file at a path is still the one saved there, edited since or
  * not. One as large and as old is, even under another number, which some
@@ -105,7 +113,7 @@ const sameTime = (one: number, other: number) => {
  */
 export const stillSaved = (was: SavedPrint, now: SavedPrint): boolean => {
   if (!was.file || !now.file) return false;
-  if (was.size === now.size && sameTime(was.mtimeMs, now.mtimeMs)) return true;
+  if (alike(was, now)) return true;
   if (was.born !== undefined && now.born !== undefined) {
     if (was.born === now.born) return true;
     return now.born < was.born && stillMade(was, now);
@@ -249,12 +257,11 @@ export class SavedFiles {
       const now = this.look(file);
       if (!now) continue;
       const was = prints.get(file);
-      if (!was) said.unknown += 1;
-      else if (!unchanged(was, now)) said.changed += 1;
-      else {
+      if (was && unchanged(was, now)) {
         await trash(file);
         said.moved += 1;
-      }
+      } else if (was && !alike(was, now)) said.changed += 1;
+      else said.unknown += 1;
     }
     const left = record.files.some((file) => {
       const now = this.look(file);

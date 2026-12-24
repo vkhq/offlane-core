@@ -1644,7 +1644,10 @@ async function runFile(
             whole: true,
           };
         }
-        if (said.moved === 0) throw new Error(RESULT_GONE);
+        if (said.moved === 0) {
+          deps.outputs.forget(run.itemId);
+          throw new Error(RESULT_GONE);
+        }
       } else await deps.trash(found.path);
       deps.files.forget(found.path);
       deps.outputs.forget(run.itemId);
