@@ -144,11 +144,14 @@ function setUp(waitMs = 2_000) {
   const save = path.join(dir, 'Saved');
   mkdirSync(save);
   const fake = fakeQueue();
+  /** What was noted as saved for the person. */
+  const noted: string[] = [];
   const runner = new RecipeRunner({
     queue: fake.queue,
     tools: realTools,
     workDir: path.join(dir, 'runs'),
     saveDir: () => save,
+    noteSaved: (file) => noted.push(file),
   });
   const clock = { now: 1_000_000 };
   const used: string[] = [];
@@ -185,7 +188,18 @@ function setUp(waitMs = 2_000) {
     now: () => clock.now,
     waitMs,
   });
-  return { dir, folder, save, fake, runner, tasks, clock, used, recipes };
+  return {
+    dir,
+    folder,
+    save,
+    fake,
+    runner,
+    tasks,
+    clock,
+    used,
+    recipes,
+    noted,
+  };
 }
 
 /** Hands a file over in pieces of `piece` bytes; its place. */
@@ -252,7 +266,7 @@ describe('a file handed over', () => {
 
 describe('Shortcuts’ actions', () => {
   test('Run Tool: handed over in pieces, run, read back, and gone once ended', async () => {
-    const { tasks, folder, save } = setUp();
+    const { tasks, folder, save, noted } = setUp();
     const task = await tasks.begin();
     assert.ok(isTaskId(task));
     await hand(tasks, task, 'Clip.mov', 'moving pictures');
@@ -273,6 +287,8 @@ describe('Shortcuts’ actions', () => {
     assert.equal(Buffer.from(rest.bytes).toString(), 'movi');
     // Nothing was saved in the person's folders: Shortcuts decides where.
     assert.deepEqual(readdirSync(save), []);
+    // Nor is what the task holds, and deletes, taken for the person's.
+    assert.deepEqual(noted, []);
     await tasks.end(task);
     assert.deepEqual(readdirSync(folder), []);
     await assert.rejects(tasks.wait(task), /has ended/);
@@ -296,7 +312,7 @@ describe('Shortcuts’ actions', () => {
   });
 
   test('Run Recipe: a kept recipe, saved where it saves, and noted as used', async () => {
-    const { tasks, save, folder, used } = setUp();
+    const { tasks, save, folder, used, noted } = setUp();
     const task = await tasks.begin();
     await hand(tasks, task, 'One.mov', 'one');
     await hand(tasks, task, 'One.mov', 'two');
@@ -306,6 +322,7 @@ describe('Shortcuts’ actions', () => {
     // Two files of one name keep it, each in a place of its own.
     assert.equal(state.results?.length, 2);
     assert.deepEqual(used, [KEPT]);
+    assert.deepEqual(noted, []);
     // Shortcuts is handed them, so none is left where results are saved.
     assert.deepEqual(readdirSync(save), []);
     const both = await Promise.all(
@@ -321,7 +338,7 @@ describe('Shortcuts’ actions', () => {
   });
 
   test('a recipe with a folder of its own still saves there', async () => {
-    const { tasks, dir, folder, save, recipes } = setUp();
+    const { tasks, dir, folder, save, recipes, noted } = setUp();
     const chosen = path.join(dir, 'Chosen');
     mkdirSync(chosen);
     recipes.runnable = async () => ({
@@ -339,6 +356,10 @@ describe('Shortcuts’ actions', () => {
     await tasks.end(task);
     assert.deepEqual(readdirSync(folder), []);
     assert.equal(readdirSync(chosen).length, 1);
+    assert.deepEqual(
+      noted,
+      readdirSync(chosen).map((name) => path.join(chosen, name)),
+    );
     assert.deepEqual(readdirSync(save), []);
   });
 

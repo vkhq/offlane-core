@@ -64,6 +64,7 @@ export interface RunnerQueue {
       links: string[];
       values: unknown;
       saveDir?: string;
+      step?: boolean;
     },
   ): ToolJob[];
   cancel(jobId: string): void;
@@ -107,6 +108,10 @@ export interface RecipeRunnerDeps {
   /** Moves a result from the run's folder to `to`, which must not be
    *  there; throws EEXIST if it is. A fake in tests, for a full disk. */
   place?: (from: string, to: string) => Promise<void>;
+  /** Told of each file a run saves for the person, right as it is saved,
+   *  and when the run was started: noted where tools' results are, so folder
+   *  rules and Settings › Storage know it as they know those. */
+  noteSaved?: (file: string, since: number) => void;
   /** A run has ended: for History, once. */
   record?: (run: RecipeRunView) => void;
   now?: () => number;
@@ -137,6 +142,9 @@ export interface RecipeStart {
   /** Whose run it is, for a caller that may follow only its own: an AI
    *  app's connection. Never shown. */
   owner?: string;
+  /** Its results are only for the caller, which keeps them in a folder of
+   *  Offlane's own and deletes them: never noted as saved for the person. */
+  forCaller?: boolean;
 }
 
 /** The most files one run takes, as a tool's run does. */
@@ -174,6 +182,7 @@ interface Run {
   id: string;
   recipeId?: string;
   owner?: string;
+  forCaller: boolean;
   name: string;
   steps: RecipeStep[];
   end: Recipe['end'];
@@ -307,6 +316,7 @@ export class RecipeRunner extends EventEmitter<{
       id,
       ...(start.recipeId && { recipeId: start.recipeId }),
       ...(start.owner && { owner: start.owner }),
+      forCaller: start.forCaller ?? false,
       name: checked.recipe.name,
       // A step's values are the recipe's with those asked for this run.
       steps: checked.recipe.steps.map((step, at) => ({
@@ -506,6 +516,7 @@ export class RecipeRunner extends EventEmitter<{
         links: [],
         values: step.values,
         saveDir,
+        step: true,
       });
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
@@ -661,6 +672,7 @@ export class RecipeRunner extends EventEmitter<{
       try {
         const where = this.placeFor(run.end.save, origin);
         const saved = await this.place(file, where.dir, names[at]);
+        this.note(run, saved);
         // Said only of a result that was saved, and only once.
         if (where.note) run.note ??= where.note;
         run.results.push(saved);
@@ -670,6 +682,17 @@ export class RecipeRunner extends EventEmitter<{
       } catch (error) {
         this.fail(run, origin, run.steps.length - 1, plainError(error));
       }
+    }
+  }
+
+  /** Tells of a file just saved. It is saved whether or not that can be
+   *  noted, so failing to never fails the run. */
+  private note(run: Run, file: string): void {
+    if (run.forCaller) return;
+    try {
+      this.deps.noteSaved?.(file, run.startedAt);
+    } catch (error) {
+      console.error('[recipes] A result couldn’t be noted:', error);
     }
   }
 

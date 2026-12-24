@@ -1001,8 +1001,8 @@ export function composeCore(options: ComposeOptions): Core {
   });
   tools.on('job-removed', (id) => hub.emit(IPC.toolJobRemoved, id));
 
-  /** What finished downloads and tools' runs saved, told from a person's
-   *  own file put under the same name since. */
+  /** What finished downloads, tools' runs and recipes saved, told from a
+   *  person's own file put under the same name since. */
   const saved = new SavedFiles(() => [
     ...manager.savedRecords(),
     ...tools.savedRecords(),

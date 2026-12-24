@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The files downloads and tools saved for the person, known by what they
-// are and not only by where they were saved: a person's own file that has
-// taken the name of one that has gone is never taken for it. Each run and
+// The files downloads, tools and recipes saved for the person, known by what
+// they are and not only by where they were saved: a person's own file that
+// has taken the name of one that has gone is never taken for it. Each run and
 // download notes what its files were as it finished, and keeps that with
-// its record.
+// its record; a recipe's run notes each as it is saved, in the tools' list.
 //
 // Those who ask need different answers where it can't be told:
 // - Folder rules and the launcher's recent results take a file edited since
@@ -27,7 +27,7 @@ export interface SavedPrint extends Fingerprint {
   born?: number;
 }
 
-/** What one run or download saved. */
+/** What one run or download saved, or one file a recipe did. */
 export interface SavedRecord {
   /** Full paths. */
   files: readonly string[];

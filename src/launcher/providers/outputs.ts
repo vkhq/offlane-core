@@ -1,6 +1,6 @@
-// The files Offlane made lately: finished downloads, and what tools saved.
-// Main already knows them; nothing more is stored. No Electron import, so
-// unit tests can load it.
+// The files Offlane made lately: finished downloads, and what tools and
+// recipes saved. Main already knows them; nothing more is stored. No
+// Electron import, so unit tests can load it.
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 

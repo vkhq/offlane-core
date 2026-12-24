@@ -244,14 +244,20 @@ export class ShortcutTasks {
     const paths = this.paths(task);
     const kept = await this.deps.recipes.runnable(recipeId);
     let recipe = kept;
-    if (typeof kept.end.save !== 'object') {
+    const forCaller = typeof kept.end.save !== 'object';
+    if (forCaller) {
       const out = path.join(task.dir, 'out');
       await mkdir(out, { recursive: true, mode: 0o700 });
       recipe = { ...kept, end: { ...kept.end, save: { folder: out } } };
     }
     // Looked at again: the task may have been started or ended meanwhile.
     this.task(id);
-    this.start(task, 'recipe', recipe, { paths, asked, recipeId });
+    this.start(task, 'recipe', recipe, {
+      paths,
+      asked,
+      recipeId,
+      forCaller,
+    });
     this.deps.recipes
       .noteUsed(recipeId)
       .catch((error) =>
@@ -281,7 +287,10 @@ export class ShortcutTasks {
     const out = path.join(task.dir, 'out');
     await mkdir(out, { recursive: true, mode: 0o700 });
     this.task(id);
-    this.start(task, kind, toolRecipe(toolId, values, out), { paths });
+    this.start(task, kind, toolRecipe(toolId, values, out), {
+      paths,
+      forCaller: true,
+    });
   }
 
   /**

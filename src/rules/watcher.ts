@@ -258,9 +258,10 @@ export interface FolderRulesDeps {
   trash?: (file: string) => Promise<void>;
   /** Moves a file to a path that isn't taken; a fake in tests. */
   move?: (from: string, to: string) => Promise<void>;
-  /** Tells the files tools and downloads made, which no rule takes either,
-   *  by where each is and what it is now: a person's own file put where one
-   *  was saved before isn't one. Asked for afresh at each look. */
+  /** Tells the files tools, recipes and downloads saved, which no rule
+   *  takes, edited since or not, by where each is and what it is now: a
+   *  person's own file put where one was saved before isn't one. Asked for
+   *  afresh at each look. */
   madeElsewhere?: () => (file: string, now: SavedPrint) => boolean;
   /** Tells the person something happened while they weren't looking. */
   tell?: (title: string, body: string) => void;
@@ -818,7 +819,9 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   }
 
   /** Tells which files in a folder are Offlane's own work: what rules and
-   *  recipes put there, and what tools and downloads saved. */
+   *  recipes put there, known by itself wherever it is moved, and what
+   *  tools, recipes and downloads saved, known where it was saved even once
+   *  an app has replaced it with an edited one. */
   private offlanes(folder: string): (entry: FolderEntry) => boolean {
     const made = this.deps.madeElsewhere?.();
     return ({ mark, name, saved }) =>

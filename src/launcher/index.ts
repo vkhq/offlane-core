@@ -809,8 +809,8 @@ export interface LauncherServiceDeps {
   /** The Offlane folder's service, for its commands and the line said
    *  when it needs something. */
   folderCommands?: FolderCommandsDeps;
-  /** The files downloads and tools made that are still there, and which
-   *  file is one of them. */
+  /** The files downloads, tools and recipes made that are still there, and
+   *  which file is one of them. */
   savedFiles: Pick<SavedFiles, 'there' | 'known'>;
   /** Keeps a file's path by a token, for opening it in a tool. */
   sessions: SessionStore;
@@ -3577,6 +3577,7 @@ export function createLauncherService(
         : null;
     },
     trash: deps.trash,
+    noteSaved: (file, since) => deps.tools.noteSaved(file, since),
   });
   // Folder rules, kept beside the database and sealed with its key; they
   // go when it is erased.

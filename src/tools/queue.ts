@@ -295,6 +295,21 @@ type SavedRun = {
   by?: Principal;
 };
 
+/**
+ * A file a recipe's run saved, kept in the same list as the finished runs:
+ * its steps' jobs are the recipe's and leave the list as they end, so what
+ * it saved is noted on its own. An older Offlane passes over one, as it
+ * has no job.
+ */
+type SavedResult = {
+  /** Its full path. */
+  saved: string;
+  /** What it was as it was saved. */
+  print: SavedPrint;
+  /** When its run was asked for (ms). */
+  since: number;
+};
+
 /** The owner of a run that no page or connection started: one the app
  *  started itself, or one kept from before runs had owners. */
 export const APP_ITSELF: OwnerKey = ownerKey(LOCAL_CONNECTION, 'app');
@@ -452,6 +467,42 @@ export function clearUnderWay(
 /** How many finished runs are kept; the oldest go first. */
 const keptRuns = 500;
 
+/**
+ * How many files recipes saved are kept; the oldest go first. Counted apart
+ * from the runs, so many small results never take a tool's run off the list,
+ * nor the other way round. Each is looked at as the launcher shows its
+ * recent results, and written each time the list is, which is what keeps
+ * this from being far larger.
+ */
+export const KEPT_RESULTS = 5_000;
+
+/** How long a file a recipe saved may wait to be written down: a run saves
+ *  many in a row. */
+const RESULTS_WAIT_MS = 1_000;
+
+/** A recipe's result read back from disk; null for one not well formed, as
+ *  only its name would be left to know it by. */
+function readSavedResult(value: unknown): SavedResult | null {
+  const { saved, print, since } = (value ?? {}) as Record<string, unknown>;
+  if (typeof saved !== 'string' || !path.isAbsolute(saved)) return null;
+  if (saved.includes('\0') || typeof since !== 'number') return null;
+  const was = readSavedPrint(print);
+  return was?.file ? { saved, print: was, since } : null;
+}
+
+/** Whether a file has surely gone: its folder is there without it. One on a
+ *  disk that isn't connected, or that can't be looked at now, may be back. */
+function hasGone(file: string): boolean {
+  try {
+    return (
+      !lstatSync(file, { throwIfNoEntry: false }) &&
+      existsSync(path.dirname(file))
+    );
+  } catch {
+    return false;
+  }
+}
+
 const finished = (status: ToolJob['status']) =>
   status === 'done' || status === 'failed' || status === 'cancelled';
 
@@ -482,6 +533,8 @@ type Entry = {
   saveDir?: string;
   /** What its tool's list showed when it was run. */
   shown?: ListShown;
+  /** It is a step of a recipe's run: never written down. */
+  step?: boolean;
   /** Its first input is a file a download saved. */
   download?: boolean;
   /** What it renamed in place, once done. */
@@ -498,6 +551,15 @@ export class ToolQueue extends EventEmitter<{
   'run-ended': [RunEnded];
 }> {
   private entries = new Map<string, Entry>();
+  /** The files recipes saved, oldest first. */
+  private results: SavedResult[] = [];
+  /** Set as those read back include some of files that have gone, which are
+   *  still written in the list. */
+  private forgot = false;
+  /** Set while some of those wait to be written down. */
+  private resultsWait: NodeJS.Timeout | null = null;
+  /** Set once everything was stopped, for quitting: nothing waits then. */
+  private stopped = false;
   private running = 0;
   /** Whether what an earlier core left under way has been cleared. */
   private cleared = false;
@@ -533,6 +595,12 @@ export class ToolQueue extends EventEmitter<{
     if (opened.state !== 'read') return;
     const saved = opened.value as SavedRun[];
     for (const run of saved) {
+      const result = readSavedResult(run);
+      if (result) {
+        if (hasGone(result.saved)) this.forgot = true;
+        else this.keepResult(result);
+        continue;
+      }
       const { job, inputs, outputs, prints, journal, owner, by } = run ?? {};
       if (!job?.id || !finished(job.status) || !Array.isArray(outputs)) {
         continue;
@@ -576,13 +644,16 @@ export class ToolQueue extends EventEmitter<{
     }
   }
 
-  /** Writes the finished runs down, newest first, by way of a temporary
-   *  file, so a crash mid-write never leaves half a list. */
+  /** Writes the finished runs down, newest first, then what recipes saved,
+   *  by way of a temporary file, so a crash mid-write never leaves half a
+   *  list. */
   private save() {
+    if (this.resultsWait) clearTimeout(this.resultsWait);
+    this.resultsWait = null;
     const { file } = this.deps;
     if (!file || this.held) return;
     const runs: SavedRun[] = [...this.entries.values()]
-      .filter((entry) => finished(entry.job.status))
+      .filter((entry) => finished(entry.job.status) && !entry.step)
       .sort((a, b) => b.job.createdAt - a.job.createdAt)
       .slice(0, keptRuns)
       .map(({ job, inputs, outputs, prints, journal, owner }) => ({
@@ -597,7 +668,7 @@ export class ToolQueue extends EventEmitter<{
     const partial = `${file}.${process.pid}.tmp`;
     try {
       mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(partial, JSON.stringify(runs));
+      writeFileSync(partial, JSON.stringify([...runs, ...this.results]));
       renameSync(partial, file);
     } catch (error) {
       // A disk too full for the whole list leaves the last one, and not
@@ -763,20 +834,52 @@ export class ToolQueue extends EventEmitter<{
     return entry?.job.status === 'done' ? entry.outputs : [];
   }
 
-  /** What finished jobs saved, as each file was when its job ended. */
+  /**
+   * Notes a file a recipe's run has just saved, as it is now, with what
+   * tools' own runs saved: known from this moment, so no rule takes it while
+   * the run goes on, and written down soon after. One that has gone already
+   * isn't noted.
+   */
+  noteSaved(file: string, since: number): void {
+    const print = lookSaved(file);
+    if (!print?.file) return;
+    this.keepResult({ saved: file, print, since });
+    if (this.stopped) return this.save();
+    if (this.resultsWait || !this.deps.file) return;
+    this.resultsWait = setTimeout(() => this.save(), RESULTS_WAIT_MS);
+    // Stopping writes what still waits.
+    this.resultsWait.unref();
+  }
+
+  /** Adds a recipe's result, letting go of the oldest past the limit. */
+  private keepResult(result: SavedResult): void {
+    this.results.push(result);
+    if (this.results.length > KEPT_RESULTS) this.results.shift();
+  }
+
+  /** What finished jobs and recipes saved, as each file was then. */
   savedRecords(): SavedRecord[] {
-    return [...this.entries.values()].flatMap(({ job, outputs, prints }) =>
-      job.status === 'done' && outputs.length > 0
-        ? [
-            {
-              files: outputs,
-              ...(prints && { prints }),
-              since: job.createdAt,
-              ...(job.outputSize !== undefined && { size: job.outputSize }),
-            },
-          ]
-        : [],
+    const runs = [...this.entries.values()].flatMap(
+      ({ job, outputs, prints }): SavedRecord[] =>
+        job.status === 'done' && outputs.length > 0
+          ? [
+              {
+                files: outputs,
+                ...(prints && { prints }),
+                since: job.createdAt,
+                ...(job.outputSize !== undefined && { size: job.outputSize }),
+              },
+            ]
+          : [],
     );
+    const results = this.results.map(
+      ({ saved, print, since }): SavedRecord => ({
+        files: [saved],
+        prints: [print],
+        since,
+      }),
+    );
+    return [...runs, ...results];
   }
 
   /** Whether a job ended done having saved nothing, as a file already as
@@ -897,6 +1000,9 @@ export class ToolQueue extends EventEmitter<{
       /** Where in `files` those a download saved are, which a finished
        *  job run on one says, as the answer before it did. */
       downloads?: readonly number[];
+      /** It is a step of a recipe's run, which takes its jobs off the list
+       *  as they end: they are never written down. */
+      step?: boolean;
     },
     /** Whom its jobs belong to: the app itself unless said. */
     who: RunBy = { owner: APP_ITSELF, by: { kind: 'app' } },
@@ -994,6 +1100,7 @@ export class ToolQueue extends EventEmitter<{
         ...(request.downloads?.includes(handler.combines ? 0 : at) && {
           download: true,
         }),
+        ...(request.step && { step: true }),
         // A run the app started itself is held by no page.
         owner: { ...who, held: who.owner !== APP_ITSELF },
       });
@@ -1154,17 +1261,18 @@ export class ToolQueue extends EventEmitter<{
       return;
     this.entries.delete(id);
     this.emit('job-removed', id);
-    this.save();
+    if (!entry.step) this.save();
   }
 
-  /** Takes every finished, failed and cancelled run off the list (their
-   *  files stay), for Settings › Storage. */
+  /** Takes every finished, failed and cancelled run off the list, and what
+   *  recipes saved (their files stay), for Settings › Storage. */
   clearFinished() {
     for (const [id, entry] of this.entries) {
       if (!finished(entry.job.status)) continue;
       this.entries.delete(id);
       this.emit('job-removed', id);
     }
+    this.results = [];
     this.save();
   }
 
@@ -1173,9 +1281,12 @@ export class ToolQueue extends EventEmitter<{
    * was killed. Called as the core's work starts, once it is the one core:
    * not when it is put together, as a second core that then finds another
    * running would delete what the running one is writing. Runs already
-   * under way here keep theirs.
+   * under way here keep theirs. The list is written without the recipes'
+   * results that have gone, so no path of one stays on the disk.
    */
   clearLeftovers() {
+    if (this.forgot) this.save();
+    this.forgot = false;
     const file = this.underWayFile;
     if (!file || this.cleared) return;
     this.cleared = true;
@@ -1235,6 +1346,8 @@ export class ToolQueue extends EventEmitter<{
   /** Cancels everything, for quitting; resolves once every run that was
    *  under way has ended and deleted what it had half made. */
   stopAll(): Promise<void> {
+    this.stopped = true;
+    if (this.resultsWait) this.save();
     for (const entry of this.entries.values()) this.cancel(entry.job.id);
     return Promise.allSettled(this.starts).then(() => {});
   }
@@ -1297,7 +1410,7 @@ export class ToolQueue extends EventEmitter<{
     this.emit('job-updated', entry.job);
     // Kept once it has finished, one way or another.
     if (patch.status && finished(patch.status)) {
-      this.save();
+      if (!entry.step) this.save();
       this.tellEnded(entry, patch.status);
     }
   }
