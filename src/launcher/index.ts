@@ -11,12 +11,12 @@ import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import {
   chmod,
   lstat,
+  lutimes,
   mkdir,
   readdir,
   rm,
   stat,
   statfs,
-  utimes,
 } from 'node:fs/promises';
 import {
   cpus,
@@ -2361,7 +2361,8 @@ export function createLauncherService(
       if (deps.hidden) return;
       const info = await lstat(file);
       if (!info.isFile()) throw new Error('Only a file’s date is changed');
-      await utimes(file, info.atime, new Date(at));
+      // A link put in its place meanwhile isn't followed to another file.
+      await lutimes(file, info.atime, new Date(at));
     },
     now: Date.now,
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
